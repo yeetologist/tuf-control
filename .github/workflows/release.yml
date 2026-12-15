@@ -1,0 +1,22 @@
+name: Tagged release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v31
+      - run: |
+          nix flake check
+          nix develop -c cargo build --release --locked --workspace
+          tar -czf tuf-control-x86_64-linux.tar.gz -C target/release tuf-control tuf-controld tufctl
+          sha256sum *.tar.gz >SHA256SUMS
+      - run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --draft *.tar.gz SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}

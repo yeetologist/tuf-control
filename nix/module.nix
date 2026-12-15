@@ -108,5 +108,5 @@ in {
       TimeoutStopSec = 2;
     };
   };
-}
+};
 }

@@ -3,7 +3,7 @@ let libs = [ libxkbcommon libxcb libx11 wayland vulkan-loader fontconfig freetyp
 rustPlatform.buildRustPackage {
   pname = "tuf-control";
   version = "0.1.0";
-  src = lib.cleanSource ../.;
+  src = lib.fileset.toSource { root = ../.; fileset = lib.fileset.unions [ ../Cargo.toml ../Cargo.lock ../crates ../compat ./renderer.sh ./tuf-control.desktop ]; };
   cargoLock.lockFile = ../Cargo.lock;
   nativeBuildInputs = [ pkg-config makeWrapper ];
   buildInputs = libs;
