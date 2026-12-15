@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -eu
+cd "$(dirname "$(realpath "$0")")"
+dest="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+mkdir -p "$dest"
+cat > "$dest/tuf-control.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=TUF Control
+Comment=ASUS TUF A15 power, graphics, display and battery
+Icon=preferences-system-power
+Exec="$PWD/run"
+Terminal=false
+Categories=Settings;HardwareSettings;
+StartupWMClass=tuf-control
+DESKTOP
