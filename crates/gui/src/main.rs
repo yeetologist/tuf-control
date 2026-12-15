@@ -116,7 +116,9 @@ impl Panel {
         };
         cx.spawn(async move |this, cx| {
             loop {
-                Timer::after(Duration::from_secs(if system::ac() { 3 } else { 9 })).await;
+                cx.background_executor()
+                    .timer(Duration::from_secs(if system::ac() { 3 } else { 9 }))
+                    .await;
                 let (s, f) = cx
                     .background_executor()
                     .spawn(async { (system::stats(), system::fans()) })
@@ -431,7 +433,7 @@ _=>{content=content.child(title("RECOVERY   /   GPU TUNING UNCHANGED")).child("D
     }
 }
 fn main() {
-    Application::new().run(|cx| {
+    gpui_platform::application().run(|cx| {
         cx.on_window_closed(|cx| {
             if cx.windows().is_empty() {
                 cx.quit()

@@ -1,9 +1,9 @@
-{lib, rustPlatform, pkg-config, libxkbcommon, libxcb, libx11, wayland, vulkan-loader, fontconfig, freetype, openssl, makeWrapper}:
+{pkgs, lib, pkg-config, libxkbcommon, libxcb, libx11, wayland, vulkan-loader, fontconfig, freetype, openssl, makeWrapper}:
 let libs = [ libxkbcommon libxcb libx11 wayland vulkan-loader fontconfig freetype openssl ]; in
-rustPlatform.buildRustPackage {
+(import ./toolchain.nix pkgs).rustPlatform.buildRustPackage {
   pname = "tuf-control";
   version = "0.1.0";
-  src = lib.fileset.toSource { root = ../.; fileset = lib.fileset.unions [ ../Cargo.toml ../Cargo.lock ../crates ../compat ./renderer.sh ./tuf-control.desktop ]; };
+  src = lib.fileset.toSource { root = ../.; fileset = lib.fileset.unions [ ../Cargo.toml ../Cargo.lock ../crates ./renderer.sh ./tuf-control.desktop ]; };
   cargoLock.lockFile = ../Cargo.lock;
   nativeBuildInputs = [ pkg-config makeWrapper ];
   buildInputs = libs;

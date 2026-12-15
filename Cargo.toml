@@ -11,10 +11,6 @@ tuf-hardware={path="crates/hardware"}
 [profile.dev]
 debug = 0
 
-# zed-async-tar still requests xattr 0.2 (removed libc::ENOATTR).
-[patch.crates-io]
-xattr = { path = "compat" }
-
 [profile.release]
 opt-level=1
 [profile.release.package."*"]

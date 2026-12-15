@@ -44,4 +44,6 @@ tufctl export > backup.json
 
 ## Development
 
-`nix develop`, then `cargo test --locked --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `nix flake check`. Tests use no hardware writes. The GUI launcher prefers Radeon Vulkan on Wayland; `TUF_RENDERER=software` selects lavapipe when available. Release archives are dynamic Linux binaries, not standalone installers. MIT for original code; dependencies retain their own licenses. The compatibility crate re-exports modern xattr for GPUI.
+GPUI 0.3 requires Rust 1.100 or later. Use `nix develop` with the pinned toolchain. If your host uses older Nixpkgs, omit `inputs.tuf-control.inputs.nixpkgs.follows` and set `services.tuf-control.package = inputs.tuf-control.packages.x86_64-linux.default;`.
+
+Run `cargo test --locked --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `nix flake check`. Tests use no hardware writes. The GUI launcher prefers Radeon Vulkan on Wayland; `TUF_RENDERER=software` selects lavapipe when available. Release archives are dynamic Linux binaries, not standalone installers. MIT for original code; dependencies retain their own licenses.
