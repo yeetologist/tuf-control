@@ -1,7 +1,0 @@
-#!/usr/bin/env bash
-set -eu
-cd "$(dirname "$(realpath "$0")")"
-dest="${1:-$HOME/nixos-config/hosts/tuf/tuf-control}"
-for file in nix/module.nix src/bin/tuf-controld.rs src/limits.rs; do
-  install -Dm644 "$file" "$dest/$file"
-done

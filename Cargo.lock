@@ -5667,8 +5667,56 @@ name = "tuf-control"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "serde_json",
+ "tuf-core",
+ "tuf-hardware",
+ "tuf-protocol",
+]
+
+[[package]]
+name = "tuf-controld"
+version = "0.1.0"
+dependencies = [
  "serde",
  "serde_json",
+ "tuf-core",
+ "tuf-hardware",
+ "tuf-protocol",
+]
+
+[[package]]
+name = "tuf-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "tuf-hardware"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tuf-core",
+]
+
+[[package]]
+name = "tuf-protocol"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tuf-core",
+]
+
+[[package]]
+name = "tufctl"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tuf-core",
+ "tuf-hardware",
+ "tuf-protocol",
 ]
 
 [[package]]

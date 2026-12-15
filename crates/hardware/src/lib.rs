@@ -1,21 +1,14 @@
-use crate::{Limits, Policy};
-use std::{
-    fs,
-    io::{Read, Write},
-    os::unix::net::UnixStream,
-    process::Command,
-    time::Duration,
-};
+use std::{fs, process::Command};
 fn read(p: &str) -> String {
     fs::read_to_string(p).unwrap_or_default().trim().into()
 }
 fn sensor(kind: &str, field: &str, scale: f32, unit: &str) -> String {
     for i in 0..32 {
         let h = format!("/sys/class/hwmon/hwmon{i}");
-        if read(&format!("{h}/name")) == kind {
-            if let Ok(v) = read(&format!("{h}/{field}")).parse::<f32>() {
-                return format!("{:.1} {unit}", v / scale);
-            }
+        if read(&format!("{h}/name")) == kind
+            && let Ok(v) = read(&format!("{h}/{field}")).parse::<f32>()
+        {
+            return format!("{:.1} {unit}", v / scale);
         }
     }
     "—".into()
@@ -41,52 +34,17 @@ pub fn stats() -> [String; 6] {
         ),
     ]
 }
+pub fn fans() -> [String; 2] {
+    [
+        sensor("asus", "fan1_input", 1., "rpm"),
+        sensor("asus", "fan2_input", 1., "rpm"),
+    ]
+}
 #[derive(Clone, Copy, PartialEq)]
 pub enum Action {
-    Apply(Limits),
-    Configure(Policy),
-    Restore,
-    Safe,
     Charge(i32),
     Screen(bool),
     Graphics(&'static str),
-}
-pub fn status() -> Result<Option<Policy>, String> {
-    let response = cpu("status")?;
-    if response == "OK" {
-        return Ok(None);
-    }
-    response
-        .strip_prefix("POLICY ")
-        .and_then(|s| s.strip_suffix("\nOK"))
-        .and_then(Policy::decode)
-        .map(Some)
-        .ok_or("Invalid policy reply".into())
-}
-fn cpu(command: &str) -> Result<String, String> {
-    let mut stream = UnixStream::connect("/run/tuf-control.sock").map_err(|e| match e.kind() {
-        std::io::ErrorKind::PermissionDenied => {
-            "Socket access denied. Log out and back in for tuf-control group membership."
-                .to_string()
-        }
-        _ => format!("CPU service unavailable. Activate the NixOS module: {e}"),
-    })?;
-    let mut response = String::new();
-    let send = || -> std::io::Result<()> {
-        stream.set_read_timeout(Some(Duration::from_secs(20)))?;
-        stream.set_write_timeout(Some(Duration::from_secs(2)))?;
-        stream.write_all(command.as_bytes())?;
-        stream.shutdown(std::net::Shutdown::Write)?;
-        stream.take(512).read_to_string(&mut response)?;
-        Ok(())
-    };
-    send().map_err(|e| format!("CPU response lost; check hardware state: {e}"))?;
-    match response.trim() {
-        "OK" => Ok("OK".into()),
-        r if command == "status" && r.ends_with("\nOK") => Ok(r.to_string()),
-        "" => Err("CPU service ended without a reply; verify settings".into()),
-        other => Err(other.into()),
-    }
 }
 fn run(bin: &str, args: &[String]) -> Result<String, String> {
     let out = Command::new("/run/current-system/sw/bin/timeout")
@@ -131,15 +89,6 @@ fn detects_active_screen() {
 pub fn execute(a: Action) -> Result<String, String> {
     use Action::*;
     match a {
-        Configure(p) => {
-            cpu(&format!("configure {}", p.encode()))?;
-            Ok(match p.mode {
-                0 => "Automation disabled · current hardware unchanged",
-                1 => "Draft applied · future successful CPU applies will be remembered",
-                _ => "Saved · source profiles take effect on boot, resume or power change",
-            }
-            .into())
-        }
         Charge(v) => {
             run(
                 "/run/current-system/sw/bin/asusctl",
@@ -173,29 +122,6 @@ pub fn execute(a: Action) -> Result<String, String> {
                 "{mode} requested. Logout or reboot may be required. {s}"
             ))
         }
-        _ => {
-            let mut args = Vec::new();
-            let msg = match a {
-                Apply(x) => {
-                    args.push("apply".into());
-                    args.extend(x.args());
-                    format!(
-                        "Applied {} / {} / {} W · CO {} acknowledged",
-                        x.0[0], x.0[1], x.0[2], x.0[4]
-                    )
-                }
-                Safe => {
-                    args.push("safe".into());
-                    "Automation off · boost off · CO reset acknowledged".into()
-                }
-                Restore => {
-                    args.push("restore".into());
-                    "Automation off · originals restored · CO reset acknowledged".into()
-                }
-                _ => unreachable!(),
-            };
-            cpu(&args.join(" "))?;
-            Ok(msg)
-        }
     }
 }
+pub mod power;

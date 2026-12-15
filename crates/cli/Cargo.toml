@@ -1,0 +1,10 @@
+[package]
+name="tufctl"
+version="0.1.0"
+edition="2024"
+license="MIT"
+[dependencies]
+tuf-core.workspace=true
+tuf-protocol.workspace=true
+tuf-hardware.workspace=true
+serde_json.workspace=true

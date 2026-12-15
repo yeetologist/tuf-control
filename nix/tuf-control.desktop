@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=TUF Control
+Comment=ASUS TUF A15 power, graphics, display and battery
+Icon=preferences-system-power
+Exec=tuf-control
+Terminal=false
+Categories=Settings;HardwareSettings;
+StartupWMClass=tuf-control

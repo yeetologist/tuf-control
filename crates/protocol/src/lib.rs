@@ -1,0 +1,71 @@
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    io::{Error, Read, Result, Write},
+    os::unix::net::UnixStream,
+    time::Duration,
+};
+use tuf_core::{Config, Profile};
+pub const MAX: u64 = 262144;
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Request {
+    Status,
+    Inspect,
+    Save {
+        config: Config,
+    },
+    Apply {
+        id: String,
+        draft: Option<Profile>,
+        pin: bool,
+    },
+    Safe,
+    Restore,
+    ResetCo,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Message {
+    pub version: u8,
+    pub request: Request,
+}
+pub fn decode(r: impl Read) -> Result<Request> {
+    let mut bytes = vec![];
+    r.take(MAX + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > MAX as usize {
+        return Err(Error::other("request too large"));
+    }
+    let m: Message = serde_json::from_slice(&bytes)?;
+    if m.version != 1 {
+        return Err(Error::other("protocol version mismatch"));
+    }
+    Ok(m.request)
+}
+pub fn call(request: Request) -> Result<Value> {
+    let mut s = UnixStream::connect("/run/tuf-control.sock")?;
+    s.set_read_timeout(Some(Duration::from_secs(48)))?;
+    s.set_write_timeout(Some(Duration::from_secs(3)))?;
+    s.write_all(&serde_json::to_vec(&Message {
+        version: 1,
+        request,
+    })?)?;
+    s.shutdown(std::net::Shutdown::Write)?;
+    let v: Value = serde_json::from_reader(s.take(MAX * 2))?;
+    if let Some(e) = v["error"].as_str() {
+        return Err(Error::other(e.to_owned()));
+    }
+    v.get("result")
+        .cloned()
+        .ok_or(Error::other("invalid reply"))
+}
+#[test]
+fn reject_unknown() {
+    for s in [
+        r#"{"version":2,"request":{"op":"safe"}}"#,
+        r#"{"version":1,"request":{"op":"exec"}}"#,
+    ] {
+        assert!(decode(s.as_bytes()).is_err())
+    }
+    assert!(decode(vec![0; MAX as usize + 1].as_slice()).is_err())
+}
