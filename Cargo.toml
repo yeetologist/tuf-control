@@ -11,7 +11,6 @@ tuf-hardware={path="crates/hardware"}
 [profile.dev]
 debug = 0
 
-# zed-async-tar still requests xattr 0.2 (removed libc::ENOATTR).
 [patch.crates-io]
 xattr = { path = "compat" }
 
@@ -19,3 +18,24 @@ xattr = { path = "compat" }
 opt-level=1
 [profile.release.package."*"]
 opt-level=1
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+todo = "deny"
+unimplemented = "deny"
+panic = "deny"
+str_to_string = "warn"
+use_self = "warn"
+derive_partial_eq_without_eq = "warn"
+clone_on_ref_ptr = "warn"
+branches_sharing_code = "warn"
+or_fun_call = "warn"
+significant_drop_in_scrutinee = "warn"
+unused_peekable = "warn"
+redundant_clone = "warn"
+pedantic = { level = "warn", priority = -1 }
+unreachable = "deny"

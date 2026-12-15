@@ -5,8 +5,6 @@ if [[ ! -x target/debug/tuf-control ]]; then
     nix-shell --run 'cargo build --locked'
 fi
 export LD_LIBRARY_PATH="$(nix-instantiate --eval --strict --json -E 'with import <nixpkgs> {}; lib.makeLibraryPath [ wayland vulkan-loader libxkbcommon ]' | tr -d '"'):/run/opengl-driver/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-# NVIDIA 615 + GPUI 0.2 can stop presenting after three Wayland frames.
-# Only select a renderer for this process, never change the display MUX.
 icds=/run/opengl-driver/share/vulkan/icd.d
 if [[ -n ${WAYLAND_DISPLAY:-} && -z ${VK_DRIVER_FILES:-}${VK_ICD_FILENAMES:-} && ${TUF_RENDERER:-auto} != native ]]; then
     for node in /sys/class/drm/renderD*; do

@@ -9,3 +9,6 @@ tuf-protocol.workspace=true
 tuf-hardware.workspace=true
 serde_json.workspace=true
 gpui = { version = "=0.2.2", default-features = false, features = ["wayland", "x11"] }
+
+[lints]
+workspace = true

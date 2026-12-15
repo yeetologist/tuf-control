@@ -15,6 +15,7 @@ jobs:
           persist-credentials: false
       - uses: cachix/install-nix-action@v31
       - uses: Swatinem/rust-cache@v2
+      - run: python3 .github/check-source.py
       - run: nix develop -c cargo fmt --all -- --check
       - run: nix develop -c cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: nix develop -c cargo test --locked --workspace

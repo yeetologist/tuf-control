@@ -1,4 +1,3 @@
-//! systemd Accept=yes. No caller-selected programs or filesystem paths.
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -6,12 +5,16 @@ use std::{
     path::Path,
 };
 use tuf_core::{Active, Config, Limits, Profile};
-use tuf_hardware::power::*;
+use tuf_hardware::power::{
+    Failure, Machine, apply, boost_off, check_model, co, cooling, current, epps, inspect, platform,
+    set_platform, supply, transaction,
+};
 use tuf_protocol::{Request, decode};
 const DB: &str = "/var/lib/tuf-control/config.json";
 const ACTIVE: &str = "/run/tuf-control.active";
 const PENDING: &str = "/var/lib/tuf-control/undervolted";
 const ORIGINAL: &str = "/run/tuf-control.snapshot";
+const ROLLED_BACK: &str = "/var/lib/tuf-control/last-fallback";
 const FAULT: &str = "/var/lib/tuf-control/interrupted";
 fn remove(path: &str) -> Result<()> {
     match fs::remove_file(path) {
@@ -25,7 +28,12 @@ fn write(path: &str, bytes: &[u8]) -> Result<()> {
     f.write_all(bytes)?;
     f.sync_all()?;
     fs::rename(tmp, path)?;
-    fs::File::open(Path::new(path).parent().unwrap())?.sync_all()
+    fs::File::open(
+        Path::new(path)
+            .parent()
+            .ok_or_else(|| Error::other("missing parent directory"))?,
+    )?
+    .sync_all()
 }
 fn read<T: serde::de::DeserializeOwned>(path: &str) -> Result<Option<T>> {
     match fs::read(path) {
@@ -38,13 +46,16 @@ fn save(c: &mut Config) -> Result<()> {
     if !c.valid() {
         return Err(Error::other("invalid settings"));
     }
-    c.revision += 1;
+    c.revision = c
+        .revision
+        .checked_add(1)
+        .ok_or_else(|| Error::other("revision exhausted"))?;
     let data = serde_json::to_vec_pretty(c)?;
-    if data.len() > 200000 {
+    if data.len() > 200_000 {
         return Err(Error::other("profile database exceeds size limit"));
     }
     if Path::new(DB).try_exists()? {
-        write(&format!("{DB}.previous"), &fs::read(DB)?)?
+        write(&format!("{DB}.previous"), &fs::read(DB)?)?;
     }
     write(DB, &data)
 }
@@ -60,19 +71,37 @@ fn safe() -> Result<()> {
     b.and(c).and(f)?;
     remove(PENDING)
 }
+fn failure_state(failure: &Failure, fault: &str, fallback: &str, pending: &str) -> Result<()> {
+    let message = failure.to_string();
+    if failure.fallback.is_ok() {
+        write(fallback, message.as_bytes())?;
+        remove(pending)?;
+        remove(fault)
+    } else {
+        write(fault, message.as_bytes())
+    }
+}
+
+fn notice(blocked: bool) -> Option<String> {
+    let path = if blocked { FAULT } else { ROLLED_BACK };
+    fs::read_to_string(path)
+        .ok()
+        .map(|message| message.chars().take(1024).collect())
+}
+
 fn activate(
     c: &Config,
     id: String,
-    profile: Profile,
+    profile: &Profile,
     pin: bool,
     auto: bool,
     src: usize,
 ) -> Result<Value> {
     check_model()?;
-    if !c.valid_profile(&profile) {
+    if !c.valid_profile(profile) {
         return Err(Error::other("invalid draft"));
     }
-    let p = c.target(&profile, auto);
+    let p = c.target(profile, auto);
     if src != supply()? {
         return Err(Error::other("supply changed"));
     }
@@ -101,21 +130,23 @@ fn activate(
         Ok(w) => w,
         Err(e) => {
             remove(ACTIVE)?;
-            return Err(e);
+            failure_state(&e, FAULT, ROLLED_BACK, PENDING)?;
+            return Err(Error::other(e.to_string()));
         }
     };
     if supply()? != src {
-        let _ = safe();
+        write(FAULT, b"Power source changed after applying the profile")?;
+        safe()?;
         return Err(Error::other("power changed; check recovery"));
     }
     if p.cpu.0[4] == 0 {
         remove(PENDING)?;
         if profile.cpu.0[4] != 0 {
-            warnings.push("undervolt blocked; CO 0 requested".into())
+            warnings.push("undervolt blocked; CO 0 requested".into());
         }
     }
     if auto && p.hz.is_some() {
-        warnings.push("display switching requires a desktop client".into())
+        warnings.push("display switching requires a desktop client".into());
     }
     let a = Active {
         id,
@@ -125,12 +156,13 @@ fn activate(
         warnings,
     };
     write(ACTIVE, &serde_json::to_vec(&a)?)?;
+    remove(ROLLED_BACK)?;
     remove(FAULT)?;
     Ok(json!(a))
 }
 fn restore() -> Result<()> {
     let (src, mode, limits, epp): (usize, String, Limits, Option<String>) =
-        read(ORIGINAL)?.ok_or(Error::other("no snapshot this boot"))?;
+        read(ORIGINAL)?.ok_or_else(|| Error::other("no snapshot this boot"))?;
     if supply()? != src {
         return Err(Error::other("original power source required"));
     }
@@ -145,7 +177,7 @@ fn restore() -> Result<()> {
 fn handle(op: &str) -> Result<Value> {
     let lock = fs::File::create("/run/tuf-control.lock")?;
     if op == "auto" {
-        lock.lock()?
+        lock.lock()?;
     } else {
         lock.try_lock()
             .map_err(|_| Error::other("busy: transaction or benchmark in progress"))?;
@@ -159,25 +191,14 @@ fn handle(op: &str) -> Result<Value> {
     } else {
         Some(decode(io::stdin().lock())?)
     };
-    if matches!(req, Some(Request::Safe | Request::Restore)) {
-        write(FAULT, b"recovery requested")?;
-        safe()?;
-        let mut c = read::<Config>(DB)?.unwrap_or_default();
-        c.automatic = false;
-        c.allow_co = false;
-        c.restore_co = false;
-        save(&mut c)?;
-        if matches!(req, Some(Request::Restore)) {
-            restore()?;
-        }
-        remove(FAULT)?;
-        return Ok(json!("automation disabled, CO 0 requested; GPU unchanged"));
+    if let Some(Request::Safe | Request::Restore) = req {
+        return recover(matches!(req, Some(Request::Restore)));
     }
     let mut c: Config = read(DB)?.unwrap_or_default();
     if !c.valid() {
         return Err(Error::other("invalid stored profile data"));
     }
-    let mut active: Option<Active> = read(ACTIVE)?;
+    let active: Option<Active> = read(ACTIVE)?;
     let blocked = Path::new(FAULT).try_exists()?;
     if Path::new(PENDING).try_exists()? && fs::read_to_string(PENDING)? != boot()? {
         c.restore_co = false;
@@ -186,9 +207,15 @@ fn handle(op: &str) -> Result<Value> {
         remove(PENDING)?;
     }
     match req {
-        Some(Request::Status) => Ok(
-            json!({"config":c,"active":active,"blocked":blocked,"source":supply().ok(),"platform":platform().ok(),"boost":fs::read_to_string("/sys/devices/system/cpu/cpufreq/boost")?.trim()}),
-        ),
+        Some(Request::Status) => Ok(json!({
+            "config": c,
+            "active": active,
+            "blocked": blocked,
+            "failure": notice(blocked),
+            "source": supply().ok(),
+            "platform": platform().ok(),
+            "boost": fs::read_to_string("/sys/devices/system/cpu/cpufreq/boost")?.trim()
+        })),
         Some(Request::Inspect) => Ok(inspect()),
         Some(Request::ResetCo) => {
             check_model()?;
@@ -212,44 +239,75 @@ fn handle(op: &str) -> Result<Value> {
         }
         Some(Request::Apply { id, draft, pin }) => {
             if blocked {
-                return Err(Error::other("run tufctl recover safe first"));
+                let reason =
+                    notice(true).unwrap_or_else(|| "interrupted profile transaction".into());
+                return Err(Error::other(format!(
+                    "{reason}; run tufctl recover safe first"
+                )));
             }
-            let stored = c.profiles.get(&id).ok_or(Error::other("unknown profile"))?;
+            let stored = c
+                .profiles
+                .get(&id)
+                .ok_or_else(|| Error::other("unknown profile"))?;
             activate(
                 &c,
                 id,
-                draft.unwrap_or_else(|| stored.clone()),
+                draft.as_ref().unwrap_or(stored),
                 pin,
                 false,
                 supply()?,
             )
         }
-        None => {
-            if blocked {
-                return Err(Error::other(
-                    "automatic restore blocked by interrupted transaction",
-                ));
-            }
-            let src = supply()?;
-            if active.as_ref().is_some_and(|a| a.source != src) {
-                remove(ACTIVE)?;
-                active = None;
-                if !c.automatic {
-                    safe()?;
-                    return Ok(json!("source changed; safe mode"));
-                }
-            }
-            let Some(id) = c.select(src, active.as_ref()) else {
-                return Ok(json!("no automatic policy"));
-            };
-            let pin = active.as_ref().is_some_and(|a| a.pin);
-            let p = active
-                .map(|a| a.profile)
-                .unwrap_or_else(|| c.profiles[&id].clone());
-            activate(&c, id, p, pin, true, src)
-        }
-        _ => unreachable!(),
+        None => automatic(&c, active, blocked),
+        Some(Request::Safe | Request::Restore) => Err(Error::other("unexpected recovery request")),
     }
+}
+fn recover(restore_snapshot: bool) -> Result<Value> {
+    write(FAULT, b"recovery requested")?;
+    safe()?;
+    let mut c = read::<Config>(DB)?.unwrap_or_default();
+    c.automatic = false;
+    c.allow_co = false;
+    c.restore_co = false;
+    save(&mut c)?;
+    if restore_snapshot {
+        restore()?;
+    }
+    remove(ROLLED_BACK)?;
+    remove(FAULT)?;
+    Ok(json!("automation disabled, CO 0 requested; GPU unchanged"))
+}
+fn automatic(c: &Config, mut active: Option<Active>, blocked: bool) -> Result<Value> {
+    if blocked {
+        return Err(Error::other(
+            "automatic restore blocked by interrupted transaction",
+        ));
+    }
+    if Path::new(ROLLED_BACK).try_exists()? {
+        return Ok(json!(
+            "automatic restore paused after fallback; apply manually or recover"
+        ));
+    }
+    let src = supply()?;
+    if active.as_ref().is_some_and(|a| a.source != src) {
+        remove(ACTIVE)?;
+        active = None;
+        if !c.automatic {
+            safe()?;
+            return Ok(json!("source changed; safe mode"));
+        }
+    }
+    let Some(id) = c.select(src, active.as_ref()) else {
+        return Ok(json!("no automatic policy"));
+    };
+    let pin = active.as_ref().is_some_and(|a| a.pin);
+    let profile = active
+        .as_ref()
+        .filter(|a| a.id == id)
+        .map(|a| &a.profile)
+        .or_else(|| c.profiles.get(&id))
+        .ok_or_else(|| Error::other("unknown automatic profile"))?;
+    activate(c, id, profile, pin, true, src)
 }
 fn main() {
     let op = std::env::args().nth(1).unwrap_or_default();
@@ -263,5 +321,33 @@ fn main() {
             json!({"error":e.to_string()})
         }
     };
-    println!("{reply}")
+    println!("{reply}");
+}
+
+#[test]
+fn fallback_marker_lifecycle() -> Result<()> {
+    use tuf_hardware::power::Stage;
+    let root = std::env::temp_dir().join(format!("tuf-state-{}", std::process::id()));
+    fs::create_dir(&root)?;
+    let path = |name: &str| root.join(name).to_string_lossy().into_owned();
+    let fault = path("fault");
+    let fallback = path("fallback");
+    let pending = path("pending");
+    write(&fault, b"interrupted")?;
+    write(&pending, b"pending")?;
+    let mut failure = Failure {
+        stage: Stage::Cpu,
+        cause: Error::other("STAPM mismatch"),
+        fallback: Err(Error::other("power changed")),
+    };
+    failure_state(&failure, &fault, &fallback, &pending)?;
+    assert!(fs::read_to_string(&fault)?.contains("fallback failed"));
+    assert!(Path::new(&pending).try_exists()?);
+    assert!(!Path::new(&fallback).try_exists()?);
+    failure.fallback = Ok(());
+    failure_state(&failure, &fault, &fallback, &pending)?;
+    assert!(!Path::new(&fault).try_exists()?);
+    assert!(!Path::new(&pending).try_exists()?);
+    assert!(fs::read_to_string(&fallback)?.contains("STAPM mismatch"));
+    fs::remove_dir_all(root)
 }

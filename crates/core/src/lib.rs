@@ -3,22 +3,25 @@ use std::collections::BTreeMap;
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Limits(pub [i32; 6]);
 impl Limits {
+    #[must_use]
     pub fn valid(&self) -> bool {
-        let [s, l, f, t, co, b] = self.0;
-        (10..=45).contains(&s)
-            && s <= l
-            && l <= 50
-            && l <= f
-            && f <= 55
-            && (70..=93).contains(&t)
+        let [sustained, slow, fast, temperature, co, boost] = self.0;
+        (10..=45).contains(&sustained)
+            && sustained <= slow
+            && slow <= 50
+            && slow <= fast
+            && fast <= 55
+            && (70..=93).contains(&temperature)
             && (-30..=0).contains(&co)
             && co % 5 == 0
-            && (0..=1).contains(&b)
+            && (0..=1).contains(&boost)
     }
+    #[must_use]
     pub fn args(self) -> Vec<String> {
         self.0.map(|n| n.to_string()).to_vec()
     }
-    #[allow(dead_code)]
+    #[cfg(test)]
+    #[must_use]
     pub fn parse(args: &[String]) -> Option<Self> {
         Some(Self(
             args.iter()
@@ -37,7 +40,7 @@ pub const EPP: [&str; 5] = [
     "performance",
     "platform",
 ];
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Profile {
     pub name: String,
@@ -48,14 +51,24 @@ pub struct Profile {
     pub gpu: Option<String>,
     pub hz: Option<u16>,
 }
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Fan {
     pub temp: [u8; 8],
     pub cpu: [u8; 8],
     pub gpu: [u8; 8],
 }
+impl Default for Fan {
+    fn default() -> Self {
+        Self {
+            temp: [20, 56, 64, 70, 75, 80, 85, 88],
+            cpu: [2, 13, 35, 47, 61, 71, 84, 100],
+            gpu: [1, 13, 37, 51, 63, 74, 86, 100],
+        }
+    }
+}
 impl Fan {
+    #[must_use]
     pub fn valid(&self) -> bool {
         self.temp[0] >= 20
             && self.temp[7] <= 90
@@ -66,6 +79,7 @@ impl Fan {
                     && self.temp.iter().zip(*v).all(|(&t, &p)| t < 75 || p >= 50)
             })
     }
+    #[must_use]
     pub fn data(&self, gpu: bool) -> String {
         self.temp
             .iter()
@@ -87,11 +101,23 @@ pub struct Config {
     pub allow_co: bool,
     pub restore_co: bool,
 }
+impl Default for Profile {
+    fn default() -> Self {
+        Self {
+            name: "Balanced".into(),
+            mode: "balanced".into(),
+            cpu: Limits([20, 20, 25, 80, 0, 0]),
+            epp: "balance_power".into(),
+            fan: "factory".into(),
+            gpu: None,
+            hz: None,
+        }
+    }
+}
 impl Default for Config {
     fn default() -> Self {
-        let profiles = [
+        let mut profiles: BTreeMap<_, _> = [
             ("Silent", 0, 0, [15, 15, 15, 75, 0, 0]),
-            ("Balanced", 1, 1, [20, 20, 25, 80, 0, 0]),
             ("Compile", 1, 1, [20, 20, 20, 85, 0, 1]),
             ("Gaming", 2, 2, [25, 25, 30, 85, 0, 0]),
             ("Render", 2, 3, [35, 35, 40, 90, 0, 1]),
@@ -113,18 +139,12 @@ impl Default for Config {
             )
         })
         .collect();
+        profiles.insert("balanced".into(), Profile::default());
         Self {
             version: 1,
             revision: 0,
             profiles,
-            fans: BTreeMap::from([(
-                "turbo_rust".into(),
-                Fan {
-                    temp: [20, 56, 64, 70, 75, 80, 85, 88],
-                    cpu: [2, 13, 35, 47, 61, 71, 84, 100],
-                    gpu: [1, 13, 37, 51, 63, 74, 86, 100],
-                },
-            )]),
+            fans: BTreeMap::from([("turbo_rust".into(), Fan::default())]),
             mapping: ["silent", "balanced", "balanced"].map(String::from),
             automatic: false,
             allow_co: false,
@@ -132,6 +152,7 @@ impl Default for Config {
         }
     }
 }
+#[must_use]
 pub fn valid_id(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 48
@@ -152,6 +173,7 @@ impl Config {
                 .is_none_or(|s| valid_id(s) && !s.starts_with('-'))
             && matches!(p.hz, None | Some(60 | 165))
     }
+    #[must_use]
     pub fn valid(&self) -> bool {
         self.version == 1
             && (!self.restore_co || self.allow_co)
@@ -164,10 +186,11 @@ impl Config {
                 valid_id(k) && !matches!(k.as_str(), "factory" | "unchanged") && v.valid()
             })
     }
+    #[must_use]
     pub fn target(&self, p: &Profile, auto: bool) -> Profile {
         let mut t = p.clone();
         if !self.allow_co || (auto && !self.restore_co) {
-            t.cpu.0[4] = 0
+            t.cpu.0[4] = 0;
         }
         if t.epp == "platform" {
             t.epp = match t.mode.as_str() {
@@ -175,7 +198,7 @@ impl Config {
                 "performance" => "performance",
                 _ => "balance_power",
             }
-            .into()
+            .into();
         }
         t
     }
@@ -189,6 +212,7 @@ pub struct Active {
     pub warnings: Vec<String>,
 }
 impl Config {
+    #[must_use]
     pub fn select(&self, source: usize, last: Option<&Active>) -> Option<String> {
         let default = self.mapping.get(source)?;
         if let Some(a) = last.filter(|p| p.source == source && self.profiles.contains_key(&p.id)) {
@@ -198,22 +222,23 @@ impl Config {
     }
 }
 #[test]
-fn profiles() {
+fn profiles() -> Result<(), &'static str> {
     let mut c = Config::default();
     assert!(c.valid());
     assert_eq!(c.profiles.len(), 6);
-    let mut p = c.profiles["compile"].clone();
+    let mut p = c.profiles.get("compile").ok_or("missing compile")?.clone();
     p.cpu.0[4] = -25;
     assert_eq!(c.target(&p, false).cpu.0[4], 0);
     c.allow_co = true;
     assert_eq!(c.target(&p, true).cpu.0[4], 0);
     c.restore_co = true;
     assert_eq!(c.target(&p, true).cpu.0[4], -25);
-    c.fans.get_mut("turbo_rust").unwrap().cpu[7] = 25;
+    c.fans.get_mut("turbo_rust").ok_or("missing curve")?.cpu[7] = 25;
     assert!(!c.valid());
+    Ok(())
 }
 #[test]
-fn sources() {
+fn sources() -> Result<(), &'static str> {
     let c = Config {
         automatic: true,
         ..Default::default()
@@ -221,13 +246,14 @@ fn sources() {
     let a = Active {
         id: "gaming".into(),
         source: 2,
-        profile: c.profiles["gaming"].clone(),
+        profile: c.profiles.get("gaming").ok_or("missing gaming")?.clone(),
         pin: false,
         warnings: vec![],
     };
-    assert_eq!(c.select(2, Some(&a)).unwrap(), "gaming");
-    assert_eq!(c.select(0, Some(&a)).unwrap(), "silent");
-    assert!(c.select(3, None).is_none())
+    assert_eq!(c.select(2, Some(&a)).as_deref(), Some("gaming"));
+    assert_eq!(c.select(0, Some(&a)).as_deref(), Some("silent"));
+    assert!(c.select(3, None).is_none());
+    Ok(())
 }
 #[cfg(test)]
 mod test {
@@ -237,7 +263,7 @@ mod test {
         for a in [[15, 15, 20, 93, 0, 0], [30, 30, 35, 85, -30, 1]] {
             let x = Limits(a);
             assert!(x.valid());
-            assert_eq!(Limits::parse(&x.args()), Some(x))
+            assert_eq!(Limits::parse(&x.args()), Some(x));
         }
         for a in [
             [20, 15, 25, 93, 0, 0],
@@ -247,7 +273,7 @@ mod test {
             [15, 15, 15, 90, 5, 0],
             [15, 15, 20, 90, 0, 2],
         ] {
-            assert!(!Limits(a).valid())
+            assert!(!Limits(a).valid());
         }
     }
 }

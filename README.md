@@ -40,6 +40,10 @@ tufctl export > backup.json
 
 ## Recovery
 
+The daemon writes the CPU limits once and checks them up to four times, waiting 400, 200, 400 and 600 ms before successive reads. It aborts on a power source or platform change, unexpected boost, or a read error. A second verification after setting boost must pass before a negative CO request. The Monitor values are snapshots, not a continuous guarantee.
+
+A successful fallback leaves boost off, requests CO 0 and pauses automatic restore until a successful manual apply or recovery. Review the failure in the GUI or `tufctl status --json` before retrying. A failed fallback or interruption still requires recovery. Older daemons only stored a generic interruption marker; use the journal for the original failure.
+
 `tufctl recover safe` disables profile automation, requests CO 0 and boost off, and disables custom fans for the current mode. `tufctl recover restore` also attempts to restore the first CPU snapshot of this boot on the original supply. Neither resets all firmware settings or undoes LACT settings. Rollback is best effort. Interrupted transactions block automatic reapplication. After an unclean shutdown with a pending undervolt marker, negative CO is locked. For emergency boot mask `tuf-restore.service` via `systemd.mask=tuf-restore.service`; mask `lactd.service` separately if necessary. Use the previous NixOS generation if needed. Inspect `journalctl -b -u 'tuf-controld@*' -u tuf-restore`.
 
 ## Development

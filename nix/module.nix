@@ -31,7 +31,6 @@ in {
   services.asusd.enable = true;
   services.supergfxd.enable = true;
   services.lact.enable = true;
-  services.power-profiles-daemon.enable = lib.mkDefault false;
   environment.systemPackages = [ daemon pkgs.ryzenadj ];
   boot.extraModulePackages = [ config.boot.kernelPackages.ryzen-smu ];
   boot.kernelModules = [ "ryzen_smu" ];
@@ -54,7 +53,6 @@ in {
       ''}
     '';
   };
-  # Restart the short timer, not a running CPU transaction.
   services.udev.extraRules = ''
     ACTION=="change", SUBSYSTEM=="power_supply", KERNEL=="ACAD|ucsi-source-psy-*", RUN+="${pkgs.systemd}/bin/systemctl --no-block restart tuf-power.timer"
   '';
