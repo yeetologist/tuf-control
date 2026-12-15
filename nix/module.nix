@@ -1,16 +1,7 @@
-{ pkgs, ... }:
+{config,pkgs,lib,...}:
 let
-  daemon = pkgs.runCommand "tuf-controld" {
-    nativeBuildInputs = [ pkgs.rustc pkgs.stdenv.cc ];
-    TUF_RYZENADJ = "${pkgs.ryzenadj}/bin/ryzenadj";
-  } ''
-    mkdir -p src/bin $out/bin
-    cp ${../src/limits.rs} src/limits.rs
-    cp ${../src/bin/tuf-controld.rs} src/bin/tuf-controld.rs
-    rustc --edition=2024 --cfg standalone --test src/bin/tuf-controld.rs -o tests
-    ./tests
-    rustc --edition=2024 --cfg standalone -O src/bin/tuf-controld.rs -o $out/bin/tuf-controld
-  '';
+  cfg = config.services.tuf-control;
+  daemon = cfg.package;
   sandbox = {
       StateDirectory = "tuf-control";
       StateDirectoryMode = "0700";
@@ -26,6 +17,43 @@ let
       RestrictAddressFamilies = [ "AF_UNIX" ];
   };
 in {
+  options.services.tuf-control = {
+    enable = lib.mkEnableOption "FA507UI TUF Control";
+    users = lib.mkOption { type = lib.types.listOf lib.types.str; default = []; };
+    package = lib.mkOption { type = lib.types.package; default = pkgs.callPackage ./package.nix {}; };
+    takeOwnership = lib.mkEnableOption "coordinate ASUS EPP and platform switching; back up asusd.ron first";
+  };
+  config = lib.mkIf cfg.enable {
+  assertions = [
+    { assertion = !config.services.power-profiles-daemon.enable && !config.services.tlp.enable && !config.services.auto-cpufreq.enable;
+      message = "Disable competing CPU profile services before enabling TUF Control."; }
+  ];
+  services.asusd.enable = true;
+  services.supergfxd.enable = true;
+  services.lact.enable = true;
+  services.power-profiles-daemon.enable = lib.mkDefault false;
+  environment.systemPackages = [ daemon pkgs.ryzenadj ];
+  boot.extraModulePackages = [ config.boot.kernelPackages.ryzen-smu ];
+  boot.kernelModules = [ "ryzen_smu" ];
+  users.users = lib.genAttrs cfg.users (_: {extraGroups = [ "tuf-control" ];});
+  systemd.services.tuf-initialize = {
+    description = "FA507UI boot fallback and platform ownership";
+    before = [ "asusd.service" "tuf-restore.service" ];
+    wantedBy = [ "multi-user.target" ];
+    serviceConfig = {Type = "oneshot"; RemainAfterExit = true;};
+    script = ''
+      ${pkgs.gnugrep}/bin/grep -q FA507UI /sys/class/dmi/id/product_name || exit 0
+      ${pkgs.gnugrep}/bin/grep -q 8945H /proc/cpuinfo || exit 0
+      echo 0 > /sys/devices/system/cpu/cpufreq/boost
+      ${lib.optionalString cfg.takeOwnership ''
+        file=/etc/asusd/asusd.ron
+        if test -f "$file"; then
+          cp -n "$file" "$file.before-tuf" || test -f "$file.before-tuf"
+          ${pkgs.gnused}/bin/sed -i -E 's/(platform_profile_linked_epp|change_platform_profile_on_ac|change_platform_profile_on_battery): true/\1: false/' "$file"
+        fi
+      ''}
+    '';
+  };
   # Restart the short timer, not a running CPU transaction.
   services.udev.extraRules = ''
     ACTION=="change", SUBSYSTEM=="power_supply", KERNEL=="ACAD|ucsi-source-psy-*", RUN+="${pkgs.systemd}/bin/systemctl --no-block restart tuf-power.timer"
@@ -36,15 +64,15 @@ in {
     Unit = "tuf-restore.service";
   };
   systemd.services.tuf-restore = {
-    description = "Restore TUF CPU policy";
+    description = "Restore TUF workload policy";
     wantedBy = [ "multi-user.target" "suspend.target" "hibernate.target" "hybrid-sleep.target" "suspend-then-hibernate.target" ];
-    after = [ "asusd.service" "power-profiles-daemon.service" "systemd-suspend.service" "systemd-hibernate.service" "systemd-hybrid-sleep.service" "systemd-suspend-then-hibernate.service" "tuf-clean-shutdown.service" ];
-    unitConfig.ConditionPathExists = "/var/lib/tuf-control/policy";
+    after = [ "asusd.service" "lactd.service" "systemd-suspend.service" "systemd-hibernate.service" "systemd-hybrid-sleep.service" "systemd-suspend-then-hibernate.service" "tuf-clean-shutdown.service" ];
+
     serviceConfig = sandbox // {
       Type = "oneshot";
       ExecStartPre = "${pkgs.coreutils}/bin/sleep 2";
       ExecStart = "${daemon}/bin/tuf-controld auto";
-      TimeoutStartSec = 20;
+      TimeoutStartSec = 55;
     };
   };
   systemd.services.tuf-clean-shutdown = {
@@ -70,14 +98,15 @@ in {
     };
   };
   systemd.services."tuf-controld@" = {
-    description = "TUF CPU profile request";
+    description = "TUF workload profile request";
     serviceConfig = sandbox // {
       ExecStart = "${daemon}/bin/tuf-controld";
       StandardInput = "socket";
       StandardOutput = "socket";
       StandardError = "journal";
-      RuntimeMaxSec = 15;
+      RuntimeMaxSec = 45;
       TimeoutStopSec = 2;
     };
   };
+}
 }
