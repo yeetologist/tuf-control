@@ -6,7 +6,7 @@ use gpui::{
 };
 use serde_json::Value;
 use std::time::Duration;
-use tuf_core::{Config, EPP, Fan, MODES, Profile};
+use tuf_core::{Config, EPP, Fan, Limits, MODES, Profile};
 use tuf_hardware::{self as system, Action};
 use tuf_protocol::{Request, call};
 struct Panel {
@@ -298,7 +298,13 @@ impl Panel {
             ("Sustained · STAPM", 10, 45, 1, "W"),
             ("Slow PPT", 10, 50, 1, "W"),
             ("Fast PPT", 10, 55, 1, "W"),
-            ("Thermal limit", 70, 93, 1, "°C"),
+            (
+                "Thermal limit",
+                Limits::MIN_TEMP_C,
+                Limits::MAX_TEMP_C,
+                1,
+                "°C",
+            ),
             ("Curve Optimizer target", -30, 0, 5, ""),
             ("Charge limit", 40, 100, 5, "%"),
         ][i];

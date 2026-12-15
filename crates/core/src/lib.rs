@@ -3,6 +3,9 @@ use std::collections::BTreeMap;
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Limits(pub [i32; 6]);
 impl Limits {
+    pub const MIN_TEMP_C: i32 = 70;
+    pub const MAX_TEMP_C: i32 = 95;
+
     #[must_use]
     pub fn valid(&self) -> bool {
         let [sustained, slow, fast, temperature, co, boost] = self.0;
@@ -11,7 +14,7 @@ impl Limits {
             && slow <= 50
             && slow <= fast
             && fast <= 55
-            && (70..=93).contains(&temperature)
+            && (Self::MIN_TEMP_C..=Self::MAX_TEMP_C).contains(&temperature)
             && (-30..=0).contains(&co)
             && co % 5 == 0
             && (0..=1).contains(&boost)
@@ -259,6 +262,13 @@ fn sources() -> Result<(), &'static str> {
 mod test {
     use super::*;
     #[test]
+    fn thermal_boundaries() {
+        for temperature in 69..=96 {
+            let limits = Limits([20, 20, 25, temperature, 0, 0]);
+            assert_eq!(limits.valid(), (70..=95).contains(&temperature));
+        }
+    }
+    #[test]
     fn guard() {
         for a in [[15, 15, 20, 93, 0, 0], [30, 30, 35, 85, -30, 1]] {
             let x = Limits(a);
@@ -268,7 +278,6 @@ mod test {
         for a in [
             [20, 15, 25, 93, 0, 0],
             [15, 15, 60, 90, 0, 0],
-            [30, 30, 30, 94, 0, 0],
             [25, 25, 30, 90, -35, 1],
             [15, 15, 15, 90, 5, 0],
             [15, 15, 20, 90, 0, 2],
