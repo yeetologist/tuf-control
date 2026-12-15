@@ -434,7 +434,7 @@ _=>{content=content.child(title("RECOVERY   /   GPU TUNING UNCHANGED")).child("D
 }
 fn main() {
     gpui_platform::application().run(|cx| {
-        cx.on_window_closed(|cx| {
+        cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit()
             }
@@ -457,7 +457,7 @@ fn main() {
             },
             |_, cx| cx.new(Panel::new),
         )
-        .unwrap();
+        .detach_and_log_err(cx);
         cx.activate(true);
     })
 }
