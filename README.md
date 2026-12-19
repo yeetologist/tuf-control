@@ -65,7 +65,20 @@ tufctl battery cancel        # end an active override early
 
 If the normal threshold has already returned during an override, the controller confirms it twice and closes the session without another hardware write. A different unexpected threshold stops automatic recovery and records `drifted`. The controller reports unknown ownership and blocks battery changes for that device and boot even after a daemon restart. Inspect the journal and other writers; do not delete the journal or repeatedly try to apply a limit.
 
-The controller journals the last battery transaction under `/var/lib/tuf-control-central/battery.json`, separate from legacy settings. Failed writes attempt bounded rollback; ambiguous values, invalid records and interrupted transactions block further changes. Check `tufctl battery status --json` and `journalctl -b -u tuf-controld`. If a pending transaction cannot be restored, preserve the journal and investigate independently before any further tuning. No cross-boot replay. `tuf-recover safe` in `tuf-recovery` currently verifies only CPU boost disablement and release of both custom fan curves, reporting `recovery_incomplete` (exit code 2) because Curve Optimizer, CPU limits, GPU tuning and physical fan motion are unverified. Charge scheduling and the remaining hardware domains are [planned](docs/architecture/roadmap.md), not available in central modes yet.
+The controller journals the last battery transaction under `/var/lib/tuf-control-central/battery.json`, separate from legacy settings. Failed writes attempt bounded rollback; ambiguous values, invalid records and interrupted transactions block further changes. Check `tufctl battery status --json` and `journalctl -b -u tuf-controld`. If a pending transaction cannot be restored, preserve the journal and investigate independently before any further tuning. No cross-boot replay. `tuf-recover safe` in `tuf-recovery` currently verifies only CPU boost disablement and release of both custom fan curves, reporting `recovery_incomplete` (exit code 2) because Curve Optimizer, CPU limits, GPU tuning and physical fan motion are unverified. Typed workload policies, shared presets, power-source variants, dry-run/backed-up legacy v1 migration, bounded revision history and read-only execution previews are available via `tufctl policy`:
+
+```sh
+tufctl policy status
+tufctl policy plan gaming ac          # preview without changing hardware
+tufctl policy migrate legacy.json     # dry-run migration report
+tufctl policy migrate legacy.json --apply
+tufctl policy export gaming
+tufctl policy preset-users cooling turbo_rust
+tufctl policy history
+tufctl policy restore 0
+```
+
+Saving, migrating, importing or restoring a policy revision never writes to hardware and never activates automation or experimental undervolt permissions. Charge scheduling and hardware writes outside battery thresholds are [planned](docs/architecture/roadmap.md), not active in central modes yet.
 
 ## Legacy installation
 

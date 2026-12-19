@@ -16,7 +16,9 @@ On 2026-12-19 the approved `tuf-managed` temporary activation and [physical thre
 
 Implemented standalone `tuf-recover` (`crates/recovery`, `crates/hardware/src/recovery.rs`) and console `tuf-recovery` specialisation (`nix/recovery.nix`, `nix/recovery-package.nix`, `nix/charge-isolation.nix`, `nix/test-recovery.nix`). [Offline and VM verified](docs/evidence/controller.md#independent-recovery--tuf-recover-and-tuf-recovery): 60 Rust tests, strict Clippy, flake checks, all three VM suites and the ephemeral host build with `tuf-baseline`, `tuf-managed` and `tuf-recovery` passed. Not activated or physically booted.
 
-Next work: M4 typed workload model / migration / policy resolver (and remaining M1/M3 lifecycle work: capability registry, resume handling, physical recovery boot when separately approved). Keep unrelated hardware domains unowned until their ownership and recovery gates pass. The user wants autonomous implementation and short instructions for physical actions.
+Implemented M4 typed workload policy engine, legacy v1 migration and read-only execution planner (`crates/core/src/policy*`, `crates/daemon/src/controller/policy.rs`, `crates/cli/src/policy.rs`). [Offline and VM verified](docs/evidence/controller.md#typed-workloads-migration-and-execution-planner-m4): 70 Rust tests, strict Clippy, source check (longest function 84 lines), flake checks and all three VM suites passed.
+
+Next work: M5 native ASUS platform profile and cooling verification (plus remaining M1/M3 lifecycle work: capability registry, resume handling, physical `tuf-recovery` boot when separately approved). Keep unrelated hardware domains unowned until their ownership and recovery gates pass. The user wants autonomous implementation and short instructions for physical actions.
 
 ## Development boundaries
 
