@@ -7,8 +7,8 @@ The table tracks the **new** controller, not what the existing applications can 
 | Capability | Previous path / reference | Intended owner or backend | Evidence / open gate |
 |---|---|---|---|
 | Identity, supply, platform observation | `power::check_model`, `power::supply` | passive sysfs | `discovery::snapshot` integrated and offline tested; AC and both offline UCSI ports observed live; USB-C negotiation untested |
-| Charge threshold | asusd, UPower | native battery (temporary Managed) | [Set, controller restart and restore](docs/evidence/controller.md#physical-battery-test--2026-12-19) and [UPower handoff](docs/evidence/controller.md#physical-upower-handoff--2026-12-19) verified on AC; suspend, supply transitions and cold boot pending |
-| Conservation and one-time full charge | asusd `one_shot_full_charge`, `restore_charge_limit` | `charging::FullCharge`, `controller::conservation` | [Offline checks](docs/evidence/controller.md#one-time-full-charge); physical expiry, unplug and recovery pending |
+| Charge threshold | asusd, UPower | native battery (temporary Managed) | [Set, controller restart and restore](docs/evidence/controller.md#physical-battery-test--2026-12-19) and [UPower handoff](docs/evidence/controller.md#physical-upower-handoff--2026-12-19) verified on AC; barrel disconnect/reconnect verified below; suspend, USB-C and cold boot pending |
+| Conservation and one-time full charge | asusd `one_shot_full_charge`, `restore_charge_limit` | `charging::FullCharge`, `controller::conservation` | [Offline checks](docs/evidence/controller.md#one-time-full-charge); [save, restart, cancel and automatic unplug restoration](docs/evidence/controller.md#physical-one-time-charge-and-barrel-adapter--2026-12-19) verified live; timer-only expiry verified in VM |
 | CPU boost / EPP | `power::apply`, `epps` | native policy | passive boost discovery only; test per-policy rollback |
 | CPU limits / CO | RyzenAdj `lib/api.c` | RyzenAdj then validated SMU | no CO readback; firmware values exceed workload bounds |
 | Platform / custom fans | asusd `ctrl_platform.rs`, `rog-profiles` | ACPI / hwmon | passive flags only; verify both after platform writes |

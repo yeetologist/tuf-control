@@ -106,4 +106,21 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 ```
 
-**Remaining physical check:** In a separately scoped temporary Managed session, verify ownership, saved preference and starting readback. On conventional AC only, save 80 without changing the current threshold, apply 80, request a bounded full charge, restart the controller and verify cancellation back to 80. Start again, disconnect the barrel adapter when prompted, check for a verified 80% restoration, reconnect and verify it stays 80. Restore and independently check the starting hardware value at session end. Do not use this to infer cutoff or charging speed.
+## Physical one-time charge and barrel adapter — 2026-12-19
+
+The battery-only session used a temporary `test` activation with `e80f3b6` on FA507UI. Backups and activation preview checked first. UPower still reported no threshold support and its saved policy checksum did not change. The unprivileged packaged CLI requested changes; the monitor read ACAD and BAT1 directly, independently of cached controller status.
+
+| Action | Observed end threshold and controller state |
+|---|---|
+| Save 80%, without applying | BAT1 stayed at 100%; saved normal limit became 80% |
+| Apply 80%, start five-minute full charge | 80% then 100%; saved limit unchanged |
+| Restart controller | 100%; new process, same start time, remaining time 300→297 s |
+| Cancel | 80%; journal `restored`, reason `cancelled` |
+| Start another override with a ten-minute deadline | 100%, normal 80% |
+| Disconnect barrel adapter, no active USB-C input | ACAD offline first seen at 100%; 80% first seen about 0.6 s later. Journal subsequently showed `restored` / `unplugged` on battery |
+| Reconnect after about 51 s | 80% on reconnection and about 31 s later; no override or undo left |
+| Explicitly return to initial test threshold | 100% immediately and after 7 s; normal preference still 80%, no active override, final journal `verified`, previous 80% |
+
+The time difference is between sampled observations, not a guaranteed latency or proof of which wakeup triggered restoration. Cached status briefly lagged the sysfs change. The monitor exited and 45 private session files passed checksums. Both services remained active and the default generation stayed at 65. The controller was left in the temporary Managed deployment.
+
+This verifies restoration after loss of conventional AC, not a physical charge cutoff: the battery was already full. Timer-only expiry and reboot behavior were tested in the VM, not on the laptop. Suspend/resume, USB-C charging and physical crash recovery remain unverified.
