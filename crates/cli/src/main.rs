@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use std::{
     fs,
-    io::{self, Error, IsTerminal, Result},
+    io::{self, Error, IsTerminal, Result, Write},
     process::{Command, ExitCode},
 };
 use tuf_core::{
@@ -44,12 +44,10 @@ fn interactive_output(args: &mut Vec<&str>, terminal: bool) -> bool {
 }
 fn run(a: &[&str], interactive: bool) -> Result<()> {
     if a.is_empty() || a == ["--help"] {
-        println!("{HELP}");
-        return Ok(());
+        return output(HELP);
     }
     if let Some(request) = controller_request(a)? {
-        println!("{}", controller_output(&call(request)?, interactive)?);
-        return Ok(());
+        return output(&controller_output(&call(request)?, interactive)?);
     }
     let out = match a {
         ["defaults"] => json!(Config::default()),
@@ -220,8 +218,13 @@ fn settings(a: &[&str], mut c: Config) -> Result<()> {
     show(&call(Save { config: c })?)
 }
 fn show(v: &Value) -> Result<()> {
-    println!("{}", serde_json::to_string_pretty(v)?);
-    Ok(())
+    output(&serde_json::to_string_pretty(v)?)
+}
+fn output(text: &str) -> Result<()> {
+    match writeln!(io::stdout().lock(), "{text}") {
+        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        result => result,
+    }
 }
 
 fn controller_output(value: &Value, interactive: bool) -> Result<String> {
