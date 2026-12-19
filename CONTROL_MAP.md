@@ -1,0 +1,22 @@
+# Control map
+
+[Roadmap](docs/architecture/roadmap.md) · [Decisions](docs/architecture/decisions.md) · [Historical baseline](docs/evidence/fa507ui-baseline.md) · [Handoff](HANDOFF.md)
+
+The table tracks the **new** controller, not what the existing applications can do. All rows have design decisions. Record progress as discovered → investigated → designed → implemented → offline tested → integrated → hardware verified → recovery verified → owned → complete. Split out individual controls before granting ownership. No live verification by inference from previous tools.
+
+| Capability | Previous path / reference | Intended owner or backend | Evidence / open gate |
+|---|---|---|---|
+| Identity, supply, platform observation | `power::check_model`, `power::supply` | passive sysfs | AC observed, USB-C negotiation untested |
+| Charge threshold | `hardware::execute`, asusd `ctrl_platform.rs` | native battery | manual 80→100 only; verify controller and restoration |
+| CPU boost / EPP | `power::apply`, `epps` | native policy | test per-policy rollback |
+| CPU limits / CO | RyzenAdj `lib/api.c` | RyzenAdj then validated SMU | no CO readback; firmware values exceed workload bounds |
+| Platform / custom fans | asusd `ctrl_platform.rs`, `rog-profiles` | ACPI / hwmon | independent curves; check both flags after platform writes |
+| GPU clocks, V/F and caps | LACT `gpu_controller/nvidia.rs` | delegated then NVML where supported | avoid default-profile carryover; GPU rollback missing |
+| Dynamic Boost | ASUS, supergfxd, nvidia-powerd | coordinated service | ceiling changed; actual allocation unproven |
+| Radeon / NVIDIA monitoring | kernel, NVML | passive-aware telemetry | validate sleep behavior |
+| GPU switching | supergfxctl `actions.rs` | supergfxd | logout/reboot and pending state; manual only |
+| Display / VRR | Niri IPC | session agent | discover connector, rollback, preserve layout |
+| Overdrive / lighting | ASUS Armoury, `rog-aura` | firmware / LED | RGB write-only, visual confirmation needed |
+| Application rules / pin | `Config::select`, Niri IPC | policy resolver | existing pin ignored |
+| Benchmarks | host `tuf-bench` | exclusive user session | separate markers and divergent CO bounds |
+| Recovery | legacy `safe`, `recover` | independent offline tool | missing ASUS can abort legacy recovery |
