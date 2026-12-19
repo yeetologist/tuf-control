@@ -1,47 +1,94 @@
 use serde_json::{Value, json};
 use std::{
     fs,
-    io::{Error, Result},
-    process::Command,
+    io::{self, Error, IsTerminal, Result},
+    process::{Command, ExitCode},
 };
 use tuf_core::{Config, Fan, Profile};
 use tuf_hardware::{Action, execute};
 use tuf_protocol::{
+    Request,
     Request::{Apply, Inspect, ResetCo, Restore, Safe, Save, Status},
     call,
 };
-const HELP:&str="tufctl status [--json] | inspect | export | import FILE | defaults
+const HELP: &str = "tufctl COMMAND [--json]
+status | capabilities | inspect | export | import FILE | defaults
+battery status | battery set PERCENT | battery restore
+charge PERCENT (alias for battery set; 40..100)
 profile list | show ID | apply ID [--pin] | duplicate ID NEW | rename ID NAME | delete ID | put ID FILE
 fan list | put ID FILE | delete ID | verify ID
-gpu list | mode Hybrid|AsusMuxDgpu|Integrated | charge 40..100 | screen 60|165
+gpu list | mode Hybrid|AsusMuxDgpu|Integrated | screen 60|165
 automation enable|disable|map BATTERY USB_C AC
 undervolt lock|allow-experimental|restore-experimental|reset
 recover safe|restore | benchmark [tuf-bench args]";
-fn main() -> Result<()> {
+fn main() -> ExitCode {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
-    let a = args
-        .iter()
-        .map(String::as_str)
-        .filter(|s| *s != "--json")
-        .collect::<Vec<_>>();
+    let mut args = args.iter().map(String::as_str).collect::<Vec<_>>();
+    let interactive = interactive_output(&mut args, io::stdout().is_terminal());
+    match run(&args, interactive) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("tufctl: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+fn interactive_output(args: &mut Vec<&str>, terminal: bool) -> bool {
+    let interactive = terminal && !args.contains(&"--json");
+    args.retain(|arg| *arg != "--json");
+    interactive
+}
+fn run(a: &[&str], interactive: bool) -> Result<()> {
     if a.is_empty() || a == ["--help"] {
         println!("{HELP}");
         return Ok(());
     }
-    if let ["benchmark", rest @ ..] = a.as_slice() {
+    if let Some(request) = controller_request(a)? {
+        println!("{}", controller_output(&call(request)?, interactive)?);
+        return Ok(());
+    }
+    let out = match a {
+        ["defaults"] => json!(Config::default()),
+        ["inspect"] => call(Inspect)?,
+        ["gpu", "list"] => call(Inspect)?["gpu_profiles"].clone(),
+        ["recover", "safe"] => call(Safe)?,
+        ["recover", "restore"] => call(Restore)?,
+        ["undervolt", "reset"] => call(ResetCo)?,
+        _ => return legacy(a),
+    };
+    show(&out)
+}
+fn controller_request(a: &[&str]) -> Result<Option<Request>> {
+    Ok(Some(match a {
+        ["status"] => Status,
+        ["capabilities"] => Request::Capabilities,
+        ["battery", "status"] => Request::BatteryStatus,
+        ["battery", "restore"] => Request::RestoreCharge,
+        ["battery", "set", value] | ["charge", value] => Request::Charge {
+            percent: charge_limit(value)?,
+        },
+        ["status" | "capabilities" | "battery" | "charge", ..] => return Err(Error::other(HELP)),
+        _ => return Ok(None),
+    }))
+}
+fn legacy_config(status: &Value) -> Result<Config> {
+    if status.get("mode").is_some() || !status["config"].is_object() {
+        return Err(Error::other(
+            "This command requires the legacy daemon; see tufctl capabilities",
+        ));
+    }
+    Ok(serde_json::from_value(status["config"].clone())?)
+}
+fn legacy(a: &[&str]) -> Result<()> {
+    let config = legacy_config(&call(Status)?)?;
+    if let ["benchmark", rest @ ..] = a {
         let status = Command::new("/run/wrappers/bin/sudo")
             .arg("/run/current-system/sw/bin/tuf-bench")
             .args(rest)
             .status()?;
         std::process::exit(status.code().unwrap_or(1))
     }
-    let out = match a.as_slice() {
-        ["defaults"] => json!(Config::default()),
-        ["status"] => call(Status)?,
-        ["inspect"] => call(Inspect)?,
-        ["recover", "safe"] => call(Safe)?,
-        ["recover", "restore"] => call(Restore)?,
-        ["undervolt", "reset"] => call(ResetCo)?,
+    let out = match a {
         ["profile", "apply", id] | ["profile", "apply", id, "--pin"] => {
             let mut r = call(Apply {
                 id: id.to_string(),
@@ -49,17 +96,17 @@ fn main() -> Result<()> {
                 pin: a.len() == 4,
             })?;
             if let Some(hz) = r["profile"]["hz"].as_u64() {
-                r["screen"] = json!(execute(Action::Screen(hz == 165)));
+                let screen = execute(Action::Screen(hz == 165));
+                if let Err(error) = &screen {
+                    eprintln!("tufctl: screen: {error}");
+                }
+                r["screen"] = json!(screen);
             }
             r
-        }
-        ["charge", v] => {
-            json!(execute(Action::Charge(charge_limit(v)?)).map_err(Error::other)?)
         }
         ["screen", v @ ("60" | "165")] => {
             json!(execute(Action::Screen(*v == "165")).map_err(Error::other)?)
         }
-        ["gpu", "list"] => call(Inspect)?["gpu_profiles"].clone(),
         ["gpu", "mode", v] => {
             let name = ["Hybrid", "AsusMuxDgpu", "Integrated"]
                 .into_iter()
@@ -67,11 +114,11 @@ fn main() -> Result<()> {
                 .ok_or_else(|| Error::other("unknown mode"))?;
             json!(execute(Action::Graphics(name)).map_err(Error::other)?)
         }
-        _ => return settings(&a),
+        _ => return settings(a, config),
     };
     show(&out)
 }
-fn charge_limit(value: &str) -> Result<i32> {
+fn charge_limit(value: &str) -> Result<u8> {
     value
         .parse()
         .ok()
@@ -87,9 +134,7 @@ fn charge_bounds() {
         assert!(charge_limit(v).is_err());
     }
 }
-fn settings(a: &[&str]) -> Result<()> {
-    let s = call(Status)?;
-    let mut c: Config = serde_json::from_value(s["config"].clone())?;
+fn settings(a: &[&str], mut c: Config) -> Result<()> {
     let get = |id: &str| {
         c.profiles
             .get(id)
@@ -97,7 +142,7 @@ fn settings(a: &[&str]) -> Result<()> {
             .ok_or_else(|| Error::other("unknown profile"))
     };
     match a {
-        ["export"] => return show(&s["config"]),
+        ["export"] => return show(&json!(c)),
         ["import", path] => {
             let mut n: Config = serde_json::from_slice(&fs::read(path)?)?;
             n.revision = c.revision;
@@ -159,4 +204,197 @@ fn settings(a: &[&str]) -> Result<()> {
 fn show(v: &Value) -> Result<()> {
     println!("{}", serde_json::to_string_pretty(v)?);
     Ok(())
+}
+
+fn controller_output(value: &Value, interactive: bool) -> Result<String> {
+    if !interactive || (value.get("mode").is_none() && value.get("verified").is_none()) {
+        return Ok(serde_json::to_string_pretty(value)?);
+    }
+    if value.get("verified").is_some() {
+        return Ok(format!(
+            "Charge limit: {} (previous: {})\nChanged: {}   Verified: {}",
+            number(&value["threshold_percent"], "%"),
+            number(&value["previous_percent"], "%"),
+            yes_no(&value["changed"]),
+            yes_no(&value["verified"]),
+        ));
+    }
+    let header = format!(
+        "Mode: {}   Snapshot age: {}",
+        text(&value["mode"]),
+        number(&value["age_ms"], " ms"),
+    );
+    let Some(battery) = value.get("battery") else {
+        return Ok(format!("{header}\n{}", battery_summary(value)));
+    };
+    Ok(format!(
+        "{header}   Supported: {}\nPower source: {}   Platform: {}   CPU boost: {}\nCustom fan curves: CPU: {}   GPU: {}\n{}",
+        yes_no(&value["supported"]),
+        text(&value["power"]["source"]),
+        text(&value["platform"]),
+        yes_no(&value["boost"]),
+        yes_no(&value["fans"]["cpu_enabled"]),
+        yes_no(&value["fans"]["gpu_enabled"]),
+        battery_summary(battery),
+    ))
+}
+fn battery_summary(battery: &Value) -> String {
+    let telemetry = &battery["telemetry"];
+    let mut summary = format!(
+        "Battery: {}   {}   {}\nBattery power: {}   Capacity retention: {}\nCharge limit: {}   Previous: {}\nOwner: {}   Writable: {}   Interrupted: {}",
+        text(&battery["name"]),
+        number(&telemetry["capacity_percent"], "%"),
+        text(&telemetry["status"]),
+        number(&telemetry["power_w"], " W"),
+        number(&telemetry["retention_percent"], "%"),
+        number(&battery["threshold_percent"], "%"),
+        number(&battery["previous_percent"], "%"),
+        text(&battery["owner"]),
+        yes_no(&battery["writable"]),
+        yes_no(&battery["interrupted"]),
+    );
+    if let Some(reason) = battery["error"].as_str() {
+        summary.push_str("\nBattery diagnostic: ");
+        summary.push_str(reason);
+    }
+    summary
+}
+fn text(value: &Value) -> &str {
+    value.as_str().unwrap_or("unavailable")
+}
+fn yes_no(value: &Value) -> &'static str {
+    match value.as_bool() {
+        Some(true) => "yes",
+        Some(false) => "no",
+        None => "unavailable",
+    }
+}
+fn number(value: &Value, unit: &str) -> String {
+    if value.is_u64() {
+        format!("{value}{unit}")
+    } else if let Some(n) = value.as_f64() {
+        format!("{n:.1}{unit}")
+    } else {
+        "unavailable".into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn controller_commands() -> Result<()> {
+        assert!(matches!(controller_request(&["status"])?, Some(Status)));
+        assert!(matches!(
+            controller_request(&["capabilities"])?,
+            Some(Request::Capabilities)
+        ));
+        assert!(matches!(
+            controller_request(&["battery", "status"])?,
+            Some(Request::BatteryStatus)
+        ));
+        assert!(matches!(
+            controller_request(&["battery", "restore"])?,
+            Some(Request::RestoreCharge)
+        ));
+        for percent in [40, 80, 100] {
+            let value = percent.to_string();
+            for command in [&["charge", value.as_str()][..], &["battery", "set", &value]] {
+                assert!(
+                    matches!(controller_request(command)?, Some(Request::Charge { percent: n }) if n == percent)
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_commands_do_not_fall_back_to_legacy() {
+        for command in [
+            &["battery"][..],
+            &["charge"],
+            &["charge", "39"],
+            &["charge", "80", "90"],
+            &["battery", "set"],
+            &["battery", "set", "101"],
+            &["battery", "set", "256"],
+            &["battery", "restore", "80"],
+            &["capabilities", "extra"],
+        ] {
+            assert!(controller_request(command).is_err());
+        }
+    }
+
+    #[test]
+    fn legacy_gate_rejects_missing_or_ambiguous_status() {
+        let mut status = json!({"config": Config::default()});
+        assert!(legacy_config(&status).is_ok());
+        for mode in [json!("observe"), json!("managed"), Value::Null] {
+            status["mode"] = mode;
+            assert!(legacy_config(&status).is_err());
+        }
+        for invalid in [
+            Value::Null,
+            json!({}),
+            json!({"config":null}),
+            json!({"config":{}}),
+        ] {
+            assert!(legacy_config(&invalid).is_err());
+        }
+    }
+
+    #[test]
+    fn json_output_preserves_replies() -> Result<()> {
+        let snapshot = json!({"mode":"observe", "battery":{"writable":false}});
+        for (terminal, mut args) in [
+            (false, vec!["status"]),
+            (true, vec!["status", "--json"]),
+            (true, vec!["--json", "status"]),
+        ] {
+            let interactive = interactive_output(&mut args, terminal);
+            assert_eq!(args, ["status"]);
+            assert_eq!(
+                serde_json::from_str::<Value>(&controller_output(&snapshot, interactive)?)?,
+                snapshot
+            );
+        }
+        let legacy = json!({"config": Config::default()});
+        assert_eq!(
+            serde_json::from_str::<Value>(&controller_output(&legacy, true)?)?,
+            legacy
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn interactive_snapshots_and_receipts() -> Result<()> {
+        let battery = json!({"mode":"managed", "name":"BAT0", "interrupted":true,
+            "threshold_percent":80, "previous_percent":100, "writable":false,
+            "telemetry":{"status":"Charging", "capacity_percent":66,"power_w":12.5}});
+        let snapshot = json!({"mode":"managed", "battery":battery,"age_ms":12,
+            "power":{"source":"ac"}, "boost":null, "fans":null});
+        assert!(interactive_output(&mut vec!["battery", "status"], true));
+        for value in [&snapshot, &battery] {
+            let output = controller_output(value, true)?;
+            for field in [
+                "BAT0",
+                "66%",
+                "Charging",
+                "12.5 W",
+                "80%",
+                "100%",
+                "Interrupted: yes",
+                "Writable: no",
+            ] {
+                assert!(output.contains(field));
+            }
+        }
+        let status = controller_output(&snapshot, true)?;
+        assert!(status.contains("CPU boost: unavailable"));
+        assert!(status.contains("12 ms"));
+        let receipt = json!({"threshold_percent":80, "previous_percent":100, "verified":true, "changed":true});
+        assert!(controller_output(&receipt, true)?.contains("Verified: yes"));
+        Ok(())
+    }
 }
