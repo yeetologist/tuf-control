@@ -5,7 +5,7 @@ use std::{
     io::{Error, Read, Result, Write},
     os::unix::{
         fs::PermissionsExt,
-        net::{UnixListener, UnixStream},
+        net::{UnixDatagram, UnixListener, UnixStream},
     },
     path::Path,
     sync::{Arc, Mutex, mpsc},
@@ -68,20 +68,74 @@ fn listen(listener: &UnixListener, controller: &Arc<Controller>) -> Result<()> {
     }
     Ok(())
 }
+const POWER_SOCKET: &str = "/run/tuf-control/power.sock";
+
+pub(super) fn notify() -> Result<()> {
+    let socket = UnixDatagram::unbound()?;
+    socket.set_nonblocking(true)?;
+    match socket.send_to(b"power", POWER_SOCKET) {
+        Ok(_) => Ok(()),
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::NotFound
+                    | std::io::ErrorKind::WouldBlock
+                    | std::io::ErrorKind::ConnectionRefused
+            ) =>
+        {
+            Ok(())
+        }
+        Err(e) => Err(e),
+    }
+}
+
+fn wait_for_power(events: &UnixDatagram) -> Result<()> {
+    let mut buf = [0; 8];
+    match events.recv(&mut buf) {
+        Ok(_) => {
+            thread::sleep(Duration::from_millis(100));
+            events.set_nonblocking(true)?;
+            for _ in 0..32 {
+                if events.recv(&mut buf).is_err() {
+                    break;
+                }
+            }
+            events.set_nonblocking(false)
+        }
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+            ) =>
+        {
+            Ok(())
+        }
+        Err(e) => Err(e),
+    }
+}
+
+fn sample(controller: &Controller, events: &UnixDatagram) {
+    loop {
+        if let Err(e) = controller.sample() {
+            eprintln!("sampling failed: {e}");
+        }
+        if let Err(e) = wait_for_power(events) {
+            eprintln!("power notifications unavailable: {e}");
+            thread::sleep(Duration::from_secs(5));
+        }
+    }
+}
+
 pub(super) fn run(mode: &str) -> Result<()> {
     let path = Path::new("/run/tuf-control/control.sock");
     let listener = UnixListener::bind(path)?;
     fs::set_permissions(path, fs::Permissions::from_mode(0o660))?;
+    let events = UnixDatagram::bind(POWER_SOCKET)?;
+    fs::set_permissions(POWER_SOCKET, fs::Permissions::from_mode(0o600))?;
+    events.set_read_timeout(Some(Duration::from_secs(5)))?;
     let controller = Arc::new(Controller::new(Paths::default(), mode));
     let sampler = Arc::clone(&controller);
-    thread::spawn(move || {
-        loop {
-            if let Err(e) = sampler.sample() {
-                eprintln!("sampling failed: {e}");
-            }
-            thread::sleep(Duration::from_secs(5));
-        }
-    });
+    thread::spawn(move || sample(&sampler, &events));
     listen(&listener, &controller)
 }
 

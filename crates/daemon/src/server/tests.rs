@@ -375,3 +375,20 @@ fn drift_and_interruption_do_not_trigger_automatic_rewrites() -> Result<()> {
     assert_eq!(fs::read_to_string(f.threshold())?.trim(), "80");
     Ok(())
 }
+
+#[test]
+fn power_bursts_are_coalesced_and_cannot_supply_a_charge_target() -> Result<()> {
+    let f = Fixture::new("events")?;
+    let c = full_session(&f)?;
+    let (tx, rx) = std::os::unix::net::UnixDatagram::pair()?;
+    rx.set_read_timeout(Some(std::time::Duration::from_millis(10)))?;
+    for _ in 0..4 {
+        tx.send(b"charge 60")?;
+    }
+    super::wait_for_power(&rx)?;
+    let mut bytes = [0; 16];
+    assert!(rx.recv(&mut bytes).is_err());
+    c.sample()?;
+    assert_eq!(fs::read_to_string(f.threshold())?.trim(), "100");
+    Ok(())
+}

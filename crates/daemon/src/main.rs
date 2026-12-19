@@ -359,6 +359,13 @@ fn automatic(c: &Config, mut active: Option<Active>, blocked: bool) -> Result<Va
 }
 fn main() {
     let op = std::env::args().nth(1).unwrap_or_default();
+    if op == "power-event" {
+        if let Err(e) = server::notify() {
+            eprintln!("power event failed: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if matches!(op.as_str(), "observe" | "managed" | "baseline") {
         if let Err(e) = server::run(&op) {
             eprintln!("controller failed: {e}");

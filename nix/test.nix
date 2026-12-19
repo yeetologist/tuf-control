@@ -85,9 +85,13 @@ pkgs.testers.runNixOSTest {
     managed.succeed(f"test $(cat {attr}) = 80")
     managed.succeed(operator("battery full-once"))
     managed.succeed(f"test $(cat {attr}) = 100")
-    managed.succeed("echo 0 > /run/fixture/power/ACAD/online")
-    managed.wait_until_succeeds(f"test $(cat {attr}) = 80", timeout=15)
-    managed.wait_until_succeeds(operator("battery status") + " | grep -q unplugged", timeout=10)
+    managed.succeed("test $(stat -c %a /run/tuf-control/power.sock) = 600")
+    managed.fail("su -s /bin/sh operator -c 'tuf-controld power-event'")
+    managed.succeed("echo 0 > /run/fixture/power/ACAD/online; tuf-controld power-event")
+    managed.wait_until_succeeds(f"test $(cat {attr}) = 80", timeout=3)
+    managed.wait_until_succeeds(operator("battery status") + " | grep unplugged > /dev/null", timeout=10)
+    restored = json.loads(managed.succeed(operator("battery status")))
+    assert restored["journal"]["stage"] == "restored" and restored["journal"]["full"]["end"] == "unplugged", restored
     managed.fail(operator("battery full-once"))
     managed.fail(operator("battery restore"))
   '';

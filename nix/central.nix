@@ -20,7 +20,9 @@ in {
         message = "TUF baseline requires LACT, power-profiles-daemon, auto-cpufreq and GameMode disabled.";
       }
     ];
-    services.udev.extraRules = lib.mkIf (isolated && config.services.upower.enable) ''
+    services.udev.extraRules = ''
+      ACTION=="add|change|remove", SUBSYSTEM=="power_supply", KERNEL=="ACAD|ucsi-source-psy-*", RUN+="${cfg.package}/bin/tuf-controld power-event"
+    '' + lib.optionalString (isolated && config.services.upower.enable) ''
       ACTION!="remove", SUBSYSTEM=="power_supply", ATTR{type}=="Battery", ENV{POWER_SUPPLY_SCOPE}!="Device", ATTR{[dmi/id]board_name}=="FA507UI", ENV{CHARGE_LIMIT}=""
     '';
     environment.systemPackages = [ cfg.package ];
