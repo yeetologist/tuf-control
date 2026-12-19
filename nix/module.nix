@@ -17,13 +17,19 @@ let
       RestrictAddressFamilies = [ "AF_UNIX" ];
   };
 in {
+  imports = [ ./central.nix ./specialisations.nix ];
   options.services.tuf-control = {
+    mode = lib.mkOption {
+      type = lib.types.enum [ "legacy" "observe" "baseline" "managed" ];
+      default = if cfg.takeOwnership then "legacy" else "observe";
+      description = "Observe by default; legacy keeps the old stack. Managed currently controls only the battery threshold.";
+    };
     enable = lib.mkEnableOption "FA507UI TUF Control";
     users = lib.mkOption { type = lib.types.listOf lib.types.str; default = []; };
     package = lib.mkOption { type = lib.types.package; default = pkgs.callPackage ./package.nix {}; };
     takeOwnership = lib.mkEnableOption "coordinate ASUS EPP and platform switching; back up asusd.ron first";
   };
-  config = lib.mkIf cfg.enable {
+  config = lib.mkIf (cfg.enable && cfg.mode == "legacy") {
   assertions = [
     { assertion = !config.services.power-profiles-daemon.enable && !config.services.tlp.enable && !config.services.auto-cpufreq.enable;
       message = "Disable competing CPU profile services before enabling TUF Control."; }

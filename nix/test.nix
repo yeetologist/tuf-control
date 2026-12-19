@@ -1,0 +1,68 @@
+{ pkgs, package }:
+pkgs.testers.runNixOSTest {
+  name = "tuf-observation";
+  nodes.machine = { ... }: {
+    imports = [ ./module.nix ];
+    users.users.operator.isNormalUser = true;
+    users.users.outsider.isNormalUser = true;
+    services.tuf-control = { enable = true; inherit package; users = [ "operator" ]; };
+    virtualisation.memorySize = 1024;
+  };
+  nodes.managed = { ... }: {
+    imports = [ ./module.nix ];
+    users.users.operator.isNormalUser = true;
+    services.tuf-control = { enable = true; inherit package; mode = "managed"; users = [ "operator" ]; };
+    virtualisation.memorySize = 1024;
+    systemd.tmpfiles.rules = [
+      "d /run/fixture/power/BAT9 0755 root root -"
+      "f /run/fixture/power/BAT9/type 0644 root root - Battery"
+      "f /run/fixture/power/BAT9/present 0644 root root - 1"
+      "f /run/fixture/power/BAT9/charge_control_end_threshold 0644 root root - 100"
+      "f /run/fixture/cpuinfo 0644 root root - model name: AMD Ryzen 9 8945H"
+      "f /run/fixture/product 0644 root root - FA507UI"
+    ];
+    systemd.services.tuf-controld.serviceConfig = {
+      BindReadOnlyPaths = [
+        "/run/fixture/product:/sys/class/dmi/id/product_name"
+        "/run/fixture/cpuinfo:/proc/cpuinfo"
+      ];
+      BindPaths = [ "/run/fixture/power:/sys/class/power_supply" ];
+    };
+  };
+  testScript = ''
+    import json
+    machine.start()
+    machine.wait_for_unit("tuf-controld.service")
+    machine.wait_until_succeeds("test -S /run/tuf-control/control.sock")
+    machine.succeed("test $(stat -c %a:%G /run/tuf-control/control.sock) = 660:tuf-control")
+    machine.fail("su -s /bin/sh outsider -c 'tufctl status --json'")
+    def operator(cmd):
+        return "su -s /bin/sh operator -c 'tufctl " + cmd + " --json'"
+    first = json.loads(machine.succeed(operator("status")))
+    assert first["mode"] == "observe" and not first["supported"]
+    assert not first["battery"]["writable"]
+    machine.fail(operator("battery set 80"))
+    machine.fail(operator("recover safe"))
+    machine.succeed("test ! -e /var/lib/tuf-control-central/battery.json")
+    machine.succeed("systemctl restart tuf-controld.service")
+    machine.wait_until_succeeds(operator("capabilities"))
+    machine.succeed("test ! -e /run/tuf-control.sock")
+    managed.start()
+    managed.wait_for_unit("tuf-controld.service", timeout=40)
+    managed.wait_until_succeeds("test -S /run/tuf-control/control.sock", timeout=20)
+    attr = "/run/fixture/power/BAT9/charge_control_end_threshold"
+    before = json.loads(managed.succeed(operator("battery status")))
+    assert before["name"] == "BAT9" and before["writable"], before
+    assert before["threshold_percent"] == 100, before
+    managed.fail(operator("battery set 39"))
+    managed.succeed(operator("battery set 80"))
+    managed.succeed(f"test $(cat {attr}) = 80")
+    managed.succeed("systemctl restart tuf-controld.service")
+    managed.wait_until_succeeds(operator("status"), timeout=20)
+    previous = json.loads(managed.succeed(operator("battery status")))
+    assert previous["previous_percent"] == 100, previous
+    managed.succeed(operator("battery restore"))
+    managed.succeed(f"test $(cat {attr}) = 100")
+    managed.fail(operator("battery restore"))
+  '';
+}
