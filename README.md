@@ -24,7 +24,7 @@ Log in again for group membership. Run `tuf-control` unprivileged, or use `tufct
 |---|---|
 | `observe` | Default when `takeOwnership` is false. Read-only, other host services may still tune hardware. |
 | `baseline` | Read-only with assertions against known competing services. Does not reset firmware or prove a stock machine. |
-| `managed` | Experimental battery threshold only; requires asusd and TLP disabled and no other charge writers. No automatic restoration. |
+| `managed` | Experimental battery threshold only; requires asusd and TLP disabled and no other charge writers. Only a requested one-time full charge restores automatically, within the same boot. |
 | `legacy` | Existing workload stack below. Selected implicitly by `takeOwnership = true` for compatibility. |
 
 Set `services.tuf-control.testBoots = true` to build two opt-in NixOS specialisations: `tuf-baseline` and `tuf-managed`. Both exclude asusd, TLP, LACT, GameMode, power-profiles-daemon, auto-cpufreq and the legacy TUF initialization, timer and restore services. They inherit the parent graphics setup; verify actual service state after boot. This option does **not** change the parent mode. It does not create a recovery environment. Review the [test procedure](docs/evidence/controller.md) before using either boot.
@@ -45,6 +45,22 @@ Only the last two states allow a managed transaction, subject to the other check
 **Upgrade:** Set `mode = "legacy"` explicitly if you used the old workload stack without `takeOwnership`. Remove `takeOwnership = true` before selecting a central mode. Changing generations can stop or start host services: back up settings first. Use matching clients and daemon; don't run both controllers. The central service listens at `/run/tuf-control/control.sock` (trusted group only); clients fall back to the legacy socket only when the new path is absent.
 
 In an approved, isolated **managed** session, `tufctl battery set 80` (alias `tufctl charge 80`) changes hardware. Allowed range: 40–100%. `tufctl battery restore` requests the previous threshold only for a matching device name, boot and observed value. Readback verifies the threshold, not charging current. Lowering the threshold does not force discharge. A successful no-op preserves the previous restore point. Do not assume reboot resets a threshold.
+
+### Conservation and one-time full charging
+
+Saving is not applying. Select a percentage and use **Save as normal** in the battery panel, then **Apply** to change hardware. The CLI uses the same operations:
+
+```sh
+tufctl battery save 80       # store preference only
+tufctl battery set 80        # change hardware now
+tufctl battery full-once 120 # up to two hours on external power
+tufctl battery status --json
+tufctl battery cancel        # end an active override early
+```
+
+`full-once` defaults to 240 minutes (the GUI choice), range 1–1440. It requires known external power and a saved limit below 100% matching the observed threshold. It changes the threshold to 100%, not the battery’s state of charge. The controller preserves the normal preference and refuses edits during the override. Disconnecting all detected external sources, expiry or cancellation requests restoration. A controller restart does not extend the deadline. Time asleep counts, but the controller cannot act while asleep or stopped. It only reacts to observed changes; a brief disconnect between observations can be missed.
+
+`normal_percent` is stored separately in `/var/lib/tuf-control-central/conservation.json`. No saved value is inferred from a preset, UPower or previous test. `threshold_percent` is the observed limit. `full_once.remaining_seconds` describes the current override; a non-null `full_once.end` means restoration is due, not necessarily complete. If ownership is unavailable, resolve the conflict and verify the hardware and journal. If the boot or device changed, `expired_session` requests manual review rather than replaying a stale write. A saved preference alone never changes hardware on startup.
 
 The controller journals the last battery transaction under `/var/lib/tuf-control-central/battery.json`, separate from legacy settings. Failed writes attempt bounded rollback; ambiguous values, invalid records and interrupted transactions block further changes. Check `tufctl battery status --json` and `journalctl -b -u tuf-controld`. If a pending transaction cannot be restored, preserve the journal and investigate independently before any further tuning. No cross-boot replay. Full recovery, the recovery specialisation, charge scheduling and the remaining hardware domains are [planned](docs/architecture/roadmap.md), not available in central modes yet.
 
