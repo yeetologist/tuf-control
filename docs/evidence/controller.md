@@ -67,4 +67,21 @@ UPower 1.91.5 `src/linux/up-device-supply-battery.c` reads `CHARGE_LIMIT` in `up
 
 `nix/test-upower.nix` boots an emulated FA507UI board with Linux `test_power`, an earlier synthetic 75/80 rule and a saved enabled preference. UPower sees a standard-only charge type in its namespace; the controller gets a matching synthetic writable threshold. These are separate fixtures, not a claim that `test_power` has the laptop’s numeric limit. The test covers removal of the udev property, battery telemetry, support and saved preference, blocked undo during UPower downtime without D-Bus activation, subsequent restoration, and a later competing rule after rediscovery. Test only, no host policy edits. The critical battery action itself is not exercised.
 
-The host override built normal, baseline and managed variants. Only the two isolated environments contained the suppression rule. Live verification of the new rule and real device after rediscovery remains pending. Do not assume the old running service contains the new guard.
+The host override built normal, baseline and managed variants. Only the two isolated environments contained the suppression rule. The physical follow-up below used the new service, not the original temporary deployment.
+
+
+## Physical UPower handoff — 2026-12-19
+
+**Passed on conventional AC during the same boot.** Verified backups and previewed activation, then temporarily activated the `tuf-managed` specialisation built with the `7e5e8ba` guard and `22b9a80` isolation rule. The CLI and daemon were from the same package. No bootloader or default generation change. ASUS management, LACT and legacy restore remained masked; TLP and the old socket were absent.
+
+| Step | Controller / UPower evidence | Independent BAT1 end threshold |
+|---|---|---:|
+| After activation, before rediscovery | `shared`, `writable=false`, competing UPower policy enabled at 80 | 100% |
+| Battery-scoped udev change, then UPower restart | `CHARGE_LIMIT` absent, D-Bus `ChargeThresholdSupported=false`; controller `no_control`, owner `tuf-control`, writable | 100% |
+| `tufctl battery set 80` as trusted user | Verified, previous 100, no interruption | 80% immediately and after 6 s |
+| `tufctl battery restore` | Verified, previous 80 | 100% |
+| Second UPower restart | New process, support still false, journal restored, no pending undo | 100% immediately, after 7 s and on final recheck |
+
+UPower continued to report BAT1 present, fully charged, 100%. `ChargeThresholdEnabled=true` reflected the preserved preference, not an active control capability. The saved preference file’s checksum matched before and after both restarts. No evidence that UPower reapplied its 80% preference during this trial.
+
+This verifies handoff against the identified UPower writer in the temporary managed environment, not every possible external writer. The battery was already full; no charging cutoff, critical-power action, suspend/resume, unplug, cold boot, or automatic policy was tested. No CPU, GPU or cooling changes requested. Private activation records and measurements remain outside Git.
