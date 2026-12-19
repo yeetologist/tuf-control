@@ -20,12 +20,16 @@ in {
         message = "TUF baseline requires LACT, power-profiles-daemon, auto-cpufreq and GameMode disabled.";
       }
     ];
+    services.udev.extraRules = lib.mkIf (isolated && config.services.upower.enable) ''
+      ACTION!="remove", SUBSYSTEM=="power_supply", ATTR{type}=="Battery", ENV{POWER_SUPPLY_SCOPE}!="Device", ATTR{[dmi/id]board_name}=="FA507UI", ENV{CHARGE_LIMIT}=""
+    '';
     environment.systemPackages = [ cfg.package ];
     users.groups.tuf-control = {};
     users.users = lib.genAttrs cfg.users (_: { extraGroups = [ "tuf-control" ]; });
     systemd.services.tuf-controld = {
       description = "TUF Control persistent controller (${cfg.mode})";
       wantedBy = [ "multi-user.target" ];
+      environment = lib.optionalAttrs config.services.upower.enable { TUF_UPOWER_EXPECTED = "1"; };
       conflicts = lib.optionals isolated [ "asusd.service" "tlp.service" ];
       after = lib.optionals isolated [ "asusd.service" "tlp.service" ];
       unitConfig = {

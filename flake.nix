@@ -23,6 +23,7 @@
     packages.${system} = {
       default = app; tuf-control = app; tufctl = app; tuf-controld = app;
       test-controller = import ./nix/test.nix { inherit pkgs; package = app; };
+      test-upower = import ./nix/test-upower.nix { inherit pkgs; package = app; };
     };
     devShells.${system}.default = import ./shell.nix { inherit pkgs; };
     nixosModules.default = import ./nix/module.nix;
