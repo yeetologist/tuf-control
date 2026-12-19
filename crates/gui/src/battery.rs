@@ -185,6 +185,9 @@ impl Panel {
                 "Observed charge limit",
                 percentage(&b["threshold_percent"]),
             ))
+            .when_some(b["ownership_conflict"].as_str(), |v, e| {
+                v.child(div().text_color(rgb(GOLD)).child(e.to_owned()))
+            })
             .when_some(b["error"].as_str(), |v, e| {
                 v.child(div().text_color(rgb(GOLD)).child(format!("Battery: {e}")))
             })

@@ -1,6 +1,7 @@
 mod charge;
 mod controller;
 mod server;
+mod upower;
 use serde_json::{Value, json};
 use std::{
     fs,

@@ -1,4 +1,7 @@
-use crate::charge::{self, Record};
+use crate::{
+    charge::{self, Record},
+    upower::{self, Policy},
+};
 use serde_json::{Value, json};
 use std::{
     fs::{self, File},
@@ -11,6 +14,7 @@ use tuf_hardware::{battery, discovery};
 use tuf_protocol::Request;
 
 pub(super) struct Paths {
+    pub policy: fn(&str) -> Policy,
     pub sys: PathBuf,
     pub cpuinfo: PathBuf,
     pub boot: PathBuf,
@@ -20,6 +24,7 @@ pub(super) struct Paths {
 impl Default for Paths {
     fn default() -> Self {
         Self {
+            policy: upower::policy,
             sys: "/sys".into(),
             cpuinfo: "/proc/cpuinfo".into(),
             boot: "/proc/sys/kernel/random/boot_id".into(),
@@ -55,10 +60,22 @@ impl Paths {
             }
         };
         state["threshold_percent"] = json!(percent);
+        let policy = (self.policy)(device.name());
+        state["upower"] = json!(policy);
+        if let Some(reason) = policy.blocker() {
+            state["owner"] = json!(if policy == Policy::Unavailable {
+                "unknown"
+            } else {
+                "shared"
+            });
+            state["ownership_conflict"] = json!(reason);
+        }
         if !managed || !supported {
             return state;
         }
-        state["owner"] = json!("tuf-control");
+        if policy.blocker().is_none() {
+            state["owner"] = json!("tuf-control");
+        }
         let Ok(id) = boot_id(&self.boot) else {
             state["error"] = json!("unknown boot");
             return state;
@@ -75,7 +92,11 @@ impl Paths {
             }
             Ok(None) => (),
         }
-        state["writable"] = json!((40..=100).contains(&percent) && state["interrupted"] == false);
+        state["writable"] = json!(
+            policy.blocker().is_none()
+                && (40..=100).contains(&percent)
+                && state["interrupted"] == false
+        );
         state
     }
     fn snapshot(&self, mode: &str) -> Value {
@@ -150,12 +171,12 @@ impl Controller {
         if !discovery::supported(&p.sys, &p.cpuinfo) {
             return Err(Error::other("unsupported laptop"));
         }
-        let result = charge::change(
-            &battery::discover(&p.sys)?,
-            &p.journal,
-            &boot_id(&p.boot)?,
-            target,
-        );
+        let device = battery::discover(&p.sys)?;
+        if let Some(reason) = (p.policy)(device.name()).blocker() {
+            self.refresh()?;
+            return Err(Error::other(reason));
+        }
+        let result = charge::change(&device, &p.journal, &boot_id(&p.boot)?, target);
         self.refresh()?;
         result
     }

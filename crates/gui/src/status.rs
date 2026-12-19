@@ -69,6 +69,7 @@ impl Snapshot {
             && self.data["supported"] == true
             && self.fresh()
             && self.data["battery"]["error"].is_null()
+            && self.data["battery"]["ownership_conflict"].is_null()
     }
 
     pub fn writable(&self) -> bool {
@@ -393,6 +394,9 @@ mod tests {
         let controller = central(data.clone());
         assert!(controller.permits(&Request::RestoreCharge));
         assert!(!controller.permits(&Request::Charge { percent: 60 }));
+        data["battery"]["ownership_conflict"] = json!("UPower");
+        assert!(!central(data.clone()).permits(&Request::RestoreCharge));
+        data["battery"]["ownership_conflict"] = Value::Null;
         data["battery"]["previous_percent"] = Value::Null;
         assert!(!central(data).permits(&Request::RestoreCharge));
     }

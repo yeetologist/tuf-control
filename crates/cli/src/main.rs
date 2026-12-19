@@ -253,6 +253,10 @@ fn battery_summary(battery: &Value) -> String {
         yes_no(&battery["writable"]),
         yes_no(&battery["interrupted"]),
     );
+    if let Some(reason) = battery["ownership_conflict"].as_str() {
+        summary.push_str("\nOwnership: ");
+        summary.push_str(reason);
+    }
     if let Some(reason) = battery["error"].as_str() {
         summary.push_str("\nBattery diagnostic: ");
         summary.push_str(reason);
@@ -369,7 +373,7 @@ mod tests {
 
     #[test]
     fn interactive_snapshots_and_receipts() -> Result<()> {
-        let battery = json!({"mode":"managed", "name":"BAT0", "interrupted":true,
+        let battery = json!({"mode":"managed", "name":"BAT0", "interrupted":true,"ownership_conflict":"UPower can write",
             "threshold_percent":80, "previous_percent":100, "writable":false,
             "telemetry":{"status":"Charging", "capacity_percent":66,"power_w":12.5}});
         let snapshot = json!({"mode":"managed", "battery":battery,"age_ms":12,
@@ -386,6 +390,7 @@ mod tests {
                 "100%",
                 "Interrupted: yes",
                 "Writable: no",
+                "Ownership: UPower can write",
             ] {
                 assert!(output.contains(field));
             }

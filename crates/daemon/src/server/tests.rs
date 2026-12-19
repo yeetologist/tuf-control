@@ -43,6 +43,7 @@ impl Fixture {
     }
     fn paths(&self) -> Paths {
         Paths {
+            policy: |_| crate::upower::Policy::Absent,
             sys: self.0.join("sys"),
             cpuinfo: self.0.join("cpuinfo"),
             boot: self.0.join("boot"),
@@ -202,5 +203,43 @@ fn partial_write_and_failed_rollback_block_until_verified_repair() -> Result<()>
     assert_eq!(run(None)?["verified"], json!(true));
     assert_eq!(device.value.get(), 100);
     assert!(!Record::load(&file)?.unwrap().pending());
+    Ok(())
+}
+
+#[test]
+fn upower_conflict_blocks_writes_and_undo_without_losing_journal() -> Result<()> {
+    use crate::upower::Policy;
+    let f = Fixture::new("upower")?;
+    let mut paths = f.paths();
+    paths.policy = |_| Policy::Competing {
+        enabled: true,
+        end_percent: Some(80),
+    };
+    let owner = Controller::new(paths, "managed");
+    let snapshot = owner.handle(&Request::BatteryStatus)?;
+    assert_eq!(snapshot["owner"], "shared");
+    assert_eq!(snapshot["writable"], false);
+    assert_eq!(snapshot["threshold_percent"], 100);
+    assert_eq!(snapshot["upower"]["end_percent"], 80);
+    assert!(owner.handle(&Request::Charge { percent: 60 }).is_err());
+    assert!(!f.paths().journal.exists());
+    let mut paths = f.paths();
+    paths.policy = |_| Policy::NoControl {
+        saved_enabled: true,
+    };
+    let isolated = Controller::new(paths, "managed");
+    isolated.handle(&Request::Charge { percent: 80 })?;
+    let journal = fs::read(f.paths().journal)?;
+    assert!(owner.handle(&Request::RestoreCharge).is_err());
+    let mut paths = f.paths();
+    paths.policy = |_| Policy::Unavailable;
+    let unknown = Controller::new(paths, "managed");
+    assert_eq!(unknown.handle(&Request::BatteryStatus)?["owner"], "unknown");
+    assert!(unknown.handle(&Request::Charge { percent: 70 }).is_err());
+    assert!(unknown.handle(&Request::RestoreCharge).is_err());
+    assert_eq!(fs::read(f.paths().journal)?, journal);
+    assert_eq!(fs::read_to_string(f.threshold())?.trim(), "80");
+    isolated.handle(&Request::RestoreCharge)?;
+    assert_eq!(fs::read_to_string(f.threshold())?.trim(), "100");
     Ok(())
 }
