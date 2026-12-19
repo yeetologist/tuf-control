@@ -4,7 +4,38 @@
 
 Experimental native Rust/GPUI workload manager targeting the ASUS TUF A15 FA507UI with Ryzen 9 8945H on x86_64 NixOS. Not affiliated with ASUS. Other hardware is unsupported. Not a replacement for firmware thermal protection. Test changes individually and save work first: unstable settings can freeze the machine or cause data loss.
 
-## Install
+## Central controller (development branch)
+
+Read [the control map](CONTROL_MAP.md) before deploying. This is an incremental migration, **not a complete replacement for the legacy workload manager**. The central GUI and CLI currently expose passive power and cooling observations plus an opt-in native charge limit. No central mode starts the legacy tuning stack, edits vendor settings, applies a workload or resets hardware on boot.
+
+Pin the desired revision and import `inputs.tuf-control.nixosModules.default`. For a new observation-only install:
+
+```nix
+services.tuf-control = {
+  enable = true;
+  mode = "observe";
+  users = [ "your-user" ];
+};
+```
+
+Log in again for group membership. Run `tuf-control` unprivileged, or use `tufctl status --json`, `tufctl capabilities`, `tufctl battery status`. Readbacks are cached; check `age_ms`. `inspect` in central modes reads the same passive snapshot, not the legacy SMU/LACT probes. Unsupported or missing values are not zero. Multiple online inputs do not prove charger wattage.
+
+| `mode` | Behavior |
+|---|---|
+| `observe` | Default when `takeOwnership` is false. Read-only, other host services may still tune hardware. |
+| `baseline` | Read-only with assertions against known competing services. Does not reset firmware or prove a stock machine. |
+| `managed` | Experimental battery threshold only; requires asusd and TLP disabled and no other charge writers. No automatic restoration. |
+| `legacy` | Existing workload stack below. Selected implicitly by `takeOwnership = true` for compatibility. |
+
+Set `services.tuf-control.testBoots = true` to build two opt-in NixOS specialisations: `tuf-baseline` and `tuf-managed`. Both exclude asusd, TLP, LACT, GameMode, power-profiles-daemon, auto-cpufreq and the legacy TUF initialization, timer and restore services. They inherit the parent graphics setup; verify actual service state after boot. This option does **not** change the parent mode. It does not create a recovery environment. Review the [test procedure](docs/evidence/controller.md) before using either boot.
+
+**Upgrade:** Set `mode = "legacy"` explicitly if you used the old workload stack without `takeOwnership`. Remove `takeOwnership = true` before selecting a central mode. Changing generations can stop or start host services: back up settings first. Use matching clients and daemon; don't run both controllers. The central service listens at `/run/tuf-control/control.sock` (trusted group only); clients fall back to the legacy socket only when the new path is absent.
+
+In an approved, isolated **managed** session, `tufctl battery set 80` (alias `tufctl charge 80`) changes hardware. Allowed range: 40–100%. `tufctl battery restore` requests the previous threshold only for a matching device name, boot and observed value. Readback verifies the threshold, not charging current. Lowering the threshold does not force discharge. A successful no-op preserves the previous restore point. Do not assume reboot resets a threshold.
+
+The controller journals the last battery transaction under `/var/lib/tuf-control-central/battery.json`, separate from legacy settings. Failed writes attempt bounded rollback; ambiguous values, invalid records and interrupted transactions block further changes. Check `tufctl battery status --json` and `journalctl -b -u tuf-controld`. If a pending transaction cannot be restored, preserve the journal and investigate independently before any further tuning. No cross-boot replay. Full recovery, the recovery specialisation, charge scheduling and the remaining hardware domains are [planned](docs/architecture/roadmap.md), not available in central modes yet.
+
+## Legacy installation
 
 Add `inputs.tuf-control.url = "github:yeetologist/tuf-control";` and `inputs.tuf-control.inputs.nixpkgs.follows = "nixpkgs";` to your flake, pass inputs to your module and pin `flake.lock`.
 
@@ -15,6 +46,7 @@ Add `inputs.tuf-control.url = "github:yeetologist/tuf-control";` and `inputs.tuf
   services.tuf-control = {
     enable = true;
     users = [ "your-user" ]; # trusted users only
+    mode = "legacy";
     takeOwnership = true;
   };
 }
@@ -22,7 +54,7 @@ Add `inputs.tuf-control.url = "github:yeetologist/tuf-control";` and `inputs.tuf
 
 Back up `/etc/asusd`, `/etc/lact` and `/var/lib/tuf-control` first. Ownership disables ASUS automatic platform changes and linked EPP in an existing asusd.ron on startup. Start with ASUS power tuning and LACT automatic switching disabled. A reboot or service restart may be needed for asusd to pick up changes. Do not run multiple power managers. The module installs RyzenAdj, ryzen_smu, asusd, supergfxd, LACT, the CLI and GUI. GPU drivers, desktop and Niri are host responsibilities. Group membership takes effect at login. Trusted group members can change system-wide hardware settings, including negative CO. Never run the GUI as root.
 
-## Workloads
+## Legacy workloads
 
 Run `tuf-control` or `tufctl --help`. Silent, Balanced, Compile, Gaming, Render and AI are **starting points**, not verified stable tuning. Preview a slot, adjust the draft, then save or apply. Simple power changes all three limits. Advanced exposes STAPM, slow PPT and fast PPT individually. Factory fans disable custom curves for that mode. Shared fan presets affect all referencing workloads on next apply. A GPU setting of null means leave LACT alone, not stock. Create and verify named GPU profiles in LACT; refresh Monitor to discover names. Display changes require a Niri desktop client. GPU mode changes may require logout or reboot.
 
@@ -38,7 +70,7 @@ tufctl export > backup.json
 
 `profile apply ID` changes hardware. `automation map silent balanced balanced` maps battery, online UCSI and other AC; `automation enable` opts in for future events. UCSI does not measure charger wattage. Same-source resumes reuse the active request; a new source drops the manual selection. Settings are stored atomically in `/var/lib/tuf-control/config.json`. Export before upgrading; imports never enable automation or undervolting. `status` reports requests, `inspect` reports separate hardware readbacks. CO acknowledgement **cannot** verify voltage. CO is locked by default and automatic negative offsets require separate opt-in. No automatic MUX changes. `benchmark` delegates to a separately installed host `tuf-bench` and requires sudo.
 
-## Recovery
+## Legacy recovery
 
 The daemon writes the CPU limits once and checks them up to four times, waiting 400, 200, 400 and 600 ms before successive reads. It aborts on a power source or platform change, unexpected boost, or a read error. A second verification after setting boost must pass before a negative CO request. The Monitor values are snapshots, not a continuous guarantee.
 
@@ -48,4 +80,4 @@ A successful fallback leaves boost off, requests CO 0 and pauses automatic resto
 
 ## Development
 
-`nix develop`, then `cargo test --locked --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `nix flake check`. Tests use no hardware writes. The GUI launcher prefers Radeon Vulkan on Wayland; `TUF_RENDERER=software` selects lavapipe when available. Release archives are dynamic Linux binaries, not standalone installers. MIT for original code; dependencies retain their own licenses. The compatibility crate re-exports modern xattr for GPUI.
+Run `nix build --no-link .#test-controller` for the isolated NixOS VM test (KVM required). `nix develop`, then `cargo test --locked --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `nix flake check`. Tests use no hardware writes. The GUI launcher prefers Radeon Vulkan on Wayland; `TUF_RENDERER=software` selects lavapipe when available. Release archives are dynamic Linux binaries, not standalone installers. MIT for original code; dependencies retain their own licenses. The compatibility crate re-exports modern xattr for GPUI.

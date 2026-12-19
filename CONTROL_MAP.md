@@ -6,11 +6,11 @@ The table tracks the **new** controller, not what the existing applications can 
 
 | Capability | Previous path / reference | Intended owner or backend | Evidence / open gate |
 |---|---|---|---|
-| Identity, supply, platform observation | `power::check_model`, `power::supply` | passive sysfs | AC observed, USB-C negotiation untested |
-| Charge threshold | `hardware::execute`, asusd `ctrl_platform.rs` | native battery | manual 80→100 only; verify controller and restoration |
-| CPU boost / EPP | `power::apply`, `epps` | native policy | test per-policy rollback |
+| Identity, supply, platform observation | `power::check_model`, `power::supply` | passive sysfs | `discovery::snapshot` integrated and offline tested; live USB-C negotiation untested |
+| Charge threshold | `hardware::execute`, asusd `ctrl_platform.rs` | native battery | `battery::discover`, `charge::change` [integrated and VM tested](docs/evidence/controller.md); live controller and restoration pending |
+| CPU boost / EPP | `power::apply`, `epps` | native policy | passive boost discovery only; test per-policy rollback |
 | CPU limits / CO | RyzenAdj `lib/api.c` | RyzenAdj then validated SMU | no CO readback; firmware values exceed workload bounds |
-| Platform / custom fans | asusd `ctrl_platform.rs`, `rog-profiles` | ACPI / hwmon | independent curves; check both flags after platform writes |
+| Platform / custom fans | asusd `ctrl_platform.rs`, `rog-profiles` | ACPI / hwmon | passive flags only; verify both after platform writes |
 | GPU clocks, V/F and caps | LACT `gpu_controller/nvidia.rs` | delegated then NVML where supported | avoid default-profile carryover; GPU rollback missing |
 | Dynamic Boost | ASUS, supergfxd, nvidia-powerd | coordinated service | ceiling changed; actual allocation unproven |
 | Radeon / NVIDIA monitoring | kernel, NVML | passive-aware telemetry | validate sleep behavior |
