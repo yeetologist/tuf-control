@@ -315,8 +315,11 @@ pub fn epps(set: Option<&str>) -> Result<Vec<String>> {
 }
 #[doc = include_str!("../docs/policy.md")]
 pub fn boost_off() -> Result<()> {
-    fs::write(BOOST, "0")?;
-    if fs::read_to_string(BOOST)?.trim() != "0" {
+    disable_boost(std::path::Path::new(BOOST))
+}
+pub(super) fn disable_boost(path: &std::path::Path) -> Result<()> {
+    fs::write(path, "0")?;
+    if fs::read_to_string(path)?.trim() != "0" {
         return Err(Error::other("boost still enabled"));
     }
     Ok(())

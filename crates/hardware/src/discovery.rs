@@ -105,7 +105,7 @@ fn fan_enabled(path: &Path) -> Option<bool> {
     }
 }
 
-fn fans(sys: &Path) -> Option<Value> {
+pub(super) fn curve_controller(sys: &Path) -> Option<std::path::PathBuf> {
     let mut controller = None;
     let sys = sys.canonicalize().ok()?;
     let class = sys.join("class/hwmon");
@@ -122,7 +122,11 @@ fn fans(sys: &Path) -> Option<Value> {
             controller = Some(path);
         }
     }
-    let path = controller?;
+    controller
+}
+
+fn fans(sys: &Path) -> Option<Value> {
+    let path = curve_controller(sys)?;
     Some(json!({
         "interface": "asus_custom_fan_curve",
         "cpu_enabled": fan_enabled(&path.join("pwm1_enable")),

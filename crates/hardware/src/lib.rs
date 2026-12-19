@@ -138,3 +138,4 @@ pub mod power;
 
 pub mod battery;
 pub mod discovery;
+pub mod recovery;
