@@ -1,21 +1,22 @@
+mod battery;
 mod monitor;
+mod status;
 mod views;
 use gpui::{
-    AppContext, Application, Bounds, Div, FontWeight, Result, SharedString, Stateful, Timer,
-    TitlebarOptions, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size,
+    AppContext, Application, Bounds, Div, FontWeight, SharedString, Stateful, TitlebarOptions,
+    Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size,
 };
 use serde_json::Value;
-use std::time::Duration;
+use status::Controller;
 use tuf_core::{Config, EPP, Fan, Limits, MODES, Profile};
-use tuf_hardware::{self as system, Action};
-use tuf_protocol::{Request, call};
+use tuf_hardware::Action;
+use tuf_protocol::Request;
 struct Panel {
     config: Config,
     id: String,
     draft: Profile,
     fan: Fan,
-    stats: [String; 6],
-    rpms: [String; 2],
+    controller: Controller,
     msg: String,
     busy: bool,
     confirm: Option<String>,
@@ -136,18 +137,14 @@ impl Panel {
             .unwrap_or_default();
     }
     fn new(cx: &mut Context<Self>) -> Self {
-        let c = Config::default();
-        let stats = system::stats();
-        let charge = stats[5].trim_end_matches('%').parse().unwrap_or(80);
         let mut app = Self {
             draft: Profile::default(),
             fan: Fan::default(),
-            config: c,
+            config: Config::default(),
             id: "balanced".into(),
-            stats,
-            rpms: system::fans(),
-            msg: "Loading".into(),
-            charge,
+            controller: Controller::Connecting,
+            msg: String::new(),
+            charge: 80,
             busy: false,
             confirm: None,
             advanced: false,
@@ -157,109 +154,9 @@ impl Panel {
             blocked: false,
             inspect: Value::Null,
         };
-        cx.spawn(async move |this, cx| {
-            loop {
-                Timer::after(Duration::from_secs(if system::ac() { 3 } else { 9 })).await;
-                let (s, f) = cx
-                    .background_executor()
-                    .spawn(async { (system::stats(), system::fans()) })
-                    .await;
-                if this
-                    .update(cx, |app, cx| {
-                        app.stats = s;
-                        app.rpms = f;
-                        cx.notify();
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        })
-        .detach();
         app.send(Request::Status, cx);
+        Self::poll(cx);
         app
-    }
-    fn send(&mut self, req: Request, cx: &mut Context<Self>) {
-        let refresh = matches!(req, Request::Status);
-        let inspect = matches!(req, Request::Inspect);
-        self.work(
-            move || {
-                let v = call(req).map_err(|e| e.to_string())?;
-                let mut message = if refresh {
-                    "Loaded • CO values are requests, not voltage readbacks".into()
-                } else if inspect {
-                    "Live hardware snapshot".into()
-                } else if let Some(name) = v["id"].as_str() {
-                    format!("Applied {name} • {}", v["warnings"])
-                } else {
-                    v.to_string()
-                };
-                if let Some(hz) = v["profile"]["hz"].as_u64()
-                    && let Err(e) = system::execute(Action::Screen(hz == 165))
-                {
-                    message.push_str(&e);
-                }
-                Ok((message, inspect.then_some(v)))
-            },
-            cx,
-        );
-    }
-    fn work(
-        &mut self,
-        f: impl FnOnce() -> Result<(String, Option<Value>), String> + Send + 'static,
-        cx: &mut Context<Self>,
-    ) {
-        self.busy = true;
-        self.msg = "Working…".into();
-        cx.spawn(async move |this, cx| {
-            let (result, status) = cx
-                .background_executor()
-                .spawn(async move { (f(), call(Request::Status)) })
-                .await;
-            let _ = this.update(cx, |s, cx| {
-                s.busy = false;
-                if let Ok(v) = status
-                    && let Ok(c) = serde_json::from_value::<Config>(v["config"].clone())
-                {
-                    s.blocked = v["blocked"] == true;
-                    s.failure = failure_notice(&v);
-                    s.active = if s.blocked {
-                        "Recovery required".into()
-                    } else {
-                        format!(
-                            "{} / {}",
-                            v["active"]["id"].as_str().unwrap_or("Manual"),
-                            v["platform"].as_str().unwrap_or("—")
-                        )
-                    };
-                    let reload = s.config.revision != c.revision || !c.profiles.contains_key(&s.id);
-                    s.config = c;
-                    if reload {
-                        let id = if s.config.profiles.contains_key(&s.id) {
-                            s.id.clone()
-                        } else {
-                            s.config.mapping[2].clone()
-                        };
-                        s.select(id);
-                    }
-                }
-                match result {
-                    Ok((m, v)) => {
-                        s.msg = m;
-                        if let Some(i) = v {
-                            s.inspect = i;
-                        }
-                    }
-                    Err(e) => s.msg = format!("Failed: {e}"),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-    fn device(&mut self, a: Action, cx: &mut Context<Self>) {
-        self.work(move || system::execute(a).map(|s| (s, None)), cx);
     }
     fn save(&mut self, cx: &mut Context<Self>) {
         self.send(
@@ -294,6 +191,11 @@ impl Panel {
         self.msg = "Draft changed · Apply to send these settings.".into();
     }
     fn meter(&self, i: usize, cx: &mut Context<Self>) -> Div {
+        let charge_step = if matches!(self.controller, Controller::Legacy(_)) {
+            5
+        } else {
+            1
+        };
         let (name, lo, hi, step, unit) = [
             ("Sustained · STAPM", 10, 45, 1, "W"),
             ("Slow PPT", 10, 50, 1, "W"),
@@ -306,7 +208,7 @@ impl Panel {
                 "°C",
             ),
             ("Curve Optimizer target", -30, 0, 5, ""),
-            ("Charge limit", 40, 100, 5, "%"),
+            ("Target limit", 40, 100, charge_step, "%"),
         ][i];
         let v = if i == 5 {
             self.charge
@@ -392,8 +294,24 @@ fn guarded(
         },
     )
 }
-impl Render for Panel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+fn header(subtitle: &'static str, badge: impl IntoElement) -> Div {
+    row()
+        .justify_between()
+        .child(
+            row()
+                .child(div().w(px(5.)).h(px(29.)).bg(rgb(MINT)).rounded_md())
+                .child(
+                    div()
+                        .font_weight(FontWeight::BOLD)
+                        .text_size(px(24.))
+                        .child("TUF Control"),
+                )
+                .child(div().text_color(rgb(DIM)).child(subtitle)),
+        )
+        .child(badge)
+}
+impl Panel {
+    fn legacy(&self, readings: &status::Readings, cx: &mut Context<Self>) -> Div {
         let mut tabs = row();
         for (i, t) in [
             "Workload",
@@ -422,6 +340,58 @@ impl Render for Panel {
             _ => self.recovery(cx),
         };
         col()
+            .gap_3()
+            .flex_shrink_0()
+            .child(header(
+                "A15  /  Ryzen 9 8945H",
+                title(if readings.ac {
+                    "●   AC POWER"
+                } else {
+                    "●   BATTERY"
+                }),
+            ))
+            .child(
+                row()
+                    .justify_between()
+                    .child(self.active.clone())
+                    .child(format!(
+                        "CPU {}   •   APU {}   •   Boost {}   •   Battery {}",
+                        readings.stats[0], readings.stats[1], readings.stats[4], readings.stats[3]
+                    ))
+                    .child(readings.rpms.join(" / ")),
+            )
+            .child(tabs)
+            .when_some(self.failure.clone(), |view, message| {
+                view.child(card().text_color(rgb(GOLD)).child(message))
+            })
+            .child(div().text_color(rgb(GOLD)).child(self.msg.clone()))
+            .child(content)
+    }
+}
+impl Render for Panel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let content = match &self.controller {
+            Controller::Legacy(readings) => self.legacy(readings, cx),
+            Controller::Central(snapshot) => self.battery(snapshot, cx),
+            Controller::Connecting => card()
+                .child(title("TUF CONTROL"))
+                .child("Connecting to controller…"),
+            Controller::Offline(error) => card()
+                .child(title("TUF CONTROL"))
+                .child(
+                    div()
+                        .text_color(rgb(GOLD))
+                        .child(format!("Offline • Status unavailable: {error}")),
+                )
+                .child(
+                    "Retrying automatically. Check the controller service and socket permissions.",
+                )
+                .when(!self.msg.is_empty(), |v| v.child(self.msg.clone()))
+                .child(button("retry", "Retry now", false, cx, |s, c| {
+                    s.send(Request::Status, c);
+                })),
+        };
+        col()
             .id("panel")
             .size_full()
             .overflow_y_scroll()
@@ -430,41 +400,6 @@ impl Render for Panel {
             .text_size(px(14.))
             .p_5()
             .gap_3()
-            .child(
-                row()
-                    .justify_between()
-                    .child(
-                        row()
-                            .child(div().w(px(5.)).h(px(29.)).bg(rgb(MINT)).rounded_md())
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_size(px(24.))
-                                    .child("TUF Control"),
-                            )
-                            .child(div().text_color(rgb(DIM)).child("A15  /  Ryzen 9 8945H")),
-                    )
-                    .child(title(if system::ac() {
-                        "●   AC POWER"
-                    } else {
-                        "●   BATTERY"
-                    })),
-            )
-            .child(
-                row()
-                    .justify_between()
-                    .child(self.active.clone())
-                    .child(format!(
-                        "CPU {}   •   APU {}   •   Boost {}   •   Battery {}",
-                        self.stats[0], self.stats[1], self.stats[4], self.stats[3]
-                    ))
-                    .child(self.rpms.join(" / ")),
-            )
-            .child(tabs)
-            .when_some(self.failure.clone(), |view, message| {
-                view.child(card().text_color(rgb(GOLD)).child(message))
-            })
-            .child(div().text_color(rgb(GOLD)).child(self.msg.clone()))
             .child(content)
     }
 }

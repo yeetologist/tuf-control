@@ -297,7 +297,7 @@ impl Panel {
         content = content
             .child(self.meter(5, cx))
             .child(button("charge", "Apply charge limit", false, cx, |s, c| {
-                s.device(Action::Charge(s.charge), c);
+                s.apply_charge(c);
             }))
             .child(title("PANEL"))
             .child(

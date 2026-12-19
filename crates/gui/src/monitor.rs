@@ -2,9 +2,9 @@ use super::{DIM, GOLD, Panel, Request, button, card, col, row, title};
 use gpui::{Div, div, prelude::*, rgb};
 use serde_json::Value;
 
-const UNKNOWN: &str = "Unavailable";
+pub(super) const UNKNOWN: &str = "Unavailable";
 
-fn text(value: &Value) -> &str {
+pub(super) fn text(value: &Value) -> &str {
     value
         .as_str()
         .map(str::trim)
@@ -12,7 +12,7 @@ fn text(value: &Value) -> &str {
         .unwrap_or(UNKNOWN)
 }
 
-fn label(value: &str) -> &str {
+pub(super) fn label(value: &str) -> &str {
     match value {
         "performance" => "Performance",
         "balanced" => "Balanced",
@@ -51,7 +51,7 @@ fn source(value: &Value) -> &'static str {
     }
 }
 
-fn reading(name: &'static str, value: impl Into<String>) -> Div {
+pub(super) fn reading(name: &'static str, value: impl Into<String>) -> Div {
     row()
         .justify_between()
         .child(div().text_color(rgb(DIM)).child(name))
