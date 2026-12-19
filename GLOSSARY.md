@@ -42,6 +42,12 @@ _Avoid_: Actual settings
 The most recent hardware readings and when they were taken. An acknowledged request without a readback does not establish **Observed state**.
 _Avoid_: Requested settings
 
+**Conservation preference**:
+The normal end-of-charge limit the owner wants to keep across **Workloads**. A saved preference is not an observed threshold.
+
+**One-time full charge**:
+A temporary 100% charge limit that leaves the **Conservation preference** intact. Unplugging, expiry or cancellation ends the override; it does not guarantee the battery will reach 100%.
+
 **Drift**:
 A difference between **Observed state** and **Desired state** outside the allowed range or expected dynamic behavior.
 _Avoid_: Any change in a reading

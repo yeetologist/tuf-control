@@ -70,7 +70,8 @@ fn supplies(sys: &Path) -> Option<BTreeMap<String, Option<bool>>> {
     Some(ports)
 }
 
-fn power(sys: &Path) -> Value {
+#[must_use]
+pub fn power(sys: &Path) -> Value {
     let supplies = supplies(sys).unwrap_or_default();
     let online = supplies
         .values()

@@ -236,6 +236,9 @@ fn dispatch(req: Option<Request>) -> Result<Value> {
                     | Request::Capabilities
                     | Request::BatteryStatus
                     | Request::RestoreCharge
+                    | Request::SaveCharge { .. }
+                    | Request::FullOnce { .. }
+                    | Request::CancelFull
             )
         ) {
             save(&mut c)?;
@@ -245,6 +248,9 @@ fn dispatch(req: Option<Request>) -> Result<Value> {
     match req {
         Some(
             Request::Charge { .. }
+            | Request::SaveCharge { .. }
+            | Request::FullOnce { .. }
+            | Request::CancelFull
             | Request::RestoreCharge
             | Request::BatteryStatus
             | Request::Capabilities,

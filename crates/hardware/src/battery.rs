@@ -74,6 +74,12 @@ impl Battery {
         &self.name
     }
 
+    #[must_use]
+    pub fn identity(&self) -> Option<(u64, u64)> {
+        let meta = self.directory.metadata().ok()?;
+        Some((meta.dev(), meta.ino()))
+    }
+
     fn checked_directory(&self) -> io::Result<PathBuf> {
         let current = discover(&self.sys)?;
         let expected = self.directory.metadata()?;

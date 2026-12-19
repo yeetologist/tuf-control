@@ -18,6 +18,13 @@ pub enum Request {
         percent: u8,
     },
     RestoreCharge,
+    SaveCharge {
+        percent: u8,
+    },
+    FullOnce {
+        minutes: u16,
+    },
+    CancelFull,
     Save {
         config: Config,
     },

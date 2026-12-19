@@ -76,11 +76,10 @@ pub(super) fn run(mode: &str) -> Result<()> {
     let sampler = Arc::clone(&controller);
     thread::spawn(move || {
         loop {
-            thread::sleep(Duration::from_secs(5));
             if let Err(e) = sampler.sample() {
                 eprintln!("sampling failed: {e}");
-                return;
             }
+            thread::sleep(Duration::from_secs(5));
         }
     });
     listen(&listener, &controller)

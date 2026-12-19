@@ -5,6 +5,7 @@ use std::{
     io::{Error, Result},
     path::Path,
 };
+use tuf_core::charging::{End, FullCharge, valid_minutes};
 use tuf_hardware::battery::Battery;
 
 pub(super) trait Threshold {
@@ -40,6 +41,10 @@ pub(super) struct Record {
     target: u8,
     stage: Stage,
     failure: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    full: Option<FullCharge>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    identity: Option<(u64, u64)>,
 }
 fn valid(v: u8) -> bool {
     (40..=100).contains(&v)
@@ -55,7 +60,32 @@ impl Record {
         if !valid(r.before) || !valid(r.target) || r.boot.is_empty() || r.battery.is_empty() {
             return Err(Error::other("invalid battery journal"));
         }
+        if r.full.is_some_and(|full| {
+            !valid_minutes(full.minutes)
+                || r.target != 100
+                || r.before == 100
+                || r.identity.is_none()
+        }) {
+            return Err(Error::other("invalid full charge journal"));
+        }
         Ok(Some(r))
+    }
+    pub(super) fn matches(&self, device: &Battery, boot: &str) -> bool {
+        self.boot == boot
+            && self.battery == device.name()
+            && (self.identity.is_none() || self.identity == device.identity())
+    }
+    pub(super) fn active(&self) -> Option<FullCharge> {
+        self.full.filter(|_| self.stage == Stage::Verified)
+    }
+    pub(super) fn finish(&mut self, file: &Path, end: End) -> Result<()> {
+        if let Some(ref mut full) = self.full
+            && full.end.is_none()
+        {
+            full.end = Some(end);
+            self.save(file)?;
+        }
+        Ok(())
     }
     pub(super) fn pending(&self) -> bool {
         self.stage == Stage::Pending
@@ -103,11 +133,15 @@ pub(super) fn change(
     file: &Path,
     boot: &str,
     requested: Option<u8>,
+    once: Option<(FullCharge, u8, (u64, u64))>,
 ) -> Result<Value> {
     let last = Record::load(file)?;
     let before = device.read()?;
     if !valid(before) || boot.is_empty() {
         return Err(Error::other("no eligible charge snapshot"));
+    }
+    if once.is_some_and(|(_, normal, _)| before != normal || requested != Some(100)) {
+        return Err(Error::other("normal limit changed during preflight"));
     }
     let target = match requested {
         Some(_) if last.as_ref().is_some_and(Record::pending) => {
@@ -138,6 +172,8 @@ pub(super) fn change(
             target,
             stage: Stage::Pending,
             failure: None,
+            full: once.map(|v| v.0),
+            identity: once.map(|v| v.2),
         }
     };
     record.stage = Stage::Pending;

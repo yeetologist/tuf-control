@@ -43,6 +43,7 @@ impl Fixture {
     }
     fn paths(&self) -> Paths {
         Paths {
+            now: || 100,
             policy: |_| crate::upower::Policy::Absent,
             sys: self.0.join("sys"),
             cpuinfo: self.0.join("cpuinfo"),
@@ -82,6 +83,9 @@ fn observation_never_creates_state_or_uses_legacy_actions() -> Result<()> {
         assert_eq!(v["result"]["battery"]["writable"], false);
         assert_eq!(v["result"]["battery"]["telemetry"]["capacity_percent"], 64);
         for req in [
+            Request::SaveCharge { percent: 80 },
+            Request::FullOnce { minutes: 10 },
+            Request::CancelFull,
             Request::Safe,
             Request::ResetCo,
             Request::Charge { percent: 80 },
@@ -188,7 +192,7 @@ fn partial_write_and_failed_rollback_block_until_verified_repair() -> Result<()>
         fail_restore: Cell::new(false),
     };
     let file = f.paths().journal;
-    let run = |v| charge::change(&device, &file, "boot", v);
+    let run = |v| charge::change(&device, &file, "boot", v, None);
     assert!(run(Some(80)).is_err());
     assert_eq!(device.value.get(), 100);
     assert!(!Record::load(&file)?.unwrap().pending());
@@ -241,5 +245,133 @@ fn upower_conflict_blocks_writes_and_undo_without_losing_journal() -> Result<()>
     assert_eq!(fs::read_to_string(f.threshold())?.trim(), "80");
     isolated.handle(&Request::RestoreCharge)?;
     assert_eq!(fs::read_to_string(f.threshold())?.trim(), "100");
+    Ok(())
+}
+
+fn full_session(f: &Fixture) -> Result<Controller> {
+    let c = Controller::new(f.paths(), "managed");
+    assert_eq!(
+        round_trip(&c, Request::SaveCharge { percent: 80 })?["result"]["applied"],
+        false
+    );
+    assert_eq!(fs::read_to_string(f.threshold())?, "100");
+    assert!(!f.paths().journal.exists());
+    assert!(c.handle(&Request::FullOnce { minutes: 1 }).is_err());
+    c.handle(&Request::Charge { percent: 80 })?;
+    assert_eq!(
+        round_trip(&c, Request::FullOnce { minutes: 1 })?["result"]["verified"],
+        true
+    );
+    assert_eq!(fs::read_to_string(f.threshold())?.trim(), "100");
+    Ok(c)
+}
+#[test]
+fn normal_limit_and_override_survive_restart_until_cancelled() -> Result<()> {
+    let f = Fixture::new("cancel")?;
+    let c = full_session(&f)?;
+    for req in [
+        Request::FullOnce { minutes: 1 },
+        Request::SaveCharge { percent: 90 },
+        Request::Charge { percent: 90 },
+    ] {
+        assert!(c.handle(&req).is_err());
+    }
+    let restarted = Controller::new(f.paths(), "managed");
+    restarted.sample()?;
+    let b = restarted.handle(&Request::BatteryStatus)?;
+    assert_eq!(b["normal_percent"], 80);
+    assert_eq!(b["full_once"]["remaining_seconds"], 60);
+    assert_eq!(
+        round_trip(&restarted, Request::CancelFull)?["result"]["threshold_percent"],
+        80
+    );
+    assert!(restarted.handle(&Request::CancelFull).is_err());
+    assert_eq!(fs::read_to_string(f.threshold())?.trim(), "80");
+    let b = restarted.handle(&Request::BatteryStatus)?;
+    assert_eq!(b["normal_percent"], 80);
+    assert_eq!(b["journal"]["full"]["end"], "cancelled");
+    assert!(b["full_once"].is_null());
+    Ok(())
+}
+#[test]
+fn expiry_never_replays_another_boot_or_replacement_device() -> Result<()> {
+    let f = Fixture::new("expiry")?;
+    full_session(&f)?;
+    let expired = || {
+        let mut p = f.paths();
+        p.now = || 160;
+        Controller::new(p, "managed")
+    };
+    fs::write(f.paths().boot, "other")?;
+    let c = expired();
+    c.sample()?;
+    let b = c.handle(&Request::BatteryStatus)?;
+    assert_eq!(b["expired_session"], true);
+    assert_eq!(b["normal_percent"], 80);
+    assert!(c.handle(&Request::RestoreCharge).is_err());
+    assert_eq!(fs::read_to_string(f.threshold())?.trim(), "100");
+    fs::write(f.paths().boot, "fake-boot")?;
+    let bat = f.paths().sys.join("class/power_supply/BAT9");
+    let old = f.0.join("disconnected");
+    fs::rename(&bat, &old)?;
+    fs::create_dir(&bat)?;
+    for name in ["type", "present", "charge_control_end_threshold"] {
+        fs::copy(old.join(name), bat.join(name))?;
+    }
+    let c = expired();
+    c.sample()?;
+    assert!(c.handle(&Request::RestoreCharge).is_err());
+    assert_eq!(fs::read_to_string(f.threshold())?.trim(), "100");
+    fs::remove_dir_all(&bat)?;
+    fs::rename(old, bat)?;
+    let c = expired();
+    c.sample()?;
+    c.sample()?;
+    assert_eq!(fs::read_to_string(f.threshold())?.trim(), "80");
+    assert_eq!(
+        c.handle(&Request::BatteryStatus)?["journal"]["full"]["end"],
+        "expired"
+    );
+    Ok(())
+}
+#[test]
+fn unplug_is_latched_across_upower_conflict_and_reconnect() -> Result<()> {
+    let f = Fixture::new("unplug")?;
+    full_session(&f)?;
+    let port = f.paths().sys.join("class/power_supply/ACAD/online");
+    let mut p = f.paths();
+    p.policy = |_| crate::upower::Policy::Unavailable;
+    let c = Controller::new(p, "managed");
+    fs::write(&port, "0")?;
+    assert!(c.sample().is_err());
+    let b = c.handle(&Request::BatteryStatus)?;
+    assert_eq!(b["full_once"]["end"], "unplugged");
+    assert_eq!(b["writable"], false);
+    assert_eq!(fs::read_to_string(f.threshold())?.trim(), "100");
+    fs::write(port, "1")?;
+    let c = Controller::new(f.paths(), "managed");
+    c.sample()?;
+    assert_eq!(fs::read_to_string(f.threshold())?.trim(), "80");
+    assert!(c.handle(&Request::RestoreCharge).is_err());
+    Ok(())
+}
+#[test]
+fn drift_and_interruption_do_not_trigger_automatic_rewrites() -> Result<()> {
+    let f = Fixture::new("drift")?;
+    let c = full_session(&f)?;
+    fs::write(f.threshold(), "90")?;
+    fs::write(f.paths().sys.join("class/power_supply/ACAD/online"), "0")?;
+    assert!(c.sample().is_err());
+    assert_eq!(fs::read_to_string(f.threshold())?, "90");
+    let mut journal = c.handle(&Request::BatteryStatus)?["journal"].clone();
+    journal["stage"] = json!("pending");
+    fs::write(f.paths().journal, serde_json::to_vec(&journal)?)?;
+    fs::write(f.threshold(), "100")?;
+    let c = Controller::new(f.paths(), "managed");
+    c.sample()?;
+    assert_eq!(fs::read_to_string(f.threshold())?, "100");
+    assert!(c.handle(&Request::SaveCharge { percent: 60 }).is_err());
+    c.handle(&Request::RestoreCharge)?;
+    assert_eq!(fs::read_to_string(f.threshold())?.trim(), "80");
     Ok(())
 }

@@ -1,3 +1,4 @@
+pub mod charging;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]

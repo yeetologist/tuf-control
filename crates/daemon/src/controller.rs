@@ -1,10 +1,11 @@
+mod conservation;
 use crate::{
     charge::{self, Record},
     upower::{self, Policy},
 };
 use serde_json::{Value, json};
 use std::{
-    fs::{self, File},
+    fs,
     io::{Error, Result},
     path::{Path, PathBuf},
     sync::{Mutex, RwLock},
@@ -14,6 +15,7 @@ use tuf_hardware::{battery, discovery};
 use tuf_protocol::Request;
 
 pub(super) struct Paths {
+    pub now: fn() -> u64,
     pub policy: fn(&str) -> Policy,
     pub sys: PathBuf,
     pub cpuinfo: PathBuf,
@@ -24,6 +26,11 @@ pub(super) struct Paths {
 impl Default for Paths {
     fn default() -> Self {
         Self {
+            now: || {
+                rustix::time::clock_gettime(rustix::time::ClockId::Boottime)
+                    .tv_sec
+                    .unsigned_abs()
+            },
             policy: upower::policy,
             sys: "/sys".into(),
             cpuinfo: "/proc/cpuinfo".into(),
@@ -80,10 +87,30 @@ impl Paths {
             state["error"] = json!("unknown boot");
             return state;
         };
+        let normal = match self.normal() {
+            Ok(n) => n,
+            Err(e) => {
+                state["error"] = json!(format!("invalid conservation preference: {e}"));
+                return state;
+            }
+        };
+        state["normal_percent"] = json!(normal);
         match Record::load(&self.journal) {
             Ok(Some(record)) => {
                 state["interrupted"] = json!(record.pending());
-                state["previous_percent"] = json!(record.previous(&id, device.name(), percent));
+                if record.matches(&device, &id) {
+                    state["previous_percent"] = json!(record.previous(&id, device.name(), percent));
+                    if let Some(full) = record.active() {
+                        state["full_once"] = json!({"remaining_seconds":full.remaining((self.now)()),"end":full.end,"minutes":full.minutes});
+                        if percent != 100 {
+                            state["error"] = json!(
+                                "Unexpected limit during full charge; check for another writer"
+                            );
+                        }
+                    }
+                } else if record.active().is_some() {
+                    state["expired_session"] = json!(true);
+                }
                 state["journal"] = json!(record);
             }
             Err(e) => {
@@ -94,6 +121,7 @@ impl Paths {
         }
         state["writable"] = json!(
             policy.blocker().is_none()
+                && state["error"].is_null()
                 && (40..=100).contains(&percent)
                 && state["interrupted"] == false
         );
@@ -140,6 +168,13 @@ impl Controller {
         let Ok(_lease) = self.writer.try_lock() else {
             return Ok(());
         };
+        if self.mode == "managed"
+            && self.status()?["battery"]["full_once"].is_object()
+            && let Err(e) = self.paths.reconcile()
+        {
+            self.refresh()?;
+            return Err(e);
+        }
         self.refresh()
     }
     fn status(&self) -> Result<Value> {
@@ -151,7 +186,7 @@ impl Controller {
         v["age_ms"] = json!(latest.0.elapsed().as_millis());
         Ok(v)
     }
-    fn change(&self, target: Option<u8>) -> Result<Value> {
+    fn change(&self, request: &Request) -> Result<Value> {
         if self.mode != "managed" {
             return Err(Error::other("this deployment is read-only"));
         }
@@ -159,24 +194,7 @@ impl Controller {
             .writer
             .try_lock()
             .map_err(|_| Error::other("busy: observation or transaction in progress"))?;
-        let p = &self.paths;
-        let lock = File::options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&p.lock)?;
-        lock.try_lock()
-            .map_err(|_| Error::other("busy: transaction or benchmark in progress"))?;
-        if !discovery::supported(&p.sys, &p.cpuinfo) {
-            return Err(Error::other("unsupported laptop"));
-        }
-        let device = battery::discover(&p.sys)?;
-        if let Some(reason) = (p.policy)(device.name()).blocker() {
-            self.refresh()?;
-            return Err(Error::other(reason));
-        }
-        let result = charge::change(&device, &p.journal, &boot_id(&p.boot)?, target);
+        let result = self.paths.execute(request);
         self.refresh()?;
         result
     }
@@ -190,8 +208,11 @@ impl Controller {
                 b["mode"] = s["mode"].clone();
                 Ok(b)
             }
-            Request::Charge { percent } => self.change(Some(*percent)),
-            Request::RestoreCharge => self.change(None),
+            Request::Charge { .. }
+            | Request::RestoreCharge
+            | Request::SaveCharge { .. }
+            | Request::FullOnce { .. }
+            | Request::CancelFull => self.change(request),
             _ => Err(Error::other(
                 "operation not available in central deployment; only battery management is supported",
             )),
