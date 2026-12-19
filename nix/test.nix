@@ -52,7 +52,7 @@ pkgs.testers.runNixOSTest {
     machine.succeed("systemctl restart tuf-controld.service")
     machine.wait_until_succeeds(operator("capabilities"))
     machine.succeed("test ! -e /run/tuf-control.sock")
-    managed.start()
+    managed.start(allow_reboot=True)
     managed.wait_for_unit("tuf-controld.service", timeout=40)
     managed.wait_until_succeeds("test -S /run/tuf-control/control.sock", timeout=20)
     attr = "/run/fixture/power/BAT9/charge_control_end_threshold"
@@ -94,5 +94,25 @@ pkgs.testers.runNixOSTest {
     assert restored["journal"]["stage"] == "restored" and restored["journal"]["full"]["end"] == "unplugged", restored
     managed.fail(operator("battery full-once"))
     managed.fail(operator("battery restore"))
+    managed.succeed("echo 1 > /run/fixture/power/ACAD/online")
+    managed.succeed(operator("battery full-once 1"))
+    managed.succeed(f"test $(cat {attr}) = 100")
+    managed.wait_until_succeeds(f"test $(cat {attr}) = 80", timeout=80)
+    managed.wait_until_succeeds(operator("battery status") + " | grep expired > /dev/null", timeout=10)
+    expired = json.loads(managed.succeed(operator("battery status")))
+    assert expired["journal"]["full"]["end"] == "expired" and expired["normal_percent"] == 80, expired
+    managed.succeed(operator("battery full-once"))
+    boot = managed.succeed("cat /proc/sys/kernel/random/boot_id")
+    managed.reboot()
+    managed.wait_for_unit("tuf-controld.service", timeout=40)
+    managed.wait_until_succeeds(operator("battery status"), timeout=20)
+    assert managed.succeed("cat /proc/sys/kernel/random/boot_id") != boot
+    previous_boot = json.loads(managed.succeed(operator("battery status")))
+    assert previous_boot["normal_percent"] == 80 and previous_boot["expired_session"], previous_boot
+    assert "full_once" not in previous_boot, previous_boot
+    managed.fail(operator("battery restore"))
+    managed.succeed(f"test $(cat {attr}) = 100")
+    managed.succeed(operator("battery set 80"))
+    managed.succeed(f"test $(cat {attr}) = 80")
   '';
 }
