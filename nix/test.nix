@@ -44,6 +44,8 @@ pkgs.testers.runNixOSTest {
     first = json.loads(machine.succeed(operator("status")))
     assert first["mode"] == "observe" and not first["supported"]
     assert not first["battery"]["writable"]
+    rc, output = machine.execute("tuf-recover safe")
+    assert rc == 1 and "tuf-recovery specialisation" in output, output
     machine.fail(operator("battery set 80"))
     machine.fail(operator("battery save 80"))
     machine.fail(operator("battery full-once"))

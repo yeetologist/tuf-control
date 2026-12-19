@@ -17,12 +17,12 @@ let
       RestrictAddressFamilies = [ "AF_UNIX" ];
   };
 in {
-  imports = [ ./central.nix ./specialisations.nix ];
+  imports = [ ./central.nix ./charge-isolation.nix ./recovery.nix ./specialisations.nix ];
   options.services.tuf-control = {
     mode = lib.mkOption {
-      type = lib.types.enum [ "legacy" "observe" "baseline" "managed" ];
+      type = lib.types.enum [ "legacy" "observe" "baseline" "managed" "recovery" ];
       default = if cfg.takeOwnership then "legacy" else "observe";
-      description = "Observe by default; legacy keeps the old stack. Managed currently controls only the battery threshold.";
+      description = "Observe by default; legacy keeps the old stack. Managed controls charging. Recovery boots without the controller for explicit offline repairs.";
     };
     enable = lib.mkEnableOption "FA507UI TUF Control";
     users = lib.mkOption { type = lib.types.listOf lib.types.str; default = []; };

@@ -5,6 +5,7 @@
     system = "x86_64-linux";
     pkgs = nixpkgs.legacyPackages.${system};
     app = pkgs.callPackage ./nix/package.nix {};
+    recovery = pkgs.callPackage ./nix/recovery-package.nix {};
     testHost = options: (nixpkgs.lib.nixosSystem {
       inherit system;
       modules = [ ./nix/module.nix { services.tuf-control = { enable = true; } // options; system.stateVersion = "26.05"; } ];
@@ -14,6 +15,7 @@
     baseline = testHost { mode = "baseline"; };
     legacy = testHost { takeOwnership = true; testBoots = true; };
     testBoot = name: legacy.specialisation.${name}.configuration;
+    rescue = testBoot "tuf-recovery";
     central = c: let units = c.systemd.services; in
       units ? tuf-controld && !(c.systemd.sockets ? tuf-controld)
       && !(units ? tuf-initialize) && !(units ? tuf-restore)
@@ -21,19 +23,30 @@
       && !c.services.asusd.enable && !c.services.lact.enable;
   in {
     packages.${system} = {
+      tuf-recover = recovery;
       default = app; tuf-control = app; tufctl = app; tuf-controld = app;
       test-controller = import ./nix/test.nix { inherit pkgs; package = app; };
       test-upower = import ./nix/test-upower.nix { inherit pkgs; package = app; };
+      test-recovery = import ./nix/test-recovery.nix { inherit pkgs; };
     };
     devShells.${system}.default = import ./shell.nix { inherit pkgs; };
     nixosModules.default = import ./nix/module.nix;
 
     checks.${system} = {
       package = app;
+      inherit recovery;
       module = assert legacy.systemd.sockets.tuf-controld.socketConfig.Accept;
         assert (testBoot "tuf-baseline").services.tuf-control.mode == "baseline";
         assert (testBoot "tuf-managed").services.tuf-control.mode == "managed";
         assert (testBoot "tuf-managed").services.supergfxd.enable;
+        assert rescue.services.tuf-control.mode == "recovery";
+        assert rescue.systemd.defaultUnit == "multi-user.target";
+        assert !rescue.services.supergfxd.enable && !rescue.hardware.nvidia.dynamicBoost.enable;
+        assert !(rescue.systemd.services ? tuf-controld) && !(rescue.systemd.sockets ? tuf-controld);
+        assert !rescue.systemd.units."tuf-controld.service".enable;
+        assert !rescue.systemd.units."tuf-restore.service".enable;
+        assert !rescue.systemd.units."asusd.service".enable;
+        assert !(builtins.elem "tuf_control.recovery=1" legacy.boot.kernelParams);
         assert central (testBoot "tuf-baseline") && central (testBoot "tuf-managed");
         assert central observe && central managed && central baseline;
         assert observe.services.tuf-control.mode == "observe";

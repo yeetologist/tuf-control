@@ -17,9 +17,13 @@ let
     };
   };
 in {
-  options.services.tuf-control.testBoots = lib.mkEnableOption "isolated TUF baseline and experimental battery-managed boot entries";
+  options.services.tuf-control.testBoots = lib.mkEnableOption "isolated TUF baseline, managed and console recovery boot entries";
   config = lib.mkIf (cfg.enable && cfg.testBoots && !config.isSpecialisation) {
     specialisation.tuf-baseline = isolated "baseline";
     specialisation.tuf-managed = isolated "managed";
+    specialisation.tuf-recovery.configuration.services.tuf-control = {
+      mode = lib.mkForce "recovery";
+      takeOwnership = lib.mkForce false;
+    };
   };
 }
