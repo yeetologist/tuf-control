@@ -66,6 +66,9 @@ impl Paths {
         let boot = boot_id(&self.boot)?;
         let mut last = Record::load(&self.journal)?;
         let matched = last.as_mut().filter(|r| r.matches(&device, &boot));
+        if let Some(reason) = matched.as_ref().and_then(|r| r.drift()) {
+            return Err(Error::other(reason.to_owned()));
+        }
         let active = matched.as_ref().and_then(|r| r.active()).is_some();
         if matches!(request, Request::RestoreCharge | Request::CancelFull) {
             let record =
@@ -75,6 +78,11 @@ impl Paths {
             }
             if active {
                 record.finish(&self.journal, End::Cancelled)?;
+                if let Some(observed) = record.check_override(&self.journal, &device)? {
+                    return Ok(
+                        json!({"threshold_percent":observed,"previous_percent":observed,"verified":true,"changed":false}),
+                    );
+                }
             }
             return charge::change(&device, &self.journal, &boot, None, None);
         }
@@ -118,21 +126,19 @@ impl Paths {
         let Some(full) = record.active() else {
             return Ok(());
         };
-        let Some(end) = full.due((self.now)(), self.external()) else {
-            return Ok(());
-        };
+        let end = full.due((self.now)(), self.external());
         let boot = boot_id(&self.boot)?;
         let device = battery::discover(&self.sys)?;
         if !record.matches(&device, &boot) {
             return Ok(());
         }
-        record.finish(&self.journal, end)?;
-        self.guard(&device)?;
-        if device.threshold()? != 100 {
-            return Err(Error::other(
-                "automatic restoration blocked: unexpected threshold",
-            ));
+        if let Some(reason) = end {
+            record.finish(&self.journal, reason)?;
         }
+        if record.check_override(&self.journal, &device)?.is_some() || end.is_none() {
+            return Ok(());
+        }
+        self.guard(&device)?;
         charge::change(&device, &self.journal, &boot, None, None)?;
         Ok(())
     }

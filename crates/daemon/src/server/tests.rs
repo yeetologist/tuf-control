@@ -392,3 +392,51 @@ fn power_bursts_are_coalesced_and_cannot_supply_a_charge_target() -> Result<()> 
     assert_eq!(fs::read_to_string(f.threshold())?.trim(), "100");
     Ok(())
 }
+
+#[test]
+fn already_restored_limit_closes_override_without_writing() -> Result<()> {
+    let f = Fixture::new("external-restore")?;
+    let c = full_session(&f)?;
+    fs::write(f.threshold(), "80\n")?;
+    c.sample()?;
+    let b = c.handle(&Request::BatteryStatus)?;
+    assert!(b["full_once"].is_null());
+    assert_eq!(b["journal"]["stage"], "restored");
+    assert_eq!(fs::read_to_string(f.threshold())?, "80\n");
+    assert!(c.handle(&Request::RestoreCharge).is_err());
+    c.handle(&Request::FullOnce { minutes: 1 })?;
+    fs::write(f.threshold(), "80\n")?;
+    assert_eq!(c.handle(&Request::CancelFull)?["changed"], false);
+    assert_eq!(fs::read_to_string(f.threshold())?, "80\n");
+    Ok(())
+}
+
+#[test]
+fn observed_drift_prevents_later_automatic_replay() -> Result<()> {
+    let f = Fixture::new("drift-latch")?;
+    let c = full_session(&f)?;
+    fs::write(f.threshold(), "70")?;
+    assert!(c.sample().is_err());
+    fs::write(f.threshold(), "100")?;
+    fs::write(f.paths().sys.join("class/power_supply/ACAD/online"), "0")?;
+    let c = Controller::new(f.paths(), "managed");
+    c.sample()?;
+    let b = c.handle(&Request::BatteryStatus)?;
+    assert_eq!(b["owner"], "unknown");
+    assert_eq!(b["journal"]["stage"], "drifted");
+    assert_eq!(b["writable"], false);
+    let journal = fs::read(f.paths().journal)?;
+    for req in [
+        Request::SaveCharge { percent: 60 },
+        Request::Charge { percent: 80 },
+        Request::RestoreCharge,
+        Request::FullOnce { minutes: 1 },
+        Request::CancelFull,
+    ] {
+        assert!(c.handle(&req).is_err());
+    }
+    assert_eq!(fs::read(f.paths().journal)?, journal);
+    assert!(b["full_once"].is_null());
+    assert_eq!(fs::read_to_string(f.threshold())?, "100");
+    Ok(())
+}

@@ -31,6 +31,7 @@ enum Stage {
     Verified,
     Restored,
     RolledBack,
+    Drifted,
 }
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(deny_unknown_fields)]
@@ -86,6 +87,35 @@ impl Record {
             self.save(file)?;
         }
         Ok(())
+    }
+    pub(super) fn drift(&self) -> Option<&str> {
+        (self.stage == Stage::Drifted).then(|| {
+            self.failure
+                .as_deref()
+                .unwrap_or("Unexpected charge threshold; inspect ownership before recovery")
+        })
+    }
+    pub(super) fn check_override(
+        &mut self,
+        file: &Path,
+        device: &impl Threshold,
+    ) -> Result<Option<u8>> {
+        let current = device.read()?;
+        if current == self.target {
+            return Ok(None);
+        }
+        if current == self.before && device.read()? == current {
+            self.stage = Stage::Restored;
+            self.save(file)?;
+            return Ok(Some(current));
+        }
+        let message = format!(
+            "Full charge stopped: unexpected threshold {current}%; check for another writer before applying a limit"
+        );
+        self.stage = Stage::Drifted;
+        self.failure = Some(message.clone());
+        self.save(file)?;
+        Err(Error::other(message))
     }
     pub(super) fn pending(&self) -> bool {
         self.stage == Stage::Pending

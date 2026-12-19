@@ -99,6 +99,10 @@ impl Paths {
             Ok(Some(record)) => {
                 state["interrupted"] = json!(record.pending());
                 if record.matches(&device, &id) {
+                    if let Some(reason) = record.drift() {
+                        state["ownership_conflict"] = json!(reason);
+                        state["owner"] = json!("unknown");
+                    }
                     state["previous_percent"] = json!(record.previous(&id, device.name(), percent));
                     if let Some(full) = record.active() {
                         state["full_once"] = json!({"remaining_seconds":full.remaining((self.now)()),"end":full.end,"minutes":full.minutes});
@@ -121,6 +125,7 @@ impl Paths {
         }
         state["writable"] = json!(
             policy.blocker().is_none()
+                && state["ownership_conflict"].is_null()
                 && state["error"].is_null()
                 && (40..=100).contains(&percent)
                 && state["interrupted"] == false
