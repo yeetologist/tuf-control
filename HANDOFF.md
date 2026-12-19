@@ -14,7 +14,9 @@ On 2026-12-19 the approved `tuf-managed` temporary activation and [physical thre
 
 [One-time full charge](docs/evidence/controller.md#one-time-full-charge) and drift protection through `e80f3b6` were temporarily activated. The [physical barrel-adapter trial](docs/evidence/controller.md#physical-one-time-charge-and-barrel-adapter--2026-12-19) passed: saving 80% did not apply it, controller restart preserved the deadline, cancellation and unplug each restored 80%, and reconnection did not change it. The session ended with the original hardware threshold explicitly restored to **100%**, **80% saved** in TUF Control, no active override, `verified` journal, previous 80%, no interruption. Do not confuse the saved value with the live threshold. Verify current deployment before relying on it. No outstanding physical steps or standing live-test approval.
 
-Open work: resume, cross-boot recovery review, independent recovery tool/boot and full capability registry. Timer-only expiry and stale boot rejection were VM tested. Keep unrelated capabilities unowned. The user wants autonomous implementation and short instructions for physical actions.
+Implemented standalone `tuf-recover` (`crates/recovery`, `crates/hardware/src/recovery.rs`) and console `tuf-recovery` specialisation (`nix/recovery.nix`, `nix/recovery-package.nix`, `nix/charge-isolation.nix`, `nix/test-recovery.nix`). [Offline and VM verified](docs/evidence/controller.md#independent-recovery--tuf-recover-and-tuf-recovery): 60 Rust tests, strict Clippy, flake checks, all three VM suites and the ephemeral host build with `tuf-baseline`, `tuf-managed` and `tuf-recovery` passed. Not activated or physically booted.
+
+Next work: M4 typed workload model / migration / policy resolver (and remaining M1/M3 lifecycle work: capability registry, resume handling, physical recovery boot when separately approved). Keep unrelated hardware domains unowned until their ownership and recovery gates pass. The user wants autonomous implementation and short instructions for physical actions.
 
 ## Development boundaries
 

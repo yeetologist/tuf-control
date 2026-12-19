@@ -20,4 +20,4 @@ The table tracks the **new** controller, not what the existing applications can 
 | Overdrive / lighting | ASUS Armoury, `rog-aura` | firmware / LED | RGB write-only, visual confirmation needed |
 | Application rules / pin | `Config::select`, Niri IPC | policy resolver | existing pin ignored |
 | Benchmarks | host `tuf-bench` | exclusive user session | separate markers and divergent CO bounds |
-| Recovery | legacy `safe`, `recover` | independent offline tool | missing ASUS can abort legacy recovery |
+| Recovery | legacy `safe`, `recover` | standalone `tuf-recover` + `tuf-recovery` specialisation | [Offline and VM verified](docs/evidence/controller.md#independent-recovery--tuf-recover-and-tuf-recovery); disables boost and custom fan curves with independent readback without touching state; physical recovery boot pending |

@@ -124,3 +124,31 @@ The battery-only session used a temporary `test` activation with `e80f3b6` on FA
 The time difference is between sampled observations, not a guaranteed latency or proof of which wakeup triggered restoration. Cached status briefly lagged the sysfs change. The monitor exited and 45 private session files passed checksums. Both services remained active and the default generation stayed at 65. The controller was left in the temporary Managed deployment.
 
 This verifies restoration after loss of conventional AC, not a physical charge cutoff: the battery was already full. Timer-only expiry and reboot behavior were tested in the VM, not on the laptop. Suspend/resume, USB-C charging and physical crash recovery remain unverified.
+
+
+## Independent recovery — `tuf-recover` and `tuf-recovery`
+
+Implemented the standalone `tuf-recover` binary (`crates/recovery`) and conservative hardware helper (`crates/hardware/src/recovery.rs`) independently of `tuf-controld`, GPUI and persistent state files.
+
+- `tuf-recover inspect` is read-only and works unprivileged, reporting `recovery_boot` (from `/proc/cmdline` containing `tuf_control.recovery=1`), passive platform/supply/fan observations and battery telemetry.
+- `tuf-recover safe` requires root, `tuf_control.recovery=1`, an unheld root-owned `0600` `/run/tuf-control.lock`, absence of legacy and central controller sockets, and all 16 known TUF/competing writer units masked and inactive via `systemctl show` under a 3 s timeout.
+- Preflight verifies FA507UI DMI product, board name and Ryzen 9 8945H CPU before any write. It then independently attempts to disable CPU boost (`0`) and release both ASUS custom fan curves (`2`, verified against a unique canonicalized `asus-nb-wmi/hwmon` device handle) without touching battery thresholds, display, lighting, configuration or recovery markers.
+- Results are emitted as JSON with `outcome: "recovery_incomplete"` and exit code `2` so callers never mistake verified kernel flags for full stock restoration (`curve_optimizer`, `cpu_limits`, `gpu_tuning` and `physical_cooling` remain explicitly `unverified`).
+- `nix/recovery.nix` adds `mode = "recovery"` and `specialisation.tuf-recovery` (under `testBoots = true`): `multi-user.target` default, `tuf_control.recovery=1`, all 16 writer units masked, display managers/greetd/supergfxd/nvidia-powerd disabled, `tuf-recover` packaged separately without `tuf-controld` or GPUI, and UPower `CHARGE_LIMIT` suppression shared via `nix/charge-isolation.nix`.
+
+**Offline and VM evidence.** Source check (longest Rust function: 98 lines), `cargo fmt --all -- --check`, strict workspace Clippy, 60 Rust tests, release build, `nix flake check` (including `checks.recovery`, `checks.package`, `checks.module`), package builds (`tuf-control`, `tufctl`, `tuf-controld`, `tuf-recover`) and all three isolated VM suites (`test-recovery`, `test-controller`, `test-upower`) passed.
+
+```text
+Finished `dev` profile [unoptimized] target(s) in 0.68s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+- `nix/test-recovery.nix` verified console target (`default.target -> multi-user.target`, `graphical.target` inactive), absence of `tuf-controld`/`tuf-control`, masked unit refusal, unprivileged `inspect` and rejected `safe`, socket-presence and lock-contention refusal, synthetic FA507UI boost + dual-curve release, partial failure reporting when `pwm2_enable` is missing, untouched battery threshold (80%) and unchanged checksums across `/var/lib/tuf-control*` including broken config and `undervolted` markers.
+- `nix/test.nix` verified `tuf-recover safe` rejects execution outside `tuf-recovery`.
+- The ephemeral host build with `testBoots = true` built normal + `tuf-baseline`, `tuf-managed` and `tuf-recovery` without host edits or lock-file changes, confirming `tuf-recovery` contains `tuf-recover`, `multi-user.target`, `tuf_control.recovery=1` and the UPower `CHARGE_LIMIT` rule while omitting `tuf-controld` and `tuf-control`. Physical `tuf-recovery` boot remains pending separate approval.
