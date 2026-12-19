@@ -1,3 +1,4 @@
+mod policy;
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -19,6 +20,8 @@ status | capabilities | inspect | export | import FILE | defaults
 battery status | battery save PERCENT (preference only) | battery set PERCENT | battery restore
 battery full-once [MINUTES] (default 240, range 1..1440) | battery cancel
 charge PERCENT (alias for battery set; 40..100)
+policy status | plan ID [SOURCE] [--draft FILE] | save FILE [--note TEXT]
+policy history | restore REV | migrate FILE [--apply] | import FILE | export ID | preset-users DOMAIN ID
 profile list | show ID | apply ID [--pin] | duplicate ID NEW | rename ID NAME | delete ID | put ID FILE
 fan list | put ID FILE | delete ID | verify ID
 gpu list | mode Hybrid|AsusMuxDgpu|Integrated | screen 60|165
@@ -61,6 +64,9 @@ fn run(a: &[&str], interactive: bool) -> Result<()> {
     show(&out)
 }
 fn controller_request(a: &[&str]) -> Result<Option<Request>> {
+    if let Some(req) = policy::request(a)? {
+        return Ok(Some(req));
+    }
     Ok(Some(match a {
         ["status"] => Status,
         ["capabilities"] => Request::Capabilities,
@@ -228,6 +234,9 @@ fn output(text: &str) -> Result<()> {
 }
 
 fn controller_output(value: &Value, interactive: bool) -> Result<String> {
+    if interactive && let Some(text) = policy::format(value) {
+        return Ok(text);
+    }
     if interactive && value["saved"] == true && value["applied"] == false {
         return Ok(format!(
             "Saved normal limit: {} (not applied)",

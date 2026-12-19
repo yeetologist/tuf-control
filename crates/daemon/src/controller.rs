@@ -1,4 +1,5 @@
 mod conservation;
+mod policy;
 use crate::{
     charge::{self, Record},
     upower::{self, Policy},
@@ -203,6 +204,16 @@ impl Controller {
         self.refresh()?;
         result
     }
+    fn policy_change(&self, request: &Request) -> Result<Value> {
+        if self.mode != "managed" {
+            return Err(Error::other("this deployment is read-only"));
+        }
+        let _writer = self
+            .writer
+            .try_lock()
+            .map_err(|_| Error::other("busy: observation or transaction in progress"))?;
+        self.paths.policy_write(request)
+    }
     pub(super) fn handle(&self, request: &Request) -> Result<Value> {
         match request {
             Request::Status | Request::Inspect | Request::Capabilities => self.status(),
@@ -213,6 +224,18 @@ impl Controller {
                 b["mode"] = s["mode"].clone();
                 Ok(b)
             }
+            Request::PolicyStatus
+            | Request::PolicyHistory
+            | Request::PolicyExport { .. }
+            | Request::PolicyPresetUsers { .. }
+            | Request::PolicyPlan { .. }
+            | Request::PolicyMigrate { apply: false, .. } => {
+                self.paths.policy_read(request, self.mode == "managed")
+            }
+            Request::PolicySave { .. }
+            | Request::PolicyRestoreRevision { .. }
+            | Request::PolicyImport { .. }
+            | Request::PolicyMigrate { apply: true, .. } => self.policy_change(request),
             Request::Charge { .. }
             | Request::RestoreCharge
             | Request::SaveCharge { .. }

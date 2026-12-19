@@ -212,12 +212,36 @@ fn handle(op: &str) -> Result<Value> {
     };
     dispatch(req)
 }
+fn is_central_only(req: &Request) -> bool {
+    matches!(
+        req,
+        Request::Charge { .. }
+            | Request::SaveCharge { .. }
+            | Request::FullOnce { .. }
+            | Request::CancelFull
+            | Request::RestoreCharge
+            | Request::BatteryStatus
+            | Request::Capabilities
+            | Request::PolicyStatus
+            | Request::PolicyPlan { .. }
+            | Request::PolicySave { .. }
+            | Request::PolicyHistory
+            | Request::PolicyRestoreRevision { .. }
+            | Request::PolicyMigrate { .. }
+            | Request::PolicyImport { .. }
+            | Request::PolicyExport { .. }
+            | Request::PolicyPresetUsers { .. }
+    )
+}
 fn dispatch(req: Option<Request>) -> Result<Value> {
     if let Some(Request::Charge { percent }) = req {
         return legacy_charge(percent);
     }
     if let Some(Request::Safe | Request::Restore) = req {
         return recover(matches!(req, Some(Request::Restore)));
+    }
+    if req.as_ref().is_some_and(is_central_only) {
+        return Err(Error::other("requires central deployment"));
     }
     let mut c: Config = read(DB)?.unwrap_or_default();
     if !c.valid() {
@@ -228,33 +252,12 @@ fn dispatch(req: Option<Request>) -> Result<Value> {
     if Path::new(PENDING).try_exists()? && fs::read_to_string(PENDING)? != boot()? {
         c.restore_co = false;
         c.allow_co = false;
-        if !matches!(
-            req,
-            Some(
-                Request::Status
-                    | Request::Inspect
-                    | Request::Capabilities
-                    | Request::BatteryStatus
-                    | Request::RestoreCharge
-                    | Request::SaveCharge { .. }
-                    | Request::FullOnce { .. }
-                    | Request::CancelFull
-            )
-        ) {
+        if !matches!(req, Some(Request::Status | Request::Inspect)) {
             save(&mut c)?;
             remove(PENDING)?;
         }
     }
     match req {
-        Some(
-            Request::Charge { .. }
-            | Request::SaveCharge { .. }
-            | Request::FullOnce { .. }
-            | Request::CancelFull
-            | Request::RestoreCharge
-            | Request::BatteryStatus
-            | Request::Capabilities,
-        ) => Err(Error::other("requires central deployment")),
         Some(Request::Status) => Ok(json!({
             "config": c,
             "active": active,
@@ -308,6 +311,7 @@ fn dispatch(req: Option<Request>) -> Result<Value> {
         }
         None => automatic(&c, active, blocked),
         Some(Request::Safe | Request::Restore) => Err(Error::other("unexpected recovery request")),
+        Some(_) => Err(Error::other("requires central deployment")),
     }
 }
 fn recover(restore_snapshot: bool) -> Result<Value> {

@@ -36,7 +36,7 @@ impl Paths {
         )?;
         Ok(json!({"normal_percent":percent,"saved":true,"applied":false}))
     }
-    fn lock(&self) -> Result<File> {
+    pub(super) fn lock(&self) -> Result<File> {
         let lock = File::options()
             .read(true)
             .write(true)

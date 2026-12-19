@@ -5,7 +5,10 @@ use std::{
     os::unix::net::UnixStream,
     time::Duration,
 };
-use tuf_core::{Config, Profile};
+use tuf_core::{
+    Config, Profile,
+    policy::{Domain, PolicyStore, PowerSource, Workload},
+};
 pub const MAX: u64 = 262_144;
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
@@ -25,6 +28,34 @@ pub enum Request {
         minutes: u16,
     },
     CancelFull,
+    PolicyStatus,
+    PolicyPlan {
+        id: String,
+        draft: Option<Workload>,
+        source: Option<PowerSource>,
+    },
+    PolicySave {
+        store: PolicyStore,
+        note: Option<String>,
+    },
+    PolicyHistory,
+    PolicyRestoreRevision {
+        revision: u64,
+    },
+    PolicyMigrate {
+        legacy: Config,
+        apply: bool,
+    },
+    PolicyImport {
+        store: PolicyStore,
+    },
+    PolicyExport {
+        id: String,
+    },
+    PolicyPresetUsers {
+        domain: Domain,
+        id: String,
+    },
     Save {
         config: Config,
     },

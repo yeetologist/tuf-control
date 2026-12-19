@@ -50,7 +50,13 @@ pkgs.testers.runNixOSTest {
     machine.fail(operator("battery save 80"))
     machine.fail(operator("battery full-once"))
     machine.fail(operator("recover safe"))
+    pol = json.loads(machine.succeed(operator("policy status")))
+    assert not pol["persisted"] and not pol["writable"] and pol["store"]["revision"] == 0, pol
+    plan = json.loads(machine.succeed(operator("policy plan gaming ac")))
+    assert plan["workload_id"] == "gaming" and not plan["executable"], plan
+    machine.fail(operator("policy restore 0"))
     machine.succeed("test ! -e /var/lib/tuf-control-central/battery.json")
+    machine.succeed("test ! -e /var/lib/tuf-control-central/policy.json")
     machine.succeed("systemctl restart tuf-controld.service")
     machine.wait_until_succeeds(operator("capabilities"))
     machine.succeed("test ! -e /run/tuf-control.sock")
@@ -115,6 +121,18 @@ pkgs.testers.runNixOSTest {
     managed.fail(operator("battery restore"))
     managed.succeed(f"test $(cat {attr}) = 100")
     managed.succeed(operator("battery set 80"))
+    managed.succeed(f"test $(cat {attr}) = 80")
+    managed.succeed("su -s /bin/sh operator -c 'tufctl defaults' > /tmp/v1.json")
+    dry = json.loads(managed.succeed(operator("policy migrate /tmp/v1.json")))
+    assert dry["dry_run"] and not dry["saved"], dry
+    managed.succeed("test ! -e /var/lib/tuf-control-central/policy.json")
+    mig = json.loads(managed.succeed(operator("policy migrate /tmp/v1.json --apply")))
+    assert mig["saved"] and not mig["applied"] and mig["backup_saved"], mig
+    managed.succeed("test -f /var/lib/tuf-control-central/policy-v1-backup.json")
+    exp = json.loads(managed.succeed(operator("policy export gaming")))
+    assert "turbo_rust" in exp["presets"]["cooling"], exp
+    mplan = json.loads(managed.succeed(operator("policy plan compile")))
+    assert mplan["source"] == "ac" and not mplan["executable"], mplan
     managed.succeed(f"test $(cat {attr}) = 80")
   '';
 }

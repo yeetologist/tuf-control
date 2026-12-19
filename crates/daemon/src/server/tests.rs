@@ -440,3 +440,186 @@ fn observed_drift_prevents_later_automatic_replay() -> Result<()> {
     assert_eq!(fs::read_to_string(f.threshold())?, "100");
     Ok(())
 }
+
+#[test]
+fn policy_read_only_in_observe_and_no_disk_writes() -> Result<()> {
+    let f = Fixture::new("policy-observe")?;
+    let c = Controller::new(f.paths(), "observe");
+    let status = round_trip(&c, Request::PolicyStatus)?["result"].clone();
+    assert_eq!(status["persisted"], false);
+    assert_eq!(status["writable"], false);
+    assert_eq!(status["store"]["revision"], 0);
+    let plan = round_trip(
+        &c,
+        Request::PolicyPlan {
+            id: "gaming".into(),
+            draft: None,
+            source: None,
+        },
+    )?["result"]
+        .clone();
+    assert_eq!(plan["source"], "ac");
+    assert_eq!(plan["executable"], false);
+    let dry = round_trip(
+        &c,
+        Request::PolicyMigrate {
+            legacy: tuf_core::Config::default(),
+            apply: false,
+        },
+    )?["result"]
+        .clone();
+    assert_eq!(dry["dry_run"], true);
+    assert_eq!(dry["saved"], false);
+    for req in [
+        Request::PolicySave {
+            store: tuf_core::policy::PolicyStore::default(),
+            note: None,
+        },
+        Request::PolicyMigrate {
+            legacy: tuf_core::Config::default(),
+            apply: true,
+        },
+        Request::PolicyImport {
+            store: tuf_core::policy::PolicyStore::default(),
+        },
+        Request::PolicyRestoreRevision { revision: 0 },
+    ] {
+        assert!(round_trip(&c, req)?["error"].is_string());
+    }
+    let paths = f.paths();
+    for file in [
+        "battery.json",
+        "policy.json",
+        "policy-history.json",
+        "policy-v1-backup.json",
+    ] {
+        assert!(!paths.journal.with_file_name(file).try_exists()?);
+    }
+    Ok(())
+}
+
+#[test]
+fn policy_save_rejects_stale_and_restore_never_reactivates_revoked_permissions() -> Result<()> {
+    let f = Fixture::new("policy-revisions")?;
+    let c = Controller::new(f.paths(), "managed");
+    let mut store: tuf_core::policy::PolicyStore =
+        serde_json::from_value(c.handle(&Request::PolicyStatus)?["store"].clone())?;
+    store.permissions.allow_undervolt = true;
+    store
+        .workloads
+        .get_mut("compile")
+        .ok_or_else(|| Error::other("missing compile"))?
+        .description = "Custom build".into();
+    let saved1 = round_trip(
+        &c,
+        Request::PolicySave {
+            store: store.clone(),
+            note: Some("enable undervolt".into()),
+        },
+    )?["result"]
+        .clone();
+    assert_eq!(saved1["revision"], 1);
+    assert_eq!(saved1["applied"], false);
+    assert!(
+        round_trip(
+            &c,
+            Request::PolicySave {
+                store: store.clone(),
+                note: None,
+            },
+        )?["error"]
+            .is_string()
+    );
+    store.revision = 1;
+    store.permissions.allow_undervolt = false;
+    store
+        .workloads
+        .get_mut("compile")
+        .ok_or_else(|| Error::other("missing compile"))?
+        .description = "Locked build".into();
+    assert_eq!(
+        round_trip(
+            &c,
+            Request::PolicySave {
+                store: store.clone(),
+                note: Some("revoke undervolt".into()),
+            },
+        )?["result"]["revision"],
+        2
+    );
+    let restored =
+        round_trip(&c, Request::PolicyRestoreRevision { revision: 1 })?["result"].clone();
+    assert_eq!(restored["revision"], 3);
+    assert_eq!(restored["permissions_clamped"], true);
+    let current = c.handle(&Request::PolicyStatus)?["store"].clone();
+    assert_eq!(current["permissions"]["allow_undervolt"], false);
+    assert_eq!(
+        current["workloads"]["compile"]["description"],
+        "Custom build"
+    );
+    let history = c.handle(&Request::PolicyHistory)?;
+    assert_eq!(history["entries"].as_array().map(Vec::len), Some(3));
+    Ok(())
+}
+
+#[test]
+fn policy_migrate_backs_up_v1_locks_permissions_and_plans_drafts() -> Result<()> {
+    let f = Fixture::new("policy-migrate")?;
+    let c = Controller::new(f.paths(), "managed");
+    let mut legacy = tuf_core::Config {
+        automatic: true,
+        allow_co: true,
+        restore_co: true,
+        ..tuf_core::Config::default()
+    };
+    legacy
+        .profiles
+        .get_mut("compile")
+        .ok_or_else(|| Error::other("missing compile"))?
+        .cpu = tuf_core::Limits([30, 35, 45, 85, -15, 1]);
+    let res = round_trip(
+        &c,
+        Request::PolicyMigrate {
+            legacy: legacy.clone(),
+            apply: true,
+        },
+    )?["result"]
+        .clone();
+    assert_eq!(res["saved"], true);
+    assert_eq!(res["applied"], false);
+    assert_eq!(res["backup_saved"], true);
+    let backup_path = f.paths().journal.with_file_name("policy-v1-backup.json");
+    let backup: tuf_core::Config = serde_json::from_slice(&fs::read(backup_path)?)?;
+    assert!(backup.allow_co);
+    let current = c.handle(&Request::PolicyStatus)?["store"].clone();
+    assert_eq!(current["permissions"]["allow_undervolt"], false);
+    assert_eq!(current["permissions"]["automatic_switching"], false);
+    let mut draft: tuf_core::policy::Workload =
+        serde_json::from_value(current["workloads"]["compile"].clone())?;
+    draft.name = "Unsaved Draft".into();
+    let plan = c.handle(&Request::PolicyPlan {
+        id: "compile".into(),
+        draft: Some(draft),
+        source: Some(tuf_core::policy::PowerSource::Battery),
+    })?;
+    assert_eq!(plan["snapshot"]["workload_name"], "Unsaved Draft");
+    assert_eq!(plan["snapshot"]["cpu"]["value"]["curve_optimizer_steps"], 0);
+    assert_eq!(
+        c.handle(&Request::PolicyStatus)?["store"]["workloads"]["compile"]["name"],
+        "Compile"
+    );
+    assert_eq!(fs::read_to_string(f.threshold())?.trim(), "100");
+    let export = c.handle(&Request::PolicyExport {
+        id: "gaming".into(),
+    })?;
+    assert!(export["presets"]["cooling"]["turbo_rust"].is_object());
+    let users = c.handle(&Request::PolicyPresetUsers {
+        domain: tuf_core::policy::Domain::Cooling,
+        id: "turbo_rust".into(),
+    })?;
+    assert_eq!(
+        users["workloads"],
+        serde_json::json!(["ai", "gaming", "render"])
+    );
+    Ok(())
+}
