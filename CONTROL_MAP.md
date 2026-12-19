@@ -6,8 +6,8 @@ The table tracks the **new** controller, not what the existing applications can 
 
 | Capability | Previous path / reference | Intended owner or backend | Evidence / open gate |
 |---|---|---|---|
-| Identity, supply, platform observation | `power::check_model`, `power::supply` | passive sysfs | `discovery::snapshot` integrated and offline tested; live USB-C negotiation untested |
-| Charge threshold | `hardware::execute`, asusd `ctrl_platform.rs` | native battery | `battery::discover`, `charge::change` [integrated and VM tested](docs/evidence/controller.md); live controller and restoration pending |
+| Identity, supply, platform observation | `power::check_model`, `power::supply` | passive sysfs | `discovery::snapshot` integrated and offline tested; AC and both offline UCSI ports observed live; USB-C negotiation untested |
+| Charge threshold | asusd, UPower | native battery (shared) | `charge::change` [physical 100→80→restart→100 verified](docs/evidence/controller.md#physical-battery-test--2026-12-19); UPower policy enabled, exclusive ownership and cross-event recovery pending |
 | CPU boost / EPP | `power::apply`, `epps` | native policy | passive boost discovery only; test per-policy rollback |
 | CPU limits / CO | RyzenAdj `lib/api.c` | RyzenAdj then validated SMU | no CO readback; firmware values exceed workload bounds |
 | Platform / custom fans | asusd `ctrl_platform.rs`, `rog-profiles` | ACPI / hwmon | passive flags only; verify both after platform writes |
