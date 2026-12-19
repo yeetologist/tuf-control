@@ -29,7 +29,18 @@ Log in again for group membership. Run `tuf-control` unprivileged, or use `tufct
 
 Set `services.tuf-control.testBoots = true` to build two opt-in NixOS specialisations: `tuf-baseline` and `tuf-managed`. Both exclude asusd, TLP, LACT, GameMode, power-profiles-daemon, auto-cpufreq and the legacy TUF initialization, timer and restore services. They inherit the parent graphics setup; verify actual service state after boot. This option does **not** change the parent mode. It does not create a recovery environment. Review the [test procedure](docs/evidence/controller.md) before using either boot.
 
-**Ownership caveat:** Check UPower’s charge-threshold policy before management. Even with asusd and TLP absent, UPower can restore an enabled threshold on battery discovery. The current owner label does not detect this conflict. See the [physical test](docs/evidence/controller.md#additional-writer-upower).
+**UPower coordination:** On FA507UI boards, `managed` and `baseline` with UPower enabled remove the `CHARGE_LIMIT` udev property for system batteries after the hardware database imports it. This leaves UPower installed for telemetry and critical battery handling. No UPower preference is edited. `observe` and `legacy` do not install this rule. UPower caches capabilities: switching a running system may not be enough. Prefer a fresh isolated boot and check `tufctl battery status --json` before trusting the handoff.
+
+The daemon queries the matching battery on the system bus, without activating UPower, on each sample and before set or restore. See `upower.state`:
+
+| State | Meaning |
+|---|---|
+| `competing` | UPower advertises charge control. Even if currently off, it could be re-enabled. Owner is `shared`; native writes blocked. |
+| `unavailable` | UPower is expected but not running, the bus failed, or the battery could not be matched. Owner is `unknown`; native writes blocked. |
+| `no_control` | UPower reports no threshold support. `saved_enabled` is a saved preference, not physical control. |
+| `absent` | UPower is neither running nor D-Bus activatable and is not expected by the module. |
+
+Only the last two states allow a managed transaction, subject to the other checks. This is a preflight check, not a lock on all other programs. Resolve ownership before retrying a blocked restore; do not delete the journal. Returning to the ordinary boot may restore UPower’s previous policy. See [evidence](docs/evidence/controller.md#upower-coordination).
 
 **Upgrade:** Set `mode = "legacy"` explicitly if you used the old workload stack without `takeOwnership`. Remove `takeOwnership = true` before selecting a central mode. Changing generations can stop or start host services: back up settings first. Use matching clients and daemon; don't run both controllers. The central service listens at `/run/tuf-control/control.sock` (trusted group only); clients fall back to the legacy socket only when the new path is absent.
 
@@ -82,4 +93,4 @@ A successful fallback leaves boost off, requests CO 0 and pauses automatic resto
 
 ## Development
 
-Run `nix build --no-link .#test-controller` for the isolated NixOS VM test (KVM required). `nix develop`, then `cargo test --locked --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `nix flake check`. Tests use no hardware writes. The GUI launcher prefers Radeon Vulkan on Wayland; `TUF_RENDERER=software` selects lavapipe when available. Release archives are dynamic Linux binaries, not standalone installers. MIT for original code; dependencies retain their own licenses. The compatibility crate re-exports modern xattr for GPUI.
+Run `nix build --no-link .#test-controller .#test-upower` for the isolated NixOS VM tests (KVM required). `nix develop`, then `cargo test --locked --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `nix flake check`. Tests use no hardware writes. The GUI launcher prefers Radeon Vulkan on Wayland; `TUF_RENDERER=software` selects lavapipe when available. Release archives are dynamic Linux binaries, not standalone installers. MIT for original code; dependencies retain their own licenses. The compatibility crate re-exports modern xattr for GPUI.

@@ -54,4 +54,17 @@ These are threshold readbacks, not proof of charging cutoff under load, forced d
 
 UPower 1.91.5 reported `ChargeThresholdEnabled=true`, configured start/end 75/80 and end-only settings support. The udev property was `CHARGE_LIMIT=75,80`; the actual end threshold read 100% before and after this test. No start threshold was exposed in sysfs. `src/up-device-battery.c` restores enabled thresholds when a battery becomes present (lines 470–493, 538–552) and handles explicit `EnableChargeThreshold` requests (661–722). This does not imply a continuous write on every refresh. Its process stayed unchanged during the trial; no competing write was observed. We did not change UPower preferences or restart it.
 
-The controller’s `owner` currently describes the requested deployment, not proven exclusivity. Before automatic restoration or permanent takeover, detect and coordinate UPower threshold policy, preserve its telemetry and critical battery handling, and verify behavior across restarts and power events in separately approved sessions.
+At the physical-test revision, the controller’s `owner` described the requested deployment, not proven exclusivity.
+
+
+## UPower coordination
+
+The 45 Rust tests, formatting, source checks, strict workspace Clippy, release build, flake and package checks and both VM test targets passed. The new UPower VM checked `ChargeThresholdSupported` directly: false in isolation, then true under a deliberately reintroduced rule; the controller rejected the conflicting write.
+
+UPower 1.91.5 `src/linux/up-device-supply-battery.c` reads `CHARGE_LIMIT` in `up_device_supply_battery_get_charge_control_limits` and caches support. Alternative control via `charge_types` can exist on other devices. Removing a udev property is therefore not proof of isolation. `src/up-device-battery.c` can publish a saved enabled preference while declaring threshold support false. Check capability, device identity and presence, not the preference alone.
+
+`crates/daemon/src/upower.rs` queries the current unique system bus owner and rechecks its identity after reading the matching device. `controller.rs` gates changes and undo independently from the GUI. The live read-only probe on the earlier temporary generation returned competing, enabled, end 80; sysfs still reported 100%. No new generation activated or hardware write performed in this checkpoint.
+
+`nix/test-upower.nix` boots an emulated FA507UI board with Linux `test_power`, an earlier synthetic 75/80 rule and a saved enabled preference. UPower sees a standard-only charge type in its namespace; the controller gets a matching synthetic writable threshold. These are separate fixtures, not a claim that `test_power` has the laptop’s numeric limit. The test covers removal of the udev property, battery telemetry, support and saved preference, blocked undo during UPower downtime without D-Bus activation, subsequent restoration, and a later competing rule after rediscovery. Test only, no host policy edits. The critical battery action itself is not exercised.
+
+The host override built normal, baseline and managed variants. Only the two isolated environments contained the suppression rule. Live verification of the new rule and real device after rediscovery remains pending. Do not assume the old running service contains the new guard.
