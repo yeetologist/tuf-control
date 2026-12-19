@@ -4,7 +4,10 @@ use std::{
     io::{self, Error, IsTerminal, Result},
     process::{Command, ExitCode},
 };
-use tuf_core::{Config, Fan, Profile};
+use tuf_core::{
+    Config, Fan, Profile,
+    charging::{DEFAULT_MINUTES, valid_minutes},
+};
 use tuf_hardware::{Action, execute};
 use tuf_protocol::{
     Request,
@@ -13,7 +16,8 @@ use tuf_protocol::{
 };
 const HELP: &str = "tufctl COMMAND [--json]
 status | capabilities | inspect | export | import FILE | defaults
-battery status | battery set PERCENT | battery restore
+battery status | battery save PERCENT (preference only) | battery set PERCENT | battery restore
+battery full-once [MINUTES] (default 240, range 1..1440) | battery cancel
 charge PERCENT (alias for battery set; 40..100)
 profile list | show ID | apply ID [--pin] | duplicate ID NEW | rename ID NAME | delete ID | put ID FILE
 fan list | put ID FILE | delete ID | verify ID
@@ -64,6 +68,20 @@ fn controller_request(a: &[&str]) -> Result<Option<Request>> {
         ["capabilities"] => Request::Capabilities,
         ["battery", "status"] => Request::BatteryStatus,
         ["battery", "restore"] => Request::RestoreCharge,
+        ["battery", "save", value] => Request::SaveCharge {
+            percent: charge_limit(value)?,
+        },
+        ["battery", "full-once"] => Request::FullOnce {
+            minutes: DEFAULT_MINUTES,
+        },
+        ["battery", "full-once", value] => Request::FullOnce {
+            minutes: value
+                .parse()
+                .ok()
+                .filter(|&n| valid_minutes(n))
+                .ok_or_else(|| Error::other("Full charge duration must be 1..=1440 minutes"))?,
+        },
+        ["battery", "cancel"] => Request::CancelFull,
         ["battery", "set", value] | ["charge", value] => Request::Charge {
             percent: charge_limit(value)?,
         },
@@ -207,6 +225,12 @@ fn show(v: &Value) -> Result<()> {
 }
 
 fn controller_output(value: &Value, interactive: bool) -> Result<String> {
+    if interactive && value["saved"] == true && value["applied"] == false {
+        return Ok(format!(
+            "Saved normal limit: {} (not applied)",
+            number(&value["normal_percent"], "%")
+        ));
+    }
     if !interactive || (value.get("mode").is_none() && value.get("verified").is_none()) {
         return Ok(serde_json::to_string_pretty(value)?);
     }
@@ -253,6 +277,27 @@ fn battery_summary(battery: &Value) -> String {
         yes_no(&battery["writable"]),
         yes_no(&battery["interrupted"]),
     );
+    if let Some(n) = battery["normal_percent"].as_u64() {
+        summary.push_str("\nSaved normal limit: ");
+        summary.push_str(&n.to_string());
+        summary.push('%');
+    }
+    let full = &battery["full_once"];
+    if full.is_object() {
+        summary.push_str("\nFull charge once: ");
+        if let Some(end) = full["end"].as_str() {
+            summary.push_str(end);
+            summary.push_str("; restoration pending");
+        } else {
+            summary.push_str(&number(
+                &full["remaining_seconds"],
+                " s remaining, or until unplugged",
+            ));
+        }
+    }
+    if battery["expired_session"] == true {
+        summary.push_str("\nPrior full charge expired: different boot or device. Review and apply the normal limit manually.");
+    }
     if let Some(reason) = battery["ownership_conflict"].as_str() {
         summary.push_str("\nOwnership: ");
         summary.push_str(reason);
@@ -314,6 +359,35 @@ mod tests {
     }
 
     #[test]
+    fn preference_commands_and_status() -> Result<()> {
+        assert!(matches!(
+            controller_request(&["battery", "save", "80"])?,
+            Some(Request::SaveCharge { percent: 80 })
+        ));
+        assert!(matches!(
+            controller_request(&["battery", "full-once"])?,
+            Some(Request::FullOnce { minutes: 240 })
+        ));
+        assert!(matches!(
+            controller_request(&["battery", "full-once", "1440"])?,
+            Some(Request::FullOnce { minutes: 1440 })
+        ));
+        assert!(matches!(
+            controller_request(&["battery", "cancel"])?,
+            Some(Request::CancelFull)
+        ));
+        let saved = json!({"normal_percent":80,"saved":true,"applied":false});
+        assert!(controller_output(&saved, true)?.contains("80% (not applied)"));
+        let status = json!({"mode":"managed","threshold_percent":100,"normal_percent":80,"full_once":{"end":"unplugged"}});
+        let msg = controller_output(&status, true)?;
+        assert!(
+            msg.contains("100%")
+                && msg.contains("80%")
+                && msg.contains("unplugged; restoration pending")
+        );
+        Ok(())
+    }
+    #[test]
     fn invalid_commands_do_not_fall_back_to_legacy() {
         for command in [
             &["battery"][..],
@@ -321,6 +395,10 @@ mod tests {
             &["charge", "39"],
             &["charge", "80", "90"],
             &["battery", "set"],
+            &["battery", "save", "39"],
+            &["battery", "full-once", "0"],
+            &["battery", "full-once", "1441"],
+            &["battery", "cancel", "80"],
             &["battery", "set", "101"],
             &["battery", "set", "256"],
             &["battery", "restore", "80"],

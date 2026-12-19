@@ -14,6 +14,9 @@ pkgs.testers.runNixOSTest {
     services.tuf-control = { enable = true; inherit package; mode = "managed"; users = [ "operator" ]; };
     virtualisation.memorySize = 1024;
     systemd.tmpfiles.rules = [
+      "d /run/fixture/power/ACAD 0755 root root -"
+      "f /run/fixture/power/ACAD/type 0644 root root - Mains"
+      "f /run/fixture/power/ACAD/online 0644 root root - 1"
       "d /run/fixture/power/BAT9 0755 root root -"
       "f /run/fixture/power/BAT9/type 0644 root root - Battery"
       "f /run/fixture/power/BAT9/present 0644 root root - 1"
@@ -42,6 +45,8 @@ pkgs.testers.runNixOSTest {
     assert first["mode"] == "observe" and not first["supported"]
     assert not first["battery"]["writable"]
     machine.fail(operator("battery set 80"))
+    machine.fail(operator("battery save 80"))
+    machine.fail(operator("battery full-once"))
     machine.fail(operator("recover safe"))
     machine.succeed("test ! -e /var/lib/tuf-control-central/battery.json")
     machine.succeed("systemctl restart tuf-controld.service")
@@ -63,6 +68,27 @@ pkgs.testers.runNixOSTest {
     assert previous["previous_percent"] == 100, previous
     managed.succeed(operator("battery restore"))
     managed.succeed(f"test $(cat {attr}) = 100")
+    managed.fail(operator("battery restore"))
+    saved = json.loads(managed.succeed(operator("battery save 80")))
+    assert saved["normal_percent"] == 80 and not saved["applied"], saved
+    managed.succeed(f"test $(cat {attr}) = 100")
+    managed.fail(operator("battery full-once"))
+    managed.succeed(operator("battery set 80"))
+    managed.succeed(operator("battery full-once 10"))
+    managed.succeed(f"test $(cat {attr}) = 100")
+    managed.succeed("systemctl restart tuf-controld.service")
+    managed.wait_until_succeeds(operator("battery status"), timeout=20)
+    resumed = json.loads(managed.succeed(operator("battery status")))
+    assert resumed["normal_percent"] == 80 and resumed["full_once"]["minutes"] == 10, resumed
+    managed.fail(operator("battery save 90"))
+    managed.succeed(operator("battery cancel"))
+    managed.succeed(f"test $(cat {attr}) = 80")
+    managed.succeed(operator("battery full-once"))
+    managed.succeed(f"test $(cat {attr}) = 100")
+    managed.succeed("echo 0 > /run/fixture/power/ACAD/online")
+    managed.wait_until_succeeds(f"test $(cat {attr}) = 80", timeout=15)
+    managed.wait_until_succeeds(operator("battery status") + " | grep -q unplugged", timeout=10)
+    managed.fail(operator("battery full-once"))
     managed.fail(operator("battery restore"))
   '';
 }

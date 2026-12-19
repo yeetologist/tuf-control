@@ -3,6 +3,7 @@ use super::status::Snapshot;
 use super::{Controller, DIM, GOLD, MINT, Panel, Request, button, card, col, header, row, title};
 use gpui::{Div, FontWeight, div, prelude::*, px, relative, rgb};
 use serde_json::Value;
+use tuf_core::charging::DEFAULT_MINUTES;
 
 fn percent(value: &Value) -> Option<u8> {
     u8::try_from(value.as_u64()?).ok().filter(|n| *n <= 100)
@@ -114,6 +115,10 @@ fn access(snapshot: &Snapshot) -> &'static str {
         } else {
             "Charge change interrupted. No matching previous limit is available. Check the controller journal."
         }
+    } else if data["battery"]["expired_session"] == true {
+        "Prior full charge expired on another boot or device. Review and apply the normal limit manually."
+    } else if data["battery"]["full_once"].is_object() {
+        "Full charge ends on unplug, timeout or cancellation. The normal limit is preserved."
     } else if snapshot.writable() {
         "A lower limit stops further charging. It does not force the battery to discharge."
     } else {
@@ -143,13 +148,44 @@ impl Panel {
 
     fn charge_controls(&self, snapshot: &Snapshot, cx: &mut Context<Self>) -> Div {
         let mut controls = row();
-        if snapshot.writable() {
+        let battery = &snapshot.data["battery"];
+        if snapshot.adjustable() {
+            if battery.get("normal_percent").is_some() {
+                controls = controls.child(button(
+                    "save-charge",
+                    format!("Save {}% as normal", self.charge),
+                    false,
+                    cx,
+                    |s, c| {
+                        if let Ok(percent) = u8::try_from(s.charge) {
+                            s.send(Request::SaveCharge { percent }, c);
+                        }
+                    },
+                ));
+            }
             controls = controls.child(button(
                 "charge",
                 format!("Apply {}% limit", self.charge),
                 true,
                 cx,
                 Self::apply_charge,
+            ));
+        }
+        if battery["full_once"].is_object()
+            && let Some(n) = snapshot.restore_target()
+        {
+            return controls.child(button(
+                "cancel-full",
+                format!("Cancel and restore {n}%"),
+                true,
+                cx,
+                move |s, c| {
+                    if let Controller::Central(current) = &s.controller
+                        && current.restore_target() == Some(n)
+                    {
+                        s.send(Request::CancelFull, c);
+                    }
+                },
             ));
         }
         if let Some(n) = snapshot.restore_target() {
@@ -172,7 +208,7 @@ impl Panel {
 
     fn charge_card(&self, snapshot: &Snapshot, cx: &mut Context<Self>) -> Div {
         let b = &snapshot.data["battery"];
-        let adjustable = snapshot.writable();
+        let adjustable = snapshot.adjustable();
         card()
             .gap_3()
             .child(
@@ -185,6 +221,35 @@ impl Panel {
                 "Observed charge limit",
                 percentage(&b["threshold_percent"]),
             ))
+            .when(b.get("normal_percent").is_some(), |v| {
+                let saved = percent(&b["normal_percent"])
+                    .map_or_else(|| "Not saved".to_owned(), |n| format!("{n}%"));
+                v.child(reading("Saved normal limit", saved))
+            })
+            .when_some(b["full_once"]["remaining_seconds"].as_u64(), |v, secs| {
+                let remaining = if secs == 0 {
+                    "Restoration pending".into()
+                } else {
+                    format!("{} min remaining", secs.div_ceil(60))
+                };
+                v.child(reading("Full charge once", remaining))
+            })
+            .when(snapshot.can_start(), |v| {
+                v.child(row().child(button(
+                    "full-once",
+                    "Charge to 100% once • up to 4 h",
+                    false,
+                    cx,
+                    |s, c| {
+                        s.send(
+                            Request::FullOnce {
+                                minutes: DEFAULT_MINUTES,
+                            },
+                            c,
+                        );
+                    },
+                )))
+            })
             .when_some(b["ownership_conflict"].as_str(), |v, e| {
                 v.child(div().text_color(rgb(GOLD)).child(e.to_owned()))
             })

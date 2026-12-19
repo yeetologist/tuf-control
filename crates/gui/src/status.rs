@@ -2,6 +2,7 @@ use super::{Action, Config, Panel, Request, failure_notice};
 use gpui::{Context, Timer};
 use serde_json::Value;
 use std::time::{Duration, Instant};
+use tuf_core::charging::{DEFAULT_MINUTES, FullCharge, valid_minutes};
 use tuf_hardware as system;
 use tuf_protocol::call;
 
@@ -80,6 +81,23 @@ impl Snapshot {
             && limit(&battery["threshold_percent"]).is_some()
     }
 
+    pub fn adjustable(&self) -> bool {
+        self.writable() && self.data["battery"]["full_once"].is_null()
+    }
+
+    pub fn can_start(&self) -> bool {
+        let b = &self.data["battery"];
+        self.adjustable()
+            && FullCharge::start(
+                limit(&b["normal_percent"]),
+                limit(&b["threshold_percent"]).unwrap_or(0),
+                self.data["power"]["external"].as_bool(),
+                0,
+                DEFAULT_MINUTES,
+            )
+            .is_some()
+    }
+
     pub fn restore_target(&self) -> Option<u8> {
         let battery = &self.data["battery"];
         if self.writable() || (self.managed() && battery["interrupted"] == true) {
@@ -93,9 +111,23 @@ impl Snapshot {
 impl Controller {
     fn permits(&self, request: &Request) -> bool {
         match (self, request) {
+            (Self::Central(s), Request::SaveCharge { percent }) => {
+                s.adjustable()
+                    && s.data["battery"].get("normal_percent").is_some()
+                    && (40..=100).contains(percent)
+            }
+            (Self::Central(s), Request::FullOnce { minutes }) => {
+                s.can_start() && valid_minutes(*minutes)
+            }
+            (Self::Central(s), Request::CancelFull) => {
+                s.data["battery"]["full_once"].is_object() && s.restore_target().is_some()
+            }
+            (_, Request::SaveCharge { .. } | Request::FullOnce { .. } | Request::CancelFull) => {
+                false
+            }
             (_, Request::Status) | (Self::Legacy(_), _) => true,
             (Self::Central(s), Request::Charge { percent }) => {
-                s.writable() && (40..=100).contains(percent)
+                s.adjustable() && (40..=100).contains(percent)
             }
             (Self::Central(s), Request::RestoreCharge) => s.restore_target().is_some(),
             _ => false,
@@ -139,7 +171,13 @@ fn status() -> Result<Update, String> {
 fn request(req: Request) -> Result<(String, Option<Value>), String> {
     let inspect = matches!(req, Request::Inspect);
     let apply = matches!(req, Request::Apply { .. });
-    let charge = matches!(req, Request::Charge { .. } | Request::RestoreCharge);
+    let charge = matches!(
+        req,
+        Request::Charge { .. }
+            | Request::RestoreCharge
+            | Request::FullOnce { .. }
+            | Request::CancelFull
+    );
     let v = call(req).map_err(|e| e.to_string())?;
     let mut message = if charge {
         if v["verified"] == true
@@ -149,6 +187,11 @@ fn request(req: Request) -> Result<(String, Option<Value>), String> {
         } else {
             "Last request • Charge limit not verified. Check the observed limit.".into()
         }
+    } else if v["saved"] == true
+        && v["applied"] == false
+        && let Some(n) = limit(&v["normal_percent"])
+    {
+        format!("Normal limit saved • {n}% • Hardware unchanged")
     } else if inspect {
         "Live hardware snapshot".into()
     } else if let Some(name) = v["id"].as_str() {
@@ -385,6 +428,26 @@ mod tests {
         assert_eq!(next.next_target(&old, 65), 65);
     }
 
+    #[test]
+    fn temporary_charge_needs_a_fresh_applied_preference() {
+        let req = Request::FullOnce { minutes: 240 };
+        let mut data = managed();
+        data["power"] = json!({"external":true});
+        assert!(!central(data.clone()).permits(&req));
+        data["battery"]["normal_percent"] = json!(80);
+        assert!(central(data.clone()).permits(&req));
+        data["power"]["external"] = json!(false);
+        assert!(!central(data.clone()).permits(&req));
+        data["battery"]["full_once"] = json!({"remaining_seconds":50});
+        data["battery"]["threshold_percent"] = json!(100);
+        data["battery"]["previous_percent"] = json!(80);
+        let c = central(data.clone());
+        assert!(c.permits(&Request::CancelFull));
+        assert!(!c.permits(&Request::SaveCharge { percent: 90 }));
+        assert!(!c.permits(&Request::Charge { percent: 90 }));
+        data["age_ms"] = json!(16000);
+        assert!(!central(data).permits(&Request::CancelFull));
+    }
     #[test]
     fn interrupted_restore_requires_a_matching_previous_limit() {
         let mut data = managed();
