@@ -12,6 +12,12 @@ pub const MAX: u64 = 262_144;
 pub enum Request {
     Status,
     Inspect,
+    Capabilities,
+    BatteryStatus,
+    Charge {
+        percent: u8,
+    },
+    RestoreCharge,
     Save {
         config: Config,
     },
@@ -45,7 +51,12 @@ pub fn decode(r: impl Read) -> Result<Request> {
 }
 #[doc = include_str!("../docs/transport.md")]
 pub fn call(request: Request) -> Result<Value> {
-    let mut s = UnixStream::connect("/run/tuf-control.sock")?;
+    let mut s = match UnixStream::connect("/run/tuf-control/control.sock") {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            UnixStream::connect("/run/tuf-control.sock")?
+        }
+        result => result?,
+    };
     s.set_read_timeout(Some(Duration::from_secs(48)))?;
     s.set_write_timeout(Some(Duration::from_secs(3)))?;
     s.write_all(&serde_json::to_vec(&Message {

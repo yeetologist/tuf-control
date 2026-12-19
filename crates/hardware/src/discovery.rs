@@ -10,15 +10,30 @@ fn attribute(path: &Path) -> Option<String> {
 }
 
 fn cpu_matches(cpuinfo: &str) -> bool {
+    if cpuinfo.contains('\0') {
+        return false;
+    }
     let mut found = false;
+    let mut processor = false;
     for line in cpuinfo.lines() {
-        if let Some((key, model)) = line.split_once(':')
-            && key.trim() == "model name"
-        {
-            if !model.split_ascii_whitespace().any(|word| word == "8945H") {
-                return false;
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        match key.trim() {
+            "processor" => {
+                if processor && !found {
+                    return false;
+                }
+                processor = true;
+                found = false;
             }
-            found = true;
+            "model name" => {
+                if !value.split_ascii_whitespace().any(|word| word == "8945H") {
+                    return false;
+                }
+                found = true;
+            }
+            _ => (),
         }
     }
     found
@@ -191,7 +206,10 @@ mod tests {
             assert!(!matches());
         }
         sys.write(product, "ASUS TUF Gaming A15 FA507UI_FA507UI\n")?;
-        sys.write("cpuinfo", &cpu.repeat(2))?;
+        sys.write(
+            "cpuinfo",
+            &format!("processor: 0\n{cpu}\nprocessor: 1\n{cpu}"),
+        )?;
         assert_eq!(sys.read()["supported"], true);
         for wrong in [
             "",
@@ -204,6 +222,8 @@ mod tests {
         }
         sys.write("cpuinfo", &format!("{cpu}model name: 8845H"))?;
         assert!(!matches());
+        sys.write("cpuinfo", &format!("processor: 0\n\nprocessor: 1\n{cpu}"))?;
+        assert!(!matches());
         fs::remove_file(sys.0.join("cpuinfo"))?;
         assert!(!matches());
         Ok(())
@@ -215,6 +235,10 @@ mod tests {
         sys.port("BAT1", "1")?;
         sys.port("ACAD2", "1")?;
         sys.port("ucsi-source-psy-", "1")?;
+        sys.port("ACAD", "1")?;
+        assert_eq!(sys.read()["power"]["source"], "ac");
+        sys.port("ACAD", "0")?;
+        assert_eq!(sys.read()["power"]["source"], "battery");
         sys.port("ucsi-source-psy-USBC000:001", "0\n")?;
         for (acad, usb, expected) in [
             ("0", "0", "battery"),

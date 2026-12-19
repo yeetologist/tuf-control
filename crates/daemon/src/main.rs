@@ -1,3 +1,6 @@
+mod charge;
+mod controller;
+mod server;
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -174,6 +177,19 @@ fn restore() -> Result<()> {
     apply(limits, &format!("{src}:{mode}"))?;
     remove(ORIGINAL)
 }
+fn legacy_charge(percent: u8) -> Result<Value> {
+    if !(40..=100).contains(&percent) {
+        return Err(Error::other("charge limit must be 40..=100"));
+    }
+    check_model()?;
+    tuf_hardware::execute(tuf_hardware::Action::Charge(i32::from(percent)))
+        .map_err(Error::other)?;
+    let actual = tuf_hardware::battery::discover(Path::new("/sys"))?.threshold()?;
+    if actual != percent {
+        return Err(Error::other("legacy charge limit mismatch"));
+    }
+    Ok(json!({"threshold_percent":actual,"verified":true,"owner":"asusd"}))
+}
 fn handle(op: &str) -> Result<Value> {
     let lock = fs::File::create("/run/tuf-control.lock")?;
     if op == "auto" {
@@ -183,7 +199,9 @@ fn handle(op: &str) -> Result<Value> {
             .map_err(|_| Error::other("busy: transaction or benchmark in progress"))?;
     }
     if op == "shutdown" {
-        remove(PENDING)?;
+        if fs::read_to_string(PENDING).ok().as_deref() == Some(boot()?.as_str()) {
+            remove(PENDING)?;
+        }
         return Ok(json!("shutdown"));
     }
     let req = if op == "auto" {
@@ -191,6 +209,12 @@ fn handle(op: &str) -> Result<Value> {
     } else {
         Some(decode(io::stdin().lock())?)
     };
+    dispatch(req)
+}
+fn dispatch(req: Option<Request>) -> Result<Value> {
+    if let Some(Request::Charge { percent }) = req {
+        return legacy_charge(percent);
+    }
     if let Some(Request::Safe | Request::Restore) = req {
         return recover(matches!(req, Some(Request::Restore)));
     }
@@ -203,10 +227,27 @@ fn handle(op: &str) -> Result<Value> {
     if Path::new(PENDING).try_exists()? && fs::read_to_string(PENDING)? != boot()? {
         c.restore_co = false;
         c.allow_co = false;
-        save(&mut c)?;
-        remove(PENDING)?;
+        if !matches!(
+            req,
+            Some(
+                Request::Status
+                    | Request::Inspect
+                    | Request::Capabilities
+                    | Request::BatteryStatus
+                    | Request::RestoreCharge
+            )
+        ) {
+            save(&mut c)?;
+            remove(PENDING)?;
+        }
     }
     match req {
+        Some(
+            Request::Charge { .. }
+            | Request::RestoreCharge
+            | Request::BatteryStatus
+            | Request::Capabilities,
+        ) => Err(Error::other("requires central deployment")),
         Some(Request::Status) => Ok(json!({
             "config": c,
             "active": active,
@@ -311,6 +352,13 @@ fn automatic(c: &Config, mut active: Option<Active>, blocked: bool) -> Result<Va
 }
 fn main() {
     let op = std::env::args().nth(1).unwrap_or_default();
+    if matches!(op.as_str(), "observe" | "managed" | "baseline") {
+        if let Err(e) = server::run(&op) {
+            eprintln!("controller failed: {e}");
+            std::process::exit(1)
+        }
+        return;
+    }
     let reply = match handle(&op) {
         Ok(result) => json!({"result":result}),
         Err(e) => {
