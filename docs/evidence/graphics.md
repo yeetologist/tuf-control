@@ -438,6 +438,14 @@ The protocol regression swaps in a different valid draft of the same length, the
 
 Use **Review** (V) in the draft window or `tufctl gpu review FILE [--json]`. The file may be a prior curve inspection or exported draft. Review does not connect to a controller, refresh telemetry, mutate the draft or generate a write payload. The exit status indicates whether a report was produced, **not** whether the curve is safe. Even a report with no point warnings has `writable`, `exclusive_owner_verified` and `rollback_verified` false. The sample is a historical observation, not proof of the current driver, GPU identity, configuration or limits.
 
+### Imported snapshot evidence
+
+A `gpu curve --json` snapshot and an exported draft previously had different evidence checks. The old packaged CLI accepted positional arrays for the evidence and P0 bounds, discarded repeated exposure categories and filled in an omitted `graphics_p0` with null. These malformed inputs could be converted to apparently valid v2 drafts.
+
+`curve::decode` now requires supplied snapshot evidence to round-trip through the same `Evidence` representation as a draft. The P0 range is a named object or explicit null; exposure categories are unique and in export order. A legacy snapshot with no evidence block still exports as v1. Null limits in a complete block stay unknown in v2. Only rows and evidence are retained, not the surrounding controller response. This checks structure and consistency, not authenticity or freshness.
+
+The graphics VM tested all four malformed shapes against `gpu draft`, `gpu review` and `--vf-draft` using an unprivileged operator. A separate packaged exercise checked 12 rejections with unchanged input and two valid CLI imports with unchanged evidence. No hardware or live LACT was involved.
+
 ### What the backend actually checks
 
 Reviewed LACT 0.10.1 `30dc182` (MIT) `lact-daemon/src/server/gpu_controller/nvidia.rs` (`get_clocks_info`, `apply_vf_curve`, `build_curve_control`, `build_vf_curve`, `point_count_from_mask`), `lact-schema/src/{config,lib}.rs` and the upstream GUI's NVIDIA P0 selection. Independent Rust logic; no driver calls or LACT source incorporated.
