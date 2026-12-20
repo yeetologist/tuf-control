@@ -108,9 +108,14 @@ impl From<LactPoint> for tuf_core::vf::Point {
 
 fn p0(table: &Value) -> Option<Limits> {
     let offsets = table["gpu_offsets"].as_object()?.get("0")?;
+    let min = offsets.get("min")?.as_i64()?;
+    let max = offsets.get("max")?.as_i64()?;
+    if min != i64::from(i32::try_from(min).ok()?) || max != i64::from(i32::try_from(max).ok()?) {
+        return None;
+    }
     let limits = Limits {
-        min_mhz: i32::try_from(offsets.get("min")?.as_i64()?).ok()?,
-        max_mhz: i32::try_from(offsets.get("max")?.as_i64()?).ok()?,
+        min_mhz: i32::try_from(min).ok()?,
+        max_mhz: i32::try_from(max).ok()?,
     };
     limits.valid().then_some(limits)
 }
