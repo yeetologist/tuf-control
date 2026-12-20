@@ -1,5 +1,7 @@
 mod endpoint;
+mod profiles;
 use endpoint::Endpoint;
+use profiles::Metadata;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -13,50 +15,23 @@ use tuf_hardware::graphics::lact_identity;
 use tuf_protocol::session::{receive, send};
 use zbus::blocking::Connection;
 
-fn summary(data: &Value) -> Option<Value> {
-    if !data["watcher_state"].is_null()
-        || data.as_object()?.keys().any(|key| {
-            !matches!(
-                key.as_str(),
-                "profiles" | "current_profile" | "profile_hooks" | "auto_switch" | "watcher_state"
-            )
-        })
-    {
-        return None;
-    }
-    let profiles = data.get("profiles")?.as_object()?;
-    let selected = data.get("current_profile")?;
-    let hooks = data.get("profile_hooks")?.as_object()?;
-    if profiles.len() > 128
-        || hooks.len() != profiles.len()
-        || (!selected.is_null() && !profiles.contains_key(selected.as_str()?))
-    {
-        return None;
-    }
-    let mut hooked = Vec::new();
-    for name in profiles.keys() {
-        if name.is_empty() || name.len() > 128 || name.chars().any(char::is_control) {
-            return None;
-        }
-        if !hooks.get(name)?.as_object()?.is_empty() {
-            hooked.push(name);
-        }
-    }
-    Some(
-        json!({"names":profiles.keys().collect::<Vec<_>>(),"selected":selected,"auto_switch":data["auto_switch"].as_bool()?,"with_hooks":hooked}),
-    )
+#[derive(serde::Deserialize)]
+struct Reply<T> {
+    status: String,
+    data: T,
 }
 
-fn ask(socket: &mut UnixStream, request: &Value) -> Result<Value> {
+fn ask<T: serde::de::DeserializeOwned>(socket: &mut UnixStream, request: &Value) -> Result<T> {
     send(socket, request)?;
-    let mut reply: Value = receive(socket, Duration::from_millis(500))?;
-    if reply["status"] != "ok" || reply.get("data").is_none() {
+    let reply: Reply<T> = receive(socket, Duration::from_millis(500))
+        .map_err(|_| Error::other("invalid or incomplete LACT reply"))?;
+    if reply.status != "ok" {
         return Err(Error::other("LACT could not provide the requested data"));
     }
-    Ok(reply["data"].take())
+    Ok(reply.data)
 }
 
-fn metadata(socket: &mut UnixStream) -> Result<Value> {
+fn metadata(socket: &mut UnixStream) -> Result<Metadata> {
     ask(
         socket,
         &json!({"command":"list_profiles","args":{"include_state":false}}),
@@ -66,7 +41,7 @@ fn metadata(socket: &mut UnixStream) -> Result<Value> {
 pub(super) struct Session {
     endpoint: Endpoint,
     socket: UnixStream,
-    metadata: Value,
+    metadata: Metadata,
     pub profiles: Value,
 }
 
@@ -75,7 +50,7 @@ impl Session {
         let endpoint = Endpoint::read(c, private)?;
         let mut socket = endpoint.connect(c)?;
         let metadata = metadata(&mut socket).ok()?;
-        let profiles = summary(&metadata)?;
+        let profiles = metadata.summary()?;
         endpoint.stable(c).then_some(Self {
             endpoint,
             socket,
@@ -244,7 +219,7 @@ impl Session {
             return Err(Error::other("NVIDIA adapter changed"));
         }
         let socket = &mut self.socket;
-        if ask(socket, &json!({"command":"system_info"}))?["version"] != "0.10.1" {
+        if ask::<Value>(socket, &json!({"command":"system_info"}))?["version"] != "0.10.1" {
             return Err(Error::other("requires LACT 0.10.1"));
         }
         let stable = |socket: &mut UnixStream| -> Result<()> {
@@ -257,10 +232,10 @@ impl Session {
             Ok(())
         };
         let config = json!({"command":"get_gpu_config","args":{"id":identity.0}});
-        let before = ask(socket, &config)?;
+        let before = ask::<Value>(socket, &config)?;
         stable(socket)?;
         let request = json!({"command":"device_clocks_info","args":{"id":identity.0}});
-        let clocks = ask(socket, &request)?;
+        let clocks = ask::<Value>(socket, &request)?;
         let mut result = compare(&before, &clocks)?;
         let table = &clocks["table"]["value"];
         result["evidence"] = json!(evidence(&before, table, &self.profiles, services));
@@ -271,13 +246,13 @@ impl Session {
             }
             let data = super::graphics::audit_sample(path, address)?;
             stable(socket)?;
-            if ask(socket, &request)?["table"] != clocks["table"] {
+            if ask::<Value>(socket, &request)?["table"] != clocks["table"] {
                 return Err(Error::other("LACT clocks changed during audit"));
             }
             result["audit"] = tuf_core::vf::audit::coverage(&before, table, &data["settings"]);
             result["audit"]["private_transport"] = json!(true);
         }
-        if ask(socket, &config)? != before {
+        if ask::<Value>(socket, &config)? != before {
             return Err(Error::other(
                 "LACT GPU configuration changed during inspection",
             ));
@@ -336,29 +311,6 @@ fn vf_readback_does_not_export_private_settings_or_assume_zero() -> Result<()> {
         assert!(compare(&Value::Null, &value).is_err());
     }
     Ok(())
-}
-
-#[test]
-fn profile_summary_never_exports_rules_or_commands() {
-    let mut reply = json!({"status":"ok","data":{"profiles":{"A":{"type":"process","filter":"private"}},"profile_hooks":{"A":{"activated":"private"}},"current_profile":null,"auto_switch":false}});
-    assert_eq!(
-        summary(&reply["data"]),
-        Some(json!({"names":["A"],"selected":null,"auto_switch":false,"with_hooks":["A"]}))
-    );
-    reply["data"]["watcher_state"] = Value::Null;
-    assert_eq!(summary(&reply["data"]).unwrap()["names"], json!(["A"]));
-    reply["data"]["watcher_state"] = json!({"processes":["private"]});
-    assert!(summary(&reply["data"]).is_none());
-    reply["data"]["watcher_state"] = Value::Null;
-    reply["data"]["current_profile"] = json!("B");
-    assert_eq!(summary(&reply["data"]), None);
-    reply["data"]["current_profile"] = json!("A");
-    assert_eq!(summary(&reply["data"]).unwrap()["selected"], "A");
-    reply["data"]["profile_hooks"] = json!({});
-    assert_eq!(summary(&reply["data"]), None);
-    reply["data"]["profile_hooks"] = json!({"A":{}});
-    reply["data"]["unexpected"] = json!(true);
-    assert_eq!(summary(&reply["data"]), None);
 }
 
 #[test]

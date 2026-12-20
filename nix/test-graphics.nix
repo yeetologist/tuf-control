@@ -32,6 +32,11 @@ let
                 if request == {'command':'list_profiles','args':{'include_state':False}}:
                     selected = 'Desk' if sampled and fault == 'profile' else None
                     info = dict(profiles={'Desk':{'filter':'private-rule'}}, profile_hooks={'Desk':{'activated':'private-command'}}, current_profile=selected, auto_switch=False, watcher_state=None)
+                    if fault=='priority':
+                        info['auto_switch']=True
+                        names=['Desk','Alternate'] if not sampled else ['Alternate','Desk']
+                        info['profiles']={name:dict(type='process',filter=dict(name='private-rule')) for name in names}
+                        info['profile_hooks']={name:{} for name in names}
                     if sampled and fault=='rule': info['profiles']['Desk']['filter']='private-other'
                     if sampled and fault=='hook': info['profile_hooks']['Desk']['activated']='private-other'
                 elif request == {'command':'system_info'}:
@@ -40,6 +45,11 @@ let
                 elif request == {'command':'get_gpu_config','args':target}:
                     offset = 65 if sampled and fault == 'config' else 60
                     info = dict(nvidia_gpu_vf_curve={'7':dict(voltage=865,clockspeed_offset=offset),'9':dict(clockspeed_offset=-50)},private='private-setting',mem_clock_offsets={'0':777},power_mizer_mode='private-mode')
+                    if fault=='absent': info=None
+                    if fault=='default': info=dict(fan_control_enabled=False)
+                    if fault=='materialized': info=dict(fan_control_enabled=False) if sampled else None
+                    if sampled and fault=='dropped': del info['private']
+                    if sampled and fault=='added': info['private-field']=None
                 elif request == {'command':'device_clocks_info','args':target}:
                     Path('/run/fixture/clocks').touch()
                     repeat = sampled
@@ -247,10 +257,16 @@ in pkgs.testers.runNixOSTest {
     machine.succeed('test ! -e /run/fixture/inspected && echo old >/run/fixture/lact-case')
     machine.fail(op('curve'))
     machine.succeed('test -e /run/fixture/inspected && test ! -e /run/fixture/clocks')
-    for fault in ['profile','config','empty','switch','sleep']:
+    for fault in ['profile','priority','config','materialized','dropped','added','empty','switch','sleep']:
         machine.succeed('echo '+fault+' >/run/fixture/lact-case')
         machine.fail(op('curve'))
         machine.succeed('echo active >'+gpu+'/power/runtime_status; echo hybrid >/run/fixture/state')
+    for fault in ['absent','default']:
+        machine.succeed('echo '+fault+' >/run/fixture/lact-case')
+        sample=run('curve')['vf_curve']
+        assert sample['config_present']==(fault=='default') and not sample['writable'],sample
+        assert ('no_gpu_config' in sample['evidence']['exposures'])==(fault=='absent'),sample
+        assert all(r['configured'] is None for r in sample['points']),sample
     machine.succeed('echo missing-p0 >/run/fixture/lact-case')
     assert run('curve')['vf_curve']['evidence']['graphics_p0'] is None
     machine.succeed('rm /run/fixture/lact-case')

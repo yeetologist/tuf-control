@@ -62,7 +62,7 @@ in {
     machine.fail(op('audit'))
     machine.succeed('rm '+extra+'; systemctl daemon-reload')
     assert run()['can_audit'] and accepted()==0
-    for fault in ['profile','rule','hook','sleep','permissions']:
+    for fault in ['profile','priority','rule','hook','sleep','permissions']:
         machine.succeed('echo '+fault+' >/run/fixture/lact-case')
         machine.fail(op('audit'))
         machine.succeed('chmod 700 /run/tuf-lact; echo active >'+gpu+'/power/runtime_status; rm /run/fixture/lact-case')
