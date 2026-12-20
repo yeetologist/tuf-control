@@ -257,6 +257,8 @@ Back up `/etc/asusd`, `/etc/lact` and `/var/lib/tuf-control` first. Ownership di
 
 ## Legacy workloads
 
+**Upgrade note:** [Legacy restore ordering with LACT](docs/evidence/controller.md#legacy-restore-ordering-with-lact--2026-12-20) now lets a previously skipped boot or power-event restore run after the multi-user target and LACT. Review saved automation and active requests before deployment. An inactive or failed timer is not a safety lock.
+
 Run `tuf-control` or `tufctl --help`. Silent, Balanced, Compile, Gaming, Render and AI are **starting points**, not verified stable tuning. Preview a slot, adjust the draft, then save or apply. Simple power changes all three limits. Advanced exposes STAPM, slow PPT and fast PPT individually. Factory fans disable custom curves for that mode. Shared fan presets affect all referencing workloads on next apply. A GPU setting of null means leave LACT alone, not stock. Create and verify named GPU profiles in LACT; refresh Monitor to discover names. Display changes require a Niri desktop client. GPU mode changes may require logout or reboot.
 
 ```sh
@@ -281,4 +283,4 @@ A successful fallback leaves boost off, requests CO 0 and pauses automatic resto
 
 ## Development
 
-Run `nix build --no-link .#test-controller .#test-upower .#test-recovery .#test-cooling .#test-cpu .#test-session .#test-accessories .#test-graphics .#test-powerd .#test-powerd-replacement .#test-powerd-handoff .#test-render .#test-render-handoff` for the isolated NixOS VM tests (KVM required). `nix develop`, then `cargo test --locked --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `nix flake check`. Tests use no hardware writes. The GUI launcher prefers Radeon Vulkan on Wayland; `TUF_RENDERER=software` selects lavapipe when available. Release archives are dynamic Linux binaries, not standalone installers. MIT for original code; dependencies retain their own licenses. The compatibility crate re-exports modern xattr for GPUI.
+Run `nix build --no-link .#test-controller .#test-legacy-order .#test-upower .#test-recovery .#test-cooling .#test-cpu .#test-session .#test-accessories .#test-graphics .#test-powerd .#test-powerd-replacement .#test-powerd-handoff .#test-render .#test-render-handoff` for the isolated NixOS VM tests (KVM required). `nix develop`, then `cargo test --locked --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `nix flake check`. Tests use no hardware writes. The GUI launcher prefers Radeon Vulkan on Wayland; `TUF_RENDERER=software` selects lavapipe when available. Release archives are dynamic Linux binaries, not standalone installers. MIT for original code; dependencies retain their own licenses. The compatibility crate re-exports modern xattr for GPUI.
