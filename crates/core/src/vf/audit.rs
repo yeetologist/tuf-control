@@ -1,6 +1,28 @@
 use serde_json::{Value, json};
 
-fn compare(expected: Option<i64>, actual: Option<i64>) -> &'static str {
+fn signed(value: &Value) -> Option<i32> {
+    i32::try_from(value.as_i64()?).ok()
+}
+
+#[derive(Clone, Copy)]
+struct Offset {
+    current: i32,
+    range: (i32, i32),
+}
+
+impl Offset {
+    fn parse(value: &Value) -> Option<Self> {
+        let current = signed(&value["current"])?;
+        let min = signed(&value["min"])?;
+        let max = signed(&value["max"])?;
+        (min <= max).then_some(Self {
+            current,
+            range: (min, max),
+        })
+    }
+}
+
+fn compare(expected: Option<i32>, actual: Option<i32>) -> &'static str {
     match (expected, actual) {
         (None, _) => "not_configured",
         (_, None) => "unavailable",
@@ -24,25 +46,17 @@ fn offsets(config: &Value, table: &Value, direct: &Value, memory: bool) -> Value
         if setting.is_null() && lact.is_null() && direct["offsets"].get(&id).is_none() {
             continue;
         }
-        let actual = nvml["current"].as_i64();
-        let limits = match (
-            nvml["min"].as_i64(),
-            nvml["max"].as_i64(),
-            lact["min"].as_i64(),
-            lact["max"].as_i64(),
-        ) {
-            (Some(lo), Some(hi), Some(a), Some(b)) if lo <= hi && a <= b => {
-                if (lo, hi) == (a, b) {
-                    "agrees"
-                } else {
-                    "differs"
-                }
-            }
-            _ => "unavailable",
+        let observed = Offset::parse(nvml);
+        let reported = Offset::parse(lact);
+        let actual = observed.map(|sample| sample.current);
+        let limits = match observed.zip(reported) {
+            None => "unavailable",
+            Some((a, b)) if a.range == b.range => "agrees",
+            Some(_) => "differs",
         };
         states[&id] = json!({
-            "configured":compare(setting.as_i64(),actual),
-            "lact_report":lact["current"].as_i64().map_or("unavailable",|reported| compare(Some(reported),actual)),
+            "configured":compare(signed(setting),actual),
+            "lact_report":reported.map_or("unavailable",|sample| compare(Some(sample.current),actual)),
             "ranges":limits,
             "readback":match actual {None=>"unavailable",Some(0)=>"zero_ambiguous",Some(_)=>"nonzero"},
         });
@@ -117,7 +131,14 @@ pub fn coverage(config: &Value, table: &Value, direct: &Value) -> Value {
     });
     let fan_policy = match direct["fan_policies"].as_array() {
         Some(fans) if fans.is_empty() => "no_nvml_fans",
-        Some(fans) if fans.iter().all(Value::is_u64) => "policy_only",
+        Some(fans)
+            if fans.len() <= 16
+                && fans
+                    .iter()
+                    .all(|policy| matches!(policy.as_u64(), Some(0 | 1))) =>
+        {
+            "policy_only"
+        }
         _ => "unavailable",
     };
     json!({
@@ -210,5 +231,42 @@ fn scalar_readbacks_require_valid_observations_and_compare_to_configuration() {
         for field in ["power_limit", "power_mizer", "thermal_target"] {
             assert_eq!(result[field], expected, "{field}");
         }
+    }
+}
+
+#[test]
+fn incomplete_offset_samples_cannot_establish_agreement() {
+    let config = json!({"gpu_clock_offsets":{"0":50},"mem_clock_offsets":{"0":50}});
+    let complete = json!({"current":50,"min":-100,"max":100});
+    let table = json!({"gpu_offsets":{"0":complete},"mem_offsets":{"0":complete}});
+    for invalid in [
+        json!({"current":50}),
+        json!({"current":50,"min":100,"max":-100}),
+        json!({"current":50,"min":-100,"max":u32::MAX}),
+        json!({"current":u32::MAX,"min":-100,"max":100}),
+        json!({"min":-100,"max":100}),
+    ] {
+        let direct = json!({"offsets":{"0":{"graphics":invalid,"memory":complete}}});
+        let report = coverage(&config, &table, &direct);
+        let graphics = &report["graphics_offsets"]["0"];
+        for field in ["configured", "lact_report", "ranges", "readback"] {
+            assert_eq!(graphics[field], "unavailable", "{invalid} {field}");
+        }
+        assert_eq!(report["memory_offsets"]["0"]["configured"], "agrees");
+    }
+}
+
+#[test]
+fn fan_policy_coverage_requires_a_complete_recognized_list() {
+    for (fans, expected) in [
+        (json!([]), "no_nvml_fans"),
+        (json!([0, 1]), "policy_only"),
+        (json!([0, 2]), "unavailable"),
+        (json!([0, null]), "unavailable"),
+        (json!(vec![0; 17]), "unavailable"),
+    ] {
+        let direct = json!({"fan_policies":fans});
+        let report = coverage(&Value::Null, &Value::Null, &direct);
+        assert_eq!(report["fan_policy"], expected, "{fans}");
     }
 }
