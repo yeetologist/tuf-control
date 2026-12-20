@@ -6,7 +6,10 @@ use std::{
     thread,
     time::Duration,
 };
-use tuf_core::{graphics::Mode, powerd::Reading};
+use tuf_core::{
+    graphics::{ClockEvents, Mode},
+    powerd::Reading,
+};
 use tuf_hardware::{cooling, cpu, graphics::active_identity};
 use zbus::{
     blocking::{Connection, Proxy, connection::Builder, fdo::DBusProxy},
@@ -248,39 +251,9 @@ fn check_telemetry(v: &serde_json::Value) -> Result<()> {
     if v.get("driver_limit_mw").is_none() {
         return Err(Error::other("missing NVIDIA driver limit field"));
     }
-    match v["hardware_or_thermal_slowdown"].as_bool() {
-        Some(false)
-            if v.get("unrecognized_throttle_mask")
-                .is_some_and(serde_json::Value::is_null)
-                && v.get("throttle_query_error")
-                    .is_some_and(serde_json::Value::is_null)
-                && v["throttle_reasons"]
-                    .as_str()
-                    .is_some_and(|flags| !flags.trim().is_empty()) =>
-        {
-            Ok(())
-        }
-        Some(true) => {
-            let flags = v["throttle_reasons"]
-                .as_str()
-                .unwrap_or("flags unavailable");
-            Err(Error::other(format!(
-                "NVIDIA hardware throttling or thermal slowdown: {flags}"
-            )))
-        }
-        Some(false) | None => {
-            if let Some(bits) = v["unrecognized_throttle_mask"].as_u64() {
-                return Err(Error::other(format!(
-                    "unrecognized NVML clock event mask {bits:#x}"
-                )));
-            }
-            let why = v["throttle_query_error"]
-                .as_str()
-                .unwrap_or("missing response");
-            Err(Error::other(format!(
-                "NVML clock events unavailable: {why}"
-            )))
-        }
+    match ClockEvents::from_sample(v) {
+        ClockEvents::Reported(_) => Ok(()),
+        diagnostic => Err(Error::other(diagnostic.to_string())),
     }
 }
 

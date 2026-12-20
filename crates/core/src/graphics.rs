@@ -1,4 +1,59 @@
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ClockEvents<'a> {
+    Reported(&'a str),
+    Slowdown(&'a str),
+    UnknownMask(u64),
+    Unavailable(&'a str),
+}
+
+impl<'a> ClockEvents<'a> {
+    #[must_use]
+    pub fn from_sample(sample: &'a Value) -> Self {
+        let flags = sample["throttle_reasons"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty());
+        let slowdown = sample["hardware_or_thermal_slowdown"].as_bool();
+        if slowdown == Some(true) {
+            return Self::Slowdown(flags.unwrap_or("flags unavailable"));
+        }
+        if let Some(bits) = sample["unrecognized_throttle_mask"].as_u64() {
+            return Self::UnknownMask(bits);
+        }
+        if slowdown == Some(false)
+            && sample
+                .get("unrecognized_throttle_mask")
+                .is_some_and(Value::is_null)
+            && sample
+                .get("throttle_query_error")
+                .is_some_and(Value::is_null)
+            && let Some(flags) = flags
+        {
+            return Self::Reported(flags);
+        }
+        Self::Unavailable(
+            sample["throttle_query_error"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("missing response"),
+        )
+    }
+}
+
+impl std::fmt::Display for ClockEvents<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Reported(flags) => f.write_str(flags),
+            Self::Slowdown(flags) => {
+                write!(f, "NVIDIA hardware throttling or thermal slowdown: {flags}")
+            }
+            Self::UnknownMask(bits) => write!(f, "unrecognized NVML clock event mask {bits:#x}"),
+            Self::Unavailable(why) => write!(f, "NVML clock events unavailable: {why}"),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Mode {

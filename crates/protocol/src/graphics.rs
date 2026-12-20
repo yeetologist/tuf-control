@@ -1,4 +1,5 @@
 use serde_json::Value;
+use tuf_core::graphics::ClockEvents;
 
 fn text(v: &Value) -> &str {
     v.as_str()
@@ -48,7 +49,7 @@ fn nvidia(n: &Value) -> Vec<String> {
             watts("min_limit_mw"),
             watts("max_limit_mw")
         ),
-        format!("Clock limits: {}", text(&n["throttle_reasons"])),
+        format!("Clock limits: {}", ClockEvents::from_sample(n)),
     ]
 }
 fn transition_row(t: &Value) -> Option<String> {
@@ -370,4 +371,34 @@ fn private_transport_does_not_imply_restoration() {
     ] {
         assert!(report.contains(label));
     }
+}
+
+#[test]
+fn probe_distinguishes_clock_event_failures_from_slowdown() {
+    use serde_json::json;
+    let mut sample = json!({"nvml":{
+        "hardware_or_thermal_slowdown":false,"throttle_reasons":"ThrottleReasons(GPU_IDLE)",
+        "throttle_query_error":null,"unrecognized_throttle_mask":null
+    }});
+    let output = |v: &Value| rows(v).join("\n");
+    assert!(output(&sample).contains("Clock limits: ThrottleReasons(GPU_IDLE)"));
+    sample["nvml"]["unrecognized_throttle_mask"] = json!(1_u64 << 40);
+    let unknown = output(&sample);
+    assert!(
+        unknown.contains("unrecognized NVML clock event mask 0x10000000000"),
+        "{unknown}"
+    );
+    assert!(!unknown.contains("GPU_IDLE"));
+    sample["nvml"]["unrecognized_throttle_mask"] = Value::Null;
+    sample["nvml"]["throttle_query_error"] = json!("Not Supported");
+    assert!(output(&sample).contains("NVML clock events unavailable: Not Supported"));
+    sample["nvml"]["hardware_or_thermal_slowdown"] = json!(true);
+    sample["nvml"]["throttle_reasons"] = json!("ThrottleReasons(HW_SLOWDOWN)");
+    assert!(
+        output(&sample)
+            .contains("hardware throttling or thermal slowdown: ThrottleReasons(HW_SLOWDOWN)")
+    );
+    sample["nvml"] = json!({"hardware_or_thermal_slowdown":false,"throttle_reasons":"GPU_IDLE"});
+    assert!(output(&sample).contains("NVML clock events unavailable"));
+    assert!(!output(&json!({})).contains("Clock limits:"));
 }
