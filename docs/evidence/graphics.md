@@ -533,6 +533,12 @@ Previously the private audit detected a graphics mode change at the end of inspe
 
 `Controller::graphics` now supplies the same service and supergfxd owner/state comparison to `Session::curve` immediately before `audit_sample` and retains it at the end of inspection. The VM verifies zero helper connections for both a pending switch and a start queued during the first LACT configuration read, the expected refusal, lock release and fresh eligibility after cleanup. The separate final-read faults still invalidate already sampled data. This is not atomic exclusion, physical no-wake evidence or a change to passive status.
 
+### Before each LACT clock read
+
+An early queued writer already prevented the private helper connection, but the synthetic LACT server still received `device_clocks_info`. LACT 0.10.1's NVIDIA clock query can itself access the driver. `Session::curve` now uses one `read_clocks` path for the initial curve sample and the audit repeat. Each checks profile, endpoint, active adapter, tracked services and supergfxd owner/state before requesting clocks. The separate pre-helper and final checks remain.
+
+In `nix/test-lact.nix`, a writer queued on the first configuration read now prevents both curve and audit clock requests, with zero helper connections. A second fault changes the mode during the profile check after NVML. The audit reaches the helper once but does not request a second clock table. Both cases release the lock and recover eligibility after fixture cleanup. These are synthetic request counts, not proof of physical power behavior or a guarantee against changes between checks.
+
 ### Baseline and offset validation
 
 The example at index 0 reports 1480 MHz with a 1425 MHz base and a +60 MHz offset. The configured +60 MHz matches the reported offset, but the frequency difference is only 55 MHz. Previously `gpu review` showed no warning until an edit. Both clients now show `base_discrepancy` before editing, retain it across edits and undo, and display the reported offset separately. A zero base gives `missing_base` rather than a computed discrepancy. No offset is inferred or rewritten.
