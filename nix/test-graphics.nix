@@ -152,6 +152,12 @@ let
     int loaded(void) { return !access("/run/fixture/load",0) && !access("/run/fixture/active",0); }
     int nvmlDeviceGetPowerUsage(void *d, unsigned *v) { *v=loaded()?85000:12340; return 0; }
     ${if trial then powerd.telemetry else ''
+    int nvmlDeviceGetCurrentClocksThrottleReasons(void *d,unsigned long long *v) {
+      if (!access("/run/fixture/no-events",0)) return 3;
+      if (!access("/run/fixture/unknown-events",0)) { *v=1ULL<<40; return 0; }
+      *v=access("/run/fixture/throttle",0) ? 1 : 8;
+      return 0;
+    }
     int nvmlDeviceGetPowerManagementLimit(void *d, unsigned *v) { *v=95000; return 0; }
     int nvmlDeviceGetEnforcedPowerLimit(void *d, unsigned *v) { *v=80000; return 0; }
     ''}
@@ -372,8 +378,15 @@ in pkgs.testers.runNixOSTest {
     assert n["pstate"] == "P4", n
     assert [n[k+'_mw'] for k in ['draw','driver_limit','enforced_limit','default_limit','min_limit','max_limit']]==[12340,95000,80000,55000,15000,140000], n
     assert n['temperature_c'] is None and s['dynamic_boost_active'] is None and s['manual_cap_mw'] is None and not s['writable'],s
+    assert n['hardware_or_thermal_slowdown'] is False and 'GPU_IDLE' in n['throttle_reasons'],n
+    terminal = "su -s /bin/sh operator -c '${pkgs.util-linux}/bin/script -qec \"tufctl gpu probe\" /dev/null'"
+    for fault,expected in [('unknown-events','unrecognized NVML clock event mask 0x10000000000'),('no-events','NVML clock events unavailable:'),('throttle','hardware throttling or thermal slowdown:')]:
+        machine.succeed('touch /run/fixture/'+fault)
+        output=machine.succeed(terminal)
+        assert 'Clock limits:' in output and expected in output and 'GPU_IDLE' not in output,output
+        machine.succeed('rm /run/fixture/'+fault)
     machine.succeed('rm -r /run/fixture/sys/bus/pci/devices/0000:02:00.0')
-    assert not run()['can_probe'] and accepted()==1
+    assert not run()['can_probe'] and accepted()==4
     machine.fail(op('probe'))
     machine.succeed('test ! -e /run/fixture/unexpected')
   '');
