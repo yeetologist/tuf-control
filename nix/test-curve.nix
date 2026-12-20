@@ -14,6 +14,22 @@ let
 in pkgs.writeShellScript "test-offline-curve" ''
   set -euo pipefail
   [[ $EUID != 0 ]]
+  ${python}/bin/python3 - <<'PY'
+  import json, subprocess, tempfile
+  from pathlib import Path
+  original = Path('/tmp/draft.json').read_text()
+  with tempfile.TemporaryDirectory() as directory:
+      path = Path(directory) / 'ambiguous.json'
+      for key, extra in [('writable', '"writable":true,'), ('offset_mhz', r'"offset_\u006dhz":-99,')]:
+          field = json.dumps(key) + ':'
+          bad = original.replace(field, extra + field, 1)
+          assert bad != original and json.loads(bad) == json.loads(original)
+          path.write_text(bad)
+          for args, code in [(['tufctl','gpu','draft'],1), (['tufctl','gpu','review'],1), (['tuf-control','--vf-draft'],2)]:
+              result = subprocess.run([*args, path], capture_output=True, timeout=4)
+              assert result.returncode == code and not result.stdout and b'expected' in result.stderr.lower(), result
+              assert path.read_text() == bad
+  PY
   export DISPLAY=:9 XDG_RUNTIME_DIR=$(mktemp -d) LP_NUM_THREADS=2
   export VK_DRIVER_FILES=${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.x86_64.json
   export PATH=${pkgs.lib.makeBinPath [ pkgs.xdotool pkgs.xclip pkgs.jq ]}:$PATH
