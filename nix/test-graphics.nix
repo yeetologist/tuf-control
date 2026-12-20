@@ -1,10 +1,10 @@
-{ pkgs, package, trial ? false, replacement ? false, handoff ? false, guiHandoff ? false, render ? false, private ? false }:
+{ pkgs, package, trial ? false, replacement ? false, handoff ? false, guiHandoff ? false, partialBoot ? false, render ? false, private ? false }:
 let
   python = pkgs.python3.withPackages (p: [ p.dbus-next ]);
   workload = import ./test-render.nix { inherit pkgs; };
   legacyHandoff = handoff && (render || guiHandoff);
   trialGui = trial && !render && (!handoff || guiHandoff) && !replacement;
-  transition = import ./test-render-handoff.nix { inherit pkgs workload render; };
+  transition = import ./test-render-handoff.nix { inherit pkgs workload render partialBoot; };
   powerd = import ./test-powerd.nix { inherit pkgs python; };
   audit = import ./test-lact.nix { inherit pkgs python profiles; };
   editor = import ./test-curve.nix { inherit pkgs; };
@@ -192,7 +192,7 @@ let
   '';
   bindings = [ "/run/fixture/sys/bus/pci/devices:/sys/bus/pci/devices" "/run/fixture/sys/class/dmi/id:/sys/class/dmi/id" "/run/fixture/cpuinfo:/proc/cpuinfo" ];
 in pkgs.testers.runNixOSTest {
-  name = if private then "tuf-lact-audit" else if guiHandoff then "tuf-gui-handoff" else if legacyHandoff then "tuf-render-handoff" else if render then "tuf-render" else if handoff then "tuf-powerd-handoff" else if replacement then "tuf-powerd-replacement" else if trial then "tuf-powerd" else "tuf-graphics";
+  name = if private then "tuf-lact-audit" else if partialBoot then "tuf-partial-boot" else if guiHandoff then "tuf-gui-handoff" else if legacyHandoff then "tuf-render-handoff" else if render then "tuf-render" else if handoff then "tuf-powerd-handoff" else if replacement then "tuf-powerd-replacement" else if trial then "tuf-powerd" else "tuf-graphics";
   nodes.machine = { lib, config, ... }: let
     legacy = config.services.tuf-control.mode == "legacy";
     candidate = config.isSpecialisation && !legacy;

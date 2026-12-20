@@ -1,4 +1,4 @@
-{ pkgs, workload, render }:
+{ pkgs, workload, render, partialBoot }:
 let
   gui = import ./test-powerd-gui.nix { inherit pkgs; delayedRefresh = false; };
   manual = ''
@@ -9,7 +9,8 @@ let
     assert j['stage']=='restored' and j['reason']=='explicit revert' and j['render'] is None,j
     machine.succeed('flock -n /run/tuf-control.lock true')
   '';
-  masks = [ "asusd.service" "asus-shutdown.service" "lactd.service" "tuf-initialize.service" "tuf-restore.service" "tuf-power.timer" ];
+  restoreMask = if partialBoot then "tuf-restore.power" else "tuf-restore.service";
+  masks = [ "asusd.service" "asus-shutdown.service" "lactd.service" "tuf-initialize.service" restoreMask "tuf-power.timer" ];
 in {
   module = { config, lib, ... }: {
     boot.kernelParams = map (unit: "systemd.mask=${unit}") masks;
@@ -22,7 +23,18 @@ in {
     systemd.services = lib.mkIf (config.services.tuf-control.mode == "legacy") (lib.genAttrs [ "asusd" "asus-shutdown" "lactd" ] (_: {
       wantedBy = [ "multi-user.target" ];
       serviceConfig = { Type = "oneshot"; ExecStart = "${pkgs.coreutils}/bin/touch /run/fixture/unexpected"; };
-    }));
+    }) // lib.optionalAttrs partialBoot {
+      tuf-restore = {
+        after = [ "fixture.service" ];
+        requires = [ "fixture.service" ];
+        serviceConfig = {
+          BindReadOnlyPaths = [ "/run/fixture/sys/class/power_supply:/sys/class/power_supply" ];
+          ExecStartPost = pkgs.writeShellScript "count-restore" ''
+            echo completed >>/run/restores
+          '';
+        };
+      };
+    });
   };
   enter = ''
     booted=machine.succeed('realpath /run/booted-system').strip()
@@ -31,8 +43,18 @@ in {
     legacy='/var/lib/tuf-control'
     def prop(unit,key):
         return machine.succeed('systemctl show -P '+key+' '+unit).strip()
+    restore='tuf-restore.service'
+    partial=${if partialBoot then "True" else "False"}
+    restore_guard='/run/systemd/system/tuf-restore.service.d/90-tuf-handoff.conf'
+    def guarded_restore():
+        assert prop(restore,'DropInPaths')==restore_guard
+        assert prop(restore,'ActiveState')=='inactive' and not prop(restore,'Job')
+        assert prop(restore,'ConditionResult')=='no'
+        assert machine.succeed('cat /run/restores').splitlines()==['completed']
     def masks():
         for unit in ${builtins.toJSON masks}:
+            if unit=='tuf-restore.power':
+                unit+='.service'
             assert prop(unit,'LoadState')=='masked' and prop(unit,'ActiveState')=='inactive',unit
             machine.succeed('test "$(readlink /run/systemd/generator.early/'+unit+')" = /dev/null')
     def preserved():
@@ -86,6 +108,11 @@ in {
     legacy_ready()
     masks()
     assert starts()==1
+    if partial:
+        machine.wait_until_succeeds('test -e /run/restores',timeout=10)
+        assert prop(restore,'LoadState')=='loaded' and not prop(restore,'DropInPaths')
+        assert 'no automatic policy' in machine.succeed('journalctl -b -u '+restore+' -o cat')
+        assert machine.succeed('cat /run/restores').splitlines()==['completed']
     machine.succeed('echo active >/run/fixture/sys/bus/pci/devices/0000:02:00.0/power/runtime_status; echo mux >/run/fixture/state')
     machine.succeed('echo preserve >'+legacy+'/sentinel; find /run/fixture/sys -type f -exec sha256sum {} + >/run/baseline; sha256sum '+legacy+'/sentinel >>/run/baseline')
     machine.succeed('systemctl stop tuf-controld.socket')
@@ -95,7 +122,16 @@ in {
     machine.succeed('systemctl start nvidia-powerd')
     assert prop('nvidia-powerd','ConditionResult')=='no' and starts()==1
     clean()
+    if partial:
+        machine.succeed(f'mkdir $(dirname {restore_guard}) && printf "[Unit]\\nConditionPathExists=!/\\n" >{restore_guard} && systemctl daemon-reload')
+        machine.succeed('systemctl start '+restore)
+        guarded_restore()
+        initial_skip=int(prop(restore,'ConditionTimestampMonotonic'))
+        assert initial_skip>0
+    else:
+        assert prop(restore,'LoadState')=='masked'
     change(candidate)
+    assert prop(restore,'LoadState')=='masked'
     machine.succeed('test ! -e /etc/tuf-fixture-current')
     machine.wait_for_unit('tuf-controld.service')
     machine.wait_until_succeeds(op('status'),timeout=15)
@@ -128,6 +164,9 @@ in {
     assert machine.succeed('realpath /run/booted-system').strip()==booted
     legacy_ready()
     assert prop('nvidia-powerd','ConditionResult')=='no'
+    if partial:
+        guarded_restore()
+        assert int(prop(restore,'ConditionTimestampMonotonic'))>initial_skip
     assert starts()==2
     clean()
     machine.succeed(f'rm {guard} && rmdir $(dirname {guard}) && systemctl daemon-reload')
@@ -135,6 +174,13 @@ in {
     legacy_ready()
     clean()
     assert starts()==2
+    if partial:
+        guarded_restore()
+        machine.succeed(f'rm {restore_guard} && rmdir $(dirname {restore_guard}) && systemctl daemon-reload')
+        assert prop(restore,'LoadState')=='loaded' and not prop(restore,'DropInPaths')
+        assert prop(restore,'ActiveState')=='inactive' and not prop(restore,'Job')
+        assert machine.succeed('cat /run/restores').splitlines()==['completed']
+        clean()
     if rendered:
         machine.succeed('systemctl start nvidia-powerd.service')
         assert active_stock()!=initial_stock and starts()==3
