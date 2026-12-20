@@ -350,6 +350,12 @@ The one-shot helper in `hardware::graphics::nvidia::collect` emits both diagnost
 
 The unit regression covers unknown masks, query errors, blank reasons and missing fields alongside a false slowdown flag. The packaged render VM injected a simulated hardware slowdown, an unavailable event query and an unknown bit. Each stopped the simulated render and retained a distinct diagnostic and verified synthetic baseline. The Dynamic Boost VM also exercised its throttle stop. Neither result establishes a physical benchmark, driver behavior or rollback on the laptop.
 
+### Clock-event reporting in both clients
+
+Previously the interactive CLI and GPUI printed only `throttle_reasons`. A query failure and an unknown mask both looked unavailable, and a contradictory sample could show `GPU_IDLE` instead of an unknown mask. `tuf_core::graphics::ClockEvents::from_sample` now classifies the same fields for trial supervision and `tuf_protocol::graphics::rows`. A slowdown takes priority; otherwise the clients show the unknown mask in hexadecimal, the query failure, or the reported flags when the sample is complete. The supervisor still accepts only the complete, non-slowdown case. The driver-limit check remains separate.
+
+The graphics VM ran the packaged `tufctl gpu probe` as an unprivileged operator on a pseudo-terminal against a simulated driver. It verified the unknown mask `0x10000000000`, failed query and hardware slowdown messages. The control JSON still reported `GPU_IDLE`. Exactly four helper connections were accepted for four explicit probes; passive status added none. The shared row regression also covers contradictory fields. This did not exercise a physical display, a real driver or host GPU power management.
+
 ## Pending transitions and panel evidence
 
 **Read-only, explicit observations only.** Central `gpu status` and the GPUI **Read status** view now show the last pending target seen by this controller and cached eDP evidence for each eligible adapter. Neither requests a mode change, cancels a request, starts a daemon or initiates logout or reboot. A successful explicit `gpu probe` includes the same fields. No new polling, service, persistent journal or boot action. These observations are not a switch authorization or a restoration receipt.
