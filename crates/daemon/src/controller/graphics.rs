@@ -313,6 +313,7 @@ impl Controller {
         request: &Request,
         bus: Option<&Connection>,
         session: Option<&mut Session>,
+        recheck: impl Fn() -> Result<()>,
         v: &mut Value,
     ) -> Result<()> {
         let address = v["active_nvidia"]
@@ -351,12 +352,19 @@ impl Controller {
             } else {
                 None
             };
-            v["vf_curve"] = session.curve(c, &self.paths.sys, &address, &v["services"], helper)?;
+            v["vf_curve"] = session.curve(
+                c,
+                &self.paths.sys,
+                &address,
+                &v["services"],
+                helper,
+                &recheck,
+            )?;
         }
         if tuf_hardware::graphics::inventory(&self.paths.sys)?["active_nvidia"] != address {
             return Err(Error::other("GPU changed during inspection"));
         }
-        Ok(())
+        recheck()
     }
 
     pub(super) fn graphics(&self, request: &Request) -> Result<Value> {
@@ -436,17 +444,20 @@ impl Controller {
         v["private_lact"] = json!(private);
         v["can_audit"] = json!(private && can_curve && enabled);
         if probe || curve || audit {
-            self.inspect_graphics(request, c.as_ref(), session.as_mut(), &mut v)?;
-            if (curve || audit)
-                && c.as_ref().and_then(|bus| services(bus, true)) != observed_services
-            {
-                return Err(Error::other(
-                    "graphics service state changed during inspection",
-                ));
-            }
-            if c.as_ref().and_then(backend) != observation {
-                return Err(Error::other("graphics mode changed during inspection"));
-            }
+            let recheck = || {
+                if (curve || audit)
+                    && c.as_ref().and_then(|bus| services(bus, true)) != observed_services
+                {
+                    return Err(Error::other(
+                        "graphics service state changed during inspection",
+                    ));
+                }
+                if c.as_ref().and_then(backend) != observation {
+                    return Err(Error::other("graphics mode changed during inspection"));
+                }
+                Ok(())
+            };
+            self.inspect_graphics(request, c.as_ref(), session.as_mut(), recheck, &mut v)?;
         }
         Ok(v)
     }

@@ -256,6 +256,7 @@ impl Session {
         address: &str,
         services: &Value,
         audit: Option<&Path>,
+        recheck: impl FnOnce() -> Result<()>,
     ) -> Result<Value> {
         let identity = lact_identity(sys)?;
         if !identity.0.ends_with(&format!("-{address}")) {
@@ -290,6 +291,7 @@ impl Session {
             if !valid_offsets(&before, table) {
                 return Err(Error::other("invalid LACT P-state offsets"));
             }
+            recheck()?;
             let data = super::graphics::audit_sample(path, address)?;
             if data["lact_target"] != identity.0 {
                 return Err(Error::other("NVML audit target differs from LACT"));
