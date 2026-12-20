@@ -470,5 +470,12 @@ in pkgs.testers.runNixOSTest {
     assert not run()['can_probe'] and accepted()==4
     machine.fail(op('probe'))
     machine.succeed('test ! -e /run/fixture/unexpected')
+    machine.succeed('systemctl restart tuf-controld')
+    machine.wait_until_succeeds(op('status'), timeout=20)
+    machine.succeed('echo action >/run/fixture/state')
+    action = run()
+    assert action['last_transition'] == dict(target=None, action='Reboot', progress='action_pending'), action
+    machine.succeed('echo hybrid >/run/fixture/state')
+    assert run()['last_transition']['progress'] == 'cleared_without_target'
   '');
 }

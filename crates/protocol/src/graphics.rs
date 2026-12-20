@@ -53,10 +53,13 @@ fn nvidia(n: &Value) -> Vec<String> {
     ]
 }
 fn transition_row(t: &Value) -> Option<String> {
-    let target = t["target"].as_str()?;
+    let target = t["target"].as_str().unwrap_or("target unavailable");
     let action = text(&t["action"]);
     let state = match t["progress"].as_str()? {
         "pending" => "Pending · No safe cancel API; do not resend or request the opposite mode",
+        "action_pending" => {
+            "Backend action pending · Target unavailable; do not resend or request the opposite mode"
+        }
         "backend_unavailable" => "Backend unavailable · Outcome unknown",
         "observation_interrupted" => "Backend continuity lost · Outcome unknown",
         "conflicting_reports" => {
@@ -383,6 +386,14 @@ fn switching_evidence_does_not_claim_verified_routing_or_cancellation() {
     assert!(output.contains("Cancellation and rollback unverified"));
     v["last_transition"]["progress"] = serde_json::json!("target_reported");
     assert!(rows(&v).join("\n").contains("Physical routing unverified"));
+    v["last_transition"] = serde_json::json!({
+        "target": null,
+        "action": "Reboot",
+        "progress": "action_pending"
+    });
+    let output = rows(&v).join("\n");
+    assert!(output.contains("target unavailable (Reboot)"), "{output}");
+    assert!(output.contains("Target unavailable"), "{output}");
 }
 
 #[test]

@@ -124,6 +124,7 @@ pub struct Preview {
 #[serde(rename_all = "snake_case")]
 pub enum Progress {
     Pending,
+    ActionPending,
     BackendUnavailable,
     ObservationInterrupted,
     ConflictingReports,
@@ -133,7 +134,7 @@ pub enum Progress {
 
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct Transition {
-    pub target: Mode,
+    pub target: Option<Mode>,
     pub action: Action,
     pub progress: Progress,
 }
@@ -145,17 +146,30 @@ pub struct Tracker {
 
 impl Tracker {
     pub fn observe(&mut self, backend: Option<(&str, &Switching)>) -> Option<Transition> {
-        if let Some((owner, s)) = backend
-            && let Some(target) = s.pending
-        {
-            self.tracked = Some((
-                owner.to_owned(),
-                Transition {
-                    target,
-                    action: s.required,
-                    progress: Progress::Pending,
-                },
-            ));
+        if let Some((owner, s)) = backend {
+            let transition = s.pending.map(|target| Transition {
+                target: Some(target),
+                action: s.required,
+                progress: Progress::Pending,
+            });
+            let action_only = s.required != Action::Nothing && s.pending.is_none();
+            if let Some(transition) = transition {
+                self.tracked = Some((owner.to_owned(), transition));
+            } else if action_only
+                && !self
+                    .tracked
+                    .as_ref()
+                    .is_some_and(|(_, t)| t.progress == Progress::Pending)
+            {
+                self.tracked = Some((
+                    owner.to_owned(),
+                    Transition {
+                        target: None,
+                        action: s.required,
+                        progress: Progress::ActionPending,
+                    },
+                ));
+            }
         }
         let (previous, t) = self.tracked.as_mut()?;
         t.progress = match backend {
@@ -170,8 +184,11 @@ impl Tracker {
                 Progress::ObservationInterrupted
             }
             Some((_, s)) if s.pending.is_some() => Progress::Pending,
+            Some((_, s)) if t.target.is_none() && s.required != Action::Nothing => {
+                Progress::ActionPending
+            }
             Some((_, s)) if !s.idle() => Progress::ConflictingReports,
-            Some((_, s)) if s.reported == t.target => Progress::TargetReported,
+            Some((_, s)) if t.target == Some(s.reported) => Progress::TargetReported,
             Some(_) => Progress::ClearedWithoutTarget,
         };
         Some(*t)
@@ -469,6 +486,36 @@ mod tests {
         assert_eq!(s.preview(Hybrid, Some(0)).action, None);
     }
     #[test]
+    fn action_without_target_is_retained_as_unresolved_evidence() {
+        let mut t = Tracker::default();
+        let s = Switching {
+            reported: Hybrid,
+            configured: Hybrid,
+            supported: vec![Hybrid, Integrated, AsusMuxDgpu],
+            pending: None,
+            required: Action::Logout,
+            always_reboot: false,
+            no_logind: false,
+            hotplug_type: Hotplug::None,
+        };
+        let observed = t.observe(Some(("a", &s))).expect("action is tracked");
+        assert_eq!(observed.target, None);
+        assert_eq!(observed.action, Action::Logout);
+        assert_eq!(observed.progress, Progress::ActionPending);
+
+        let idle = Switching {
+            required: Action::Nothing,
+            ..s
+        };
+        assert_eq!(
+            t.observe(Some(("a", &idle)))
+                .expect("history is retained")
+                .progress,
+            Progress::ClearedWithoutTarget
+        );
+    }
+
+    #[test]
     fn cleared_pending_is_not_a_cancellation_receipt() {
         let mut t = Tracker::default();
         let mut s = Switching {
@@ -496,11 +543,14 @@ mod tests {
         s.required = Action::Nothing;
         let cleared = t.observe(Some(("a", &s))).unwrap();
         assert_eq!(cleared.progress, Progress::ClearedWithoutTarget);
-        assert_eq!(cleared.target, Integrated);
+        assert_eq!(cleared.target, Some(Integrated));
         assert_eq!(cleared.action, Action::Logout);
         s.pending = Some(AsusMuxDgpu);
         s.required = Action::Reboot;
-        assert_eq!(t.observe(Some(("a", &s))).unwrap().target, AsusMuxDgpu);
+        assert_eq!(
+            t.observe(Some(("a", &s))).unwrap().target,
+            Some(AsusMuxDgpu)
+        );
         s.pending = None;
         s.required = Action::Nothing;
         s.configured = AsusMuxDgpu;
