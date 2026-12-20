@@ -15,8 +15,12 @@ in pkgs.writeShellScript "test-offline-curve" ''
   set -euo pipefail
   [[ $EUID != 0 ]]
   ${python}/bin/python3 - <<'PY'
-  import json, subprocess, tempfile
+  import json, os, subprocess, tempfile
   from pathlib import Path
+  def reject(path):
+      for args, code in [(['tufctl','gpu','draft'],1), (['tufctl','gpu','review'],1), (['tuf-control','--vf-draft'],2)]:
+          result = subprocess.run([*args, path], capture_output=True, timeout=4)
+          assert result.returncode == code and not result.stdout and b'expected' in result.stderr.lower(), result
   original = Path('/tmp/draft.json').read_text()
   with tempfile.TemporaryDirectory() as directory:
       path = Path(directory) / 'ambiguous.json'
@@ -25,10 +29,20 @@ in pkgs.writeShellScript "test-offline-curve" ''
           bad = original.replace(field, extra + field, 1)
           assert bad != original and json.loads(bad) == json.loads(original)
           path.write_text(bad)
-          for args, code in [(['tufctl','gpu','draft'],1), (['tufctl','gpu','review'],1), (['tuf-control','--vf-draft'],2)]:
-              result = subprocess.run([*args, path], capture_output=True, timeout=4)
-              assert result.returncode == code and not result.stdout and b'expected' in result.stderr.lower(), result
-              assert path.read_text() == bad
+          reject(path)
+          assert path.read_text() == bad
+      path.unlink()
+      path.symlink_to('/tmp/draft.json')
+      reject(path)
+      path.unlink()
+      os.mkfifo(path)
+      reject(path)
+      path.unlink()
+      path.write_bytes(original.encode().ljust(262144, b' '))
+      subprocess.run(['tufctl','gpu','review',path,'--json'], check=True, stdout=subprocess.DEVNULL, timeout=4)
+      with path.open('ab') as file:
+          file.write(b' ')
+      reject(path)
   PY
   export DISPLAY=:9 XDG_RUNTIME_DIR=$(mktemp -d) LP_NUM_THREADS=2
   export VK_DRIVER_FILES=${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.x86_64.json
