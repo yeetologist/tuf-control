@@ -21,6 +21,9 @@ in {
   '';
   pci = ''
     static int queried;
+    if (!access("/run/fixture/wrong-domain",0)) p->domain=1;
+    if (!access("/run/fixture/wrong-bus",0)) p->bus=3;
+    if (!access("/run/fixture/wrong-slot",0)) p->device=1;
     if (!access("/run/fixture/wrong-subsystem",0)) p->sub=0xabcd1044;
     if (!access("/run/fixture/changed-subsystem",0) && queried++) p->sub=0xabce1043;
   '';
@@ -227,10 +230,21 @@ in {
     machine.succeed('test ! -e /run/fixture/repeated-clocks && flock -n /run/tuf-control.lock true')
     machine.succeed('echo hybrid >/run/fixture/state; rm /run/fixture/lact-case')
     assert run()['can_audit']
+    for fault in ['wrong-domain','wrong-bus','wrong-slot']:
+        machine.succeed('touch /run/fixture/'+fault)
+        for operation in ['audit','probe']:
+            code,output=machine.execute(op(operation)+' 2>&1')
+            assert code!=0 and 'NVML identity mismatch' in output,(operation,fault)
+        machine.succeed('rm /run/fixture/'+fault)
+    machine.succeed('touch /run/fixture/changed-subsystem')
+    assert 'GPU changed during NVML read' in machine.fail(op('probe')+' 2>&1')
+    machine.succeed('rm /run/fixture/changed-subsystem; flock -n /run/tuf-control.lock true')
+    assert 'GPU_IDLE' in run('probe')['nvml']['throttle_reasons']
+    assert not run('audit')['vf_curve']['audit']['writable']
     machine.succeed('systemctl stop lactd')
     assert not run()['can_audit']
     machine.fail(op('audit'))
     machine.fail('systemctl is-active lactd')
-    assert accepted()==14
+    assert accepted()==23
   '';
 }

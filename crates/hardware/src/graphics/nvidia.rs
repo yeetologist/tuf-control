@@ -4,6 +4,7 @@ use nvml_wrapper::{
     bitmasks::device::ThrottleReasons,
     enum_wrappers::device::{Clock, TemperatureSensor},
     error::{Bits, NvmlError},
+    struct_wrappers::device::PciInfo,
 };
 use serde_json::{Value, json};
 use std::{
@@ -11,10 +12,18 @@ use std::{
     path::Path,
 };
 
-fn matches_pci(address: &str, bus_id: &str, id: u32) -> bool {
-    id == 0x2860_10de
-        && (bus_id.eq_ignore_ascii_case(address)
-            || bus_id
+fn matches_pci(address: &str, pci: &PciInfo) -> bool {
+    let Some((slot, _)) = address.split_once('.') else {
+        return false;
+    };
+    pci.pci_device_id == 0x2860_10de
+        && slot.eq_ignore_ascii_case(&format!(
+            "{:04x}:{:02x}:{:02x}",
+            pci.domain, pci.bus, pci.device
+        ))
+        && (pci.bus_id.eq_ignore_ascii_case(address)
+            || pci
+                .bus_id
                 .strip_prefix("0000")
                 .is_some_and(|s| s.eq_ignore_ascii_case(address)))
 }
@@ -81,7 +90,7 @@ fn collect(address: &str, target: Option<&str>) -> Result<Value> {
         .device_by_pci_bus_id(address)
         .map_err(|e| Error::other(format!("NVML lookup of {address}: {e}")))?;
     let pci = d.pci_info().map_err(Error::other)?;
-    if !matches_pci(address, &pci.bus_id, pci.pci_device_id) {
+    if !matches_pci(address, &pci) {
         return Err(Error::other("NVML identity mismatch"));
     }
     if let Some(target) = target {
@@ -133,8 +142,7 @@ fn collect(address: &str, target: Option<&str>) -> Result<Value> {
         "min_limit_mw":range.as_ref().map(|r|r.min_limit),
         "max_limit_mw":range.map(|r|r.max_limit),
     });
-    let pci = d.pci_info().map_err(Error::other)?;
-    if !matches_pci(address, &pci.bus_id, pci.pci_device_id) {
+    if d.pci_info().map_err(Error::other)? != pci {
         return Err(Error::other("GPU changed during NVML read"));
     }
     Ok(data)
@@ -204,19 +212,48 @@ fn audit_binds_both_subsystem_halves_and_slot() {
 
 #[test]
 fn nvml_identity_normalizes_only_extended_domain() {
-    for addr in ["0000:01:0a.0", "00000000:01:0A.0"] {
-        assert!(matches_pci("0000:01:0a.0", addr, 0x2860_10de));
+    let mut pci = PciInfo {
+        domain: 0,
+        bus: 1,
+        device: 10,
+        bus_id: "0000:01:0a.0".into(),
+        pci_device_id: 0x2860_10de,
+        pci_sub_system_id: None,
+    };
+    let address = "0000:01:0a.0";
+    assert!(matches_pci(address, &pci));
+    pci.bus_id = "00000000:01:0A.0".into();
+    assert!(matches_pci(address, &pci));
+    assert!(!matches_pci("0000:01:0a.1", &pci));
+    pci.pci_device_id = 0x2861_10de;
+    assert!(!matches_pci(address, &pci));
+}
+
+#[test]
+fn nvml_numeric_slot_must_match_the_text_address() {
+    let address = "abcd:fe:1f.7";
+    let pci = PciInfo {
+        domain: 0xabcd,
+        bus: 0xfe,
+        device: 31,
+        bus_id: "0000ABCD:FE:1F.7".into(),
+        pci_device_id: 0x2860_10de,
+        pci_sub_system_id: Some(0xabcd_1043),
+    };
+    assert!(matches_pci(address, &pci));
+    for wrong in [
+        PciInfo {
+            domain: 0,
+            ..pci.clone()
+        },
+        PciInfo {
+            bus: 0x1fe,
+            ..pci.clone()
+        },
+        PciInfo { device: 30, ..pci },
+    ] {
+        assert!(!matches_pci(address, &wrong));
     }
-    assert!(!matches_pci(
-        "0000:01:00.0",
-        "00000000:01:00.1",
-        0x2860_10de
-    ));
-    assert!(!matches_pci(
-        "0000:01:00.0",
-        "00000000:01:00.0",
-        0x2861_10de
-    ));
 }
 
 #[test]
