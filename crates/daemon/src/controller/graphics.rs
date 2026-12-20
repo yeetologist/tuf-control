@@ -117,18 +117,49 @@ type Unit = (
     String,
     OwnedObjectPath,
 );
-fn services(c: &Connection) -> Option<Value> {
+#[derive(PartialEq, Eq)]
+struct Services {
+    states: Value,
+    invocations: HashMap<String, [u8; 16]>,
+}
+
+fn services(c: &Connection, pin: bool) -> Option<Services> {
     let mut names = UNITS.to_vec();
     names.push("tuf-powerd@*.service");
-    let mut data = unit_states(c, &names)?;
+    let mut states = json!({});
+    let mut invocations = HashMap::new();
+    for unit in list_units(c, &names)? {
+        if pin && unit.3 == "active" {
+            let props = Proxy::new(
+                c,
+                "org.freedesktop.systemd1",
+                unit.6.as_str(),
+                "org.freedesktop.DBus.Properties",
+            )
+            .ok()?;
+            let id: OwnedValue = props
+                .call("Get", &("org.freedesktop.systemd1.Unit", "InvocationID"))
+                .ok()?;
+            let bytes: [u8; 16] = Vec::<u8>::try_from(id).ok()?.try_into().ok()?;
+            if bytes == [0; 16] {
+                return None;
+            }
+            invocations.insert(unit.0.clone(), bytes);
+        }
+        states[unit.0] = json!(unit.3);
+    }
     for key in UNITS {
-        if data.get(key).is_none() {
-            data[key] = json!("not_loaded");
+        if states.get(key).is_none() {
+            states[key] = json!("not_loaded");
         }
     }
-    Some(data)
+    Some(Services {
+        states,
+        invocations,
+    })
 }
-pub(super) fn unit_states(c: &Connection, names: &[&str]) -> Option<Value> {
+
+fn list_units(c: &Connection, names: &[&str]) -> Option<Vec<Unit>> {
     let p = Proxy::new(
         c,
         "org.freedesktop.systemd1",
@@ -136,11 +167,13 @@ pub(super) fn unit_states(c: &Connection, names: &[&str]) -> Option<Value> {
         "org.freedesktop.systemd1.Manager",
     )
     .ok()?;
-    let units: Vec<Unit> = p
-        .call("ListUnitsByPatterns", &(Vec::<String>::new(), names))
-        .ok()?;
+    p.call("ListUnitsByPatterns", &(Vec::<String>::new(), names))
+        .ok()
+}
+
+pub(super) fn unit_states(c: &Connection, names: &[&str]) -> Option<Value> {
     let mut data = json!({});
-    for u in units {
+    for u in list_units(c, names)? {
         data[u.0] = json!(u.3);
     }
     Some(data)
@@ -281,11 +314,6 @@ impl Controller {
                 None
             };
             v["vf_curve"] = session.curve(c, &self.paths.sys, &address, &v["services"], helper)?;
-            if services(c).is_none_or(|s| s != v["services"]) {
-                return Err(Error::other(
-                    "graphics service state changed during inspection",
-                ));
-            }
         }
         if tuf_hardware::graphics::inventory(&self.paths.sys)?["active_nvidia"] != address {
             return Err(Error::other("GPU changed during inspection"));
@@ -340,7 +368,8 @@ impl Controller {
             .and_then(|b| b.method_timeout(Duration::from_millis(500)).build().ok());
         let open = c.as_ref().and_then(sessions);
         v["graphical_sessions"] = json!(open);
-        v["services"] = json!(c.as_ref().and_then(services));
+        let observed_services = c.as_ref().and_then(|bus| services(bus, curve || audit));
+        v["services"] = json!(observed_services.as_ref().map(|s| &s.states));
         let mut session = None;
         if v["services"]["lactd.service"] == "active" {
             session = c.as_ref().and_then(|bus| Session::open(bus, private));
@@ -365,6 +394,13 @@ impl Controller {
         v["can_audit"] = json!(private && can_curve && enabled);
         if probe || curve || audit {
             self.inspect_graphics(request, c.as_ref(), session.as_mut(), &mut v)?;
+            if (curve || audit)
+                && c.as_ref().and_then(|bus| services(bus, true)) != observed_services
+            {
+                return Err(Error::other(
+                    "graphics service state changed during inspection",
+                ));
+            }
             if c.as_ref().and_then(backend) != observation {
                 return Err(Error::other("graphics mode changed during inspection"));
             }

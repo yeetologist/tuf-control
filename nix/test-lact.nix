@@ -105,10 +105,20 @@ in {
     machine.fail(op('audit'))
     machine.succeed('rm /run/fixture/lact-case; flock -n /run/tuf-control.lock true; test ! -e /run/fixture/unexpected')
     assert accepted()==6
-    machine.succeed('systemctl stop lactd')
+    machine.succeed('systemctl start nvidia-powerd; echo restart-writer >/run/fixture/lact-case')
+    owner=machine.succeed('systemctl show -P InvocationID nvidia-powerd').strip()
+    assert owner and run()['services']['nvidia-powerd.service']=='active'
+    error=machine.fail(op('audit')+' 2>&1')
+    assert 'graphics service state changed during inspection' in error,error
+    assert owner!=machine.succeed('systemctl show -P InvocationID nvidia-powerd').strip()
+    machine.succeed('rm /run/fixture/lact-case; systemctl is-active nvidia-powerd; flock -n /run/tuf-control.lock true')
+    fresh=run('curve')
+    assert fresh['services']['nvidia-powerd.service']=='active' and owner not in json.dumps(fresh)
+    assert 'nvidia_powerd' in fresh['vf_curve']['evidence']['exposures']
+    machine.succeed('systemctl stop nvidia-powerd lactd')
     assert not run()['can_audit']
     machine.fail(op('audit'))
     machine.fail('systemctl is-active lactd')
-    assert accepted()==6
+    assert accepted()==7
   '';
 }

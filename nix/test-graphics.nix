@@ -45,6 +45,9 @@ let
                 elif request == {'command':'get_gpu_config','args':target}:
                     offset = 65 if sampled and fault == 'config' else 60
                     info = dict(nvidia_gpu_vf_curve={'7':dict(voltage=865,clockspeed_offset=offset),'9':dict(clockspeed_offset=-50)},private='private-setting',mem_clock_offsets={'0':777},power_mizer_mode='private-mode')
+                    if sampled and fault=='restart-writer':
+                        import subprocess
+                        subprocess.run(['${pkgs.systemd}/bin/systemctl','restart','nvidia-powerd.service'],check=True)
                     if fault=='absent': info=None
                     if fault=='default': info=dict(fan_control_enabled=False)
                     if fault=='materialized': info=dict(fan_control_enabled=False) if sampled else None
@@ -154,7 +157,9 @@ in pkgs.testers.runNixOSTest {
     users.users.outsider.isNormalUser = true;
     services.tuf-control = { enable = true; mode = if legacy then "legacy" else "managed"; takeOwnership = legacy; privateLactAudit = private; lactCurve = !trial; nvmlProbe = !handoff || config.isSpecialisation; nativeCooling = trial; dynamicBoostTrial = trial && (!handoff || config.isSpecialisation); users = [ "operator" ]; inherit package; };
     specialisation.tuf-managed.configuration = lib.mkIf (handoff && !config.isSpecialisation) {};
-    systemd.services.nvidia-powerd = lib.mkIf (handoff && !config.isSpecialisation) {
+    systemd.services.nvidia-powerd = if private then {
+      serviceConfig.ExecStart = "${pkgs.coreutils}/bin/sleep infinity";
+    } else lib.mkIf (handoff && !config.isSpecialisation) {
       after = [ "supergfxd.service" ];
       wantedBy = [ "multi-user.target" ];
       serviceConfig = {
