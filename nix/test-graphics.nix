@@ -121,10 +121,10 @@ let
             return '5.2.7' if state() != 'old' else '5.0.0'
         @method()
         def Mode(self) -> 'u':
-            return 5 if state() in ('mux','mismatch') else 0
+            return {'mux':5,'mismatch':5,'integrated':1}.get(state(),0)
         @method()
         def Config(self) -> '(ubbbbtu)':
-            return [5 if state() == 'mux' else 0,False,False,False,False,180,2]
+            return [{'mux':5,'integrated':1}.get(state(),0),False,False,False,False,180,2]
         @method()
         def Supported(self) -> 'au':
             return [5] if state() == 'mux' else [0,1,5]
@@ -371,6 +371,18 @@ in pkgs.testers.runNixOSTest {
     assert s['devices'][0]['edp'] is None and s['last_transition']['progress']=='cleared_without_target',s
     assert s['services']['supergfxd.service'] == 'active' and s['supergfxd']['reported'] == 'Hybrid', s
     assert s['previews'][1]['action'] == 'Logout' and s['previews'][1]['blockers'], s
+    for source in ['hybrid','integrated']:
+        machine.succeed('echo '+source+' >/run/fixture/state')
+        preview=run()['previews'][2]
+        assert preview['target']=='AsusMuxDgpu' and preview['action']=='Reboot',preview
+        notes=' '.join(preview['warnings'])
+        assert 'before reboot without waiting for logout' in notes and 'nvidia-powerd' in notes,notes
+        assert ('modprobe' in notes)==(source=='integrated'),notes
+    terminal = "su -s /bin/sh operator -c '${pkgs.util-linux}/bin/script -qec \"tufctl gpu status\" /dev/null'"
+    output=machine.succeed(terminal)
+    assert 'restore the NVIDIA Vulkan ICD and start nvidia-powerd' in output and 'modprobe' in output,output
+    machine.succeed('echo hybrid >/run/fixture/state; test ! -e /run/fixture/unexpected')
+    assert accepted()==0
     machine.fail(op('probe'))
     machine.fail(op('mode Integrated'))
     machine.fail(op('probe --apply'))

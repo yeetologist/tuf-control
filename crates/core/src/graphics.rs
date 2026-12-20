@@ -185,9 +185,18 @@ impl Switching {
         let action = match (self.reported, target) {
             (a, b) if a == b => Some(Action::Nothing),
             (Hybrid | Integrated, AsusMuxDgpu) | (AsusMuxDgpu, Hybrid | Integrated) => {
-                warnings.push("MUX change; verify display routing after reboot");
+                warnings.push("MUX can change before reboot without waiting for logout");
+                warnings.push("Verify display routing after reboot");
                 if self.reported == AsusMuxDgpu {
                     warnings.push("Leaving dedicated initially changes only the MUX");
+                } else {
+                    warnings.push(
+                        "supergfxd may restore the NVIDIA Vulkan ICD and start nvidia-powerd",
+                    );
+                    if self.reported == Integrated {
+                        warnings
+                            .push("supergfxd may clear its modprobe rules and re-enable the dGPU");
+                    }
                 }
                 Some(Action::Reboot)
             }
@@ -256,6 +265,36 @@ mod tests {
     }
 
     #[test]
+    fn dedicated_preview_distinguishes_work_before_reboot() {
+        for source in [Hybrid, Integrated, AsusMuxDgpu] {
+            let s = Switching {
+                reported: source,
+                configured: source,
+                supported: vec![Hybrid, Integrated, AsusMuxDgpu],
+                pending: None,
+                required: Action::Nothing,
+                always_reboot: false,
+                no_logind: false,
+            };
+            let p = s.preview(AsusMuxDgpu, Some(1));
+            if source == AsusMuxDgpu {
+                assert_eq!(p.action, Some(Action::Nothing));
+                assert_eq!(p.warnings, Vec::<&str>::new());
+                continue;
+            }
+            assert_eq!(p.action, Some(Action::Reboot));
+            assert_eq!(
+                p.blockers,
+                ["Graphical sessions open; save work before any transition"]
+            );
+            let notes = p.warnings.join(" ");
+            assert!(notes.contains("nvidia-powerd") && notes.contains("Vulkan"));
+            assert!(notes.contains("before reboot") && notes.contains("logout"));
+            assert_eq!(notes.contains("modprobe"), source == Integrated);
+        }
+    }
+
+    #[test]
     fn mux_only_supported_list_is_not_a_switch_authorization() {
         let mut s = Switching {
             reported: AsusMuxDgpu,
@@ -272,7 +311,11 @@ mod tests {
         let p = s.preview(Hybrid, Some(0));
         assert_eq!(p.action, Some(Action::Reboot));
         assert_eq!(p.blockers.len(), 1);
-        assert_eq!(p.warnings.len(), 2);
+        assert!(
+            p.warnings
+                .contains(&"Leaving dedicated initially changes only the MUX")
+        );
+        assert!(!p.warnings.join(" ").contains("nvidia-powerd"));
         s.reported = Mode::Vfio;
         assert_eq!(s.preview(Hybrid, Some(0)).action, None);
     }
