@@ -74,6 +74,32 @@ pub enum Action {
     Nothing,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Hotplug {
+    Std,
+    Asus,
+    None,
+}
+
+impl Hotplug {
+    fn warning(self, source: Mode, target: Mode) -> Option<&'static str> {
+        use Mode::{AsusMuxDgpu, Hybrid, Integrated};
+        match (self, source, target) {
+            (Self::Std, Hybrid, Integrated) => Some("supergfxd may turn off PCI slot power"),
+            (Self::Std, Integrated, Hybrid | AsusMuxDgpu) => {
+                Some("supergfxd may turn on PCI slot power")
+            }
+            (Self::Asus, Hybrid, Integrated) => {
+                Some("supergfxd may disable the dGPU via ASUS firmware")
+            }
+            (Self::Asus, Integrated, Hybrid | AsusMuxDgpu) => {
+                Some("supergfxd may enable the dGPU via ASUS firmware")
+            }
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Switching {
     pub reported: Mode,
@@ -83,6 +109,7 @@ pub struct Switching {
     pub required: Action,
     pub always_reboot: bool,
     pub no_logind: bool,
+    pub hotplug_type: Hotplug,
 }
 
 #[derive(Debug, Serialize)]
@@ -195,8 +222,7 @@ impl Switching {
                         "supergfxd may restore the NVIDIA Vulkan ICD and start nvidia-powerd",
                     );
                     if self.reported == Integrated {
-                        warnings
-                            .push("supergfxd may clear its modprobe rules and re-enable the dGPU");
+                        warnings.push("supergfxd may clear its modprobe rules");
                     }
                 }
                 Some(Action::Reboot)
@@ -222,6 +248,11 @@ impl Switching {
                 None
             }
         };
+        if action.is_some()
+            && let Some(note) = self.hotplug_type.warning(self.reported, target)
+        {
+            warnings.push(note);
+        }
         Preview {
             target,
             action,
@@ -246,6 +277,7 @@ mod tests {
             required: Action::Logout,
             always_reboot: false,
             no_logind: false,
+            hotplug_type: Hotplug::None,
         };
         let p = s.preview(Integrated, Some(0));
         assert_eq!(p.action, Some(Action::Logout));
@@ -266,6 +298,49 @@ mod tests {
     }
 
     #[test]
+    fn hotplug_warnings_follow_the_configured_route() {
+        for policy in [Hotplug::Std, Hotplug::Asus, Hotplug::None] {
+            for source in [Hybrid, Integrated, AsusMuxDgpu] {
+                let mut s = Switching {
+                    reported: source,
+                    configured: source,
+                    supported: vec![Hybrid, Integrated, AsusMuxDgpu],
+                    pending: None,
+                    required: Action::Nothing,
+                    always_reboot: false,
+                    no_logind: false,
+                    hotplug_type: policy,
+                };
+                for target in [Hybrid, Integrated, AsusMuxDgpu] {
+                    let notes = s.preview(target, Some(0)).warnings.join(" ");
+                    let add = source == Integrated && target != Integrated;
+                    let remove = source == Hybrid && target == Integrated;
+                    assert_eq!(
+                        notes.contains("turn on PCI slot power"),
+                        policy == Hotplug::Std && add
+                    );
+                    assert_eq!(
+                        notes.contains("turn off PCI slot power"),
+                        policy == Hotplug::Std && remove
+                    );
+                    assert_eq!(
+                        notes.contains("enable the dGPU via ASUS firmware"),
+                        policy == Hotplug::Asus && add
+                    );
+                    assert_eq!(
+                        notes.contains("disable the dGPU via ASUS firmware"),
+                        policy == Hotplug::Asus && remove
+                    );
+                }
+                if source == Integrated {
+                    s.configured = Hybrid;
+                    assert_eq!(s.preview(Hybrid, Some(0)).warnings, Vec::<&str>::new());
+                }
+            }
+        }
+    }
+
+    #[test]
     fn dedicated_preview_distinguishes_work_before_reboot() {
         for source in [Hybrid, Integrated, AsusMuxDgpu] {
             let s = Switching {
@@ -276,6 +351,7 @@ mod tests {
                 required: Action::Nothing,
                 always_reboot: false,
                 no_logind: false,
+                hotplug_type: Hotplug::None,
             };
             let p = s.preview(AsusMuxDgpu, Some(1));
             if source == AsusMuxDgpu {
@@ -305,6 +381,7 @@ mod tests {
             required: Action::Logout,
             always_reboot: false,
             no_logind: false,
+            hotplug_type: Hotplug::None,
         };
         for target in [AsusMuxDgpu, Integrated, Hybrid] {
             let p = s.preview(target, Some(1));
@@ -333,6 +410,7 @@ mod tests {
             required: Action::Nothing,
             always_reboot: false,
             no_logind: false,
+            hotplug_type: Hotplug::None,
         };
         assert!(!s.idle());
         assert_eq!(s.preview(Hybrid, Some(0)).blockers.len(), 2);
@@ -360,6 +438,7 @@ mod tests {
             required: Action::Nothing,
             always_reboot: false,
             no_logind: false,
+            hotplug_type: Hotplug::None,
         };
         assert!(t.observe(Some(("a", &s))).is_none());
         s.pending = Some(Integrated);

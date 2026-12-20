@@ -112,6 +112,15 @@ fn transitions(v: &Value) -> Vec<String> {
             names(&s["supported"])
         ),
         format!(
+            "Configured dGPU hotplug · {}",
+            match s["hotplug_type"].as_str() {
+                Some("Std") => "PCI slot power",
+                Some("Asus") => "ASUS firmware",
+                Some("None") => "None",
+                _ => "Unavailable",
+            }
+        ),
+        format!(
             "Pending {} · Required {} · Graphical sessions {}",
             s["pending"].as_str().unwrap_or("none"),
             text(&s["required"]),

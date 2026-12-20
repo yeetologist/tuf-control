@@ -47,6 +47,8 @@ let
                     Path('/run/fixture/inspected').touch()
                     info = dict(version='0.10.1' if fault!='old' else '0.9.0')
                 elif request == {'command':'get_gpu_config','args':target}:
+                    if not sampled and fault=='hotplug-change':
+                        Path('/run/fixture/hotplug').write_text('1')
                     if not sampled and fault=='sleep-during-mode-check':
                         Path('/run/fixture/suspend-on-version').touch()
                     offset = 65 if sampled and fault == 'config' else 60
@@ -125,7 +127,9 @@ let
             return {'mux':5,'mismatch':5,'integrated':1}.get(state(),0)
         @method()
         def Config(self) -> '(ubbbbtu)':
-            return [{'mux':5,'integrated':1}.get(state(),0),False,False,False,False,180,2]
+            policy=Path('/run/fixture/hotplug')
+            hotplug=int(policy.read_text()) if policy.exists() else 2
+            return [{'mux':5,'integrated':1}.get(state(),0),False,False,False,False,180,hotplug]
         @method()
         def Supported(self) -> 'au':
             return [5] if state() == 'mux' else [0,1,5]
@@ -382,13 +386,26 @@ in pkgs.testers.runNixOSTest {
     terminal = "su -s /bin/sh operator -c '${pkgs.util-linux}/bin/script -qec \"tufctl gpu status\" /dev/null'"
     output=machine.succeed(terminal)
     assert 'restore the NVIDIA Vulkan ICD and start nvidia-powerd' in output and 'modprobe' in output,output
-    machine.succeed('echo hybrid >/run/fixture/state; test ! -e /run/fixture/unexpected')
+    assert 'Configured dGPU hotplug · None' in output and 're-enable the dGPU' not in output,output
+    for code,policy,label in [(0,'Std','PCI slot power'),(1,'Asus','ASUS firmware')]:
+        machine.succeed('echo '+str(code)+' >/run/fixture/hotplug')
+        status=run()
+        assert status['supergfxd']['hotplug_type']==policy,status
+        for preview in status['previews']:
+            assert (label in ' '.join(preview['warnings']))==(preview['target']!='Integrated'),preview
+        assert 'Configured dGPU hotplug · '+label in machine.succeed(terminal)
+    machine.succeed('rm /run/fixture/hotplug; echo hybrid >/run/fixture/state; test ! -e /run/fixture/unexpected')
     assert accepted()==0
     machine.fail(op('probe'))
     machine.fail(op('mode Integrated'))
     machine.fail(op('probe --apply'))
     machine.succeed('echo active >/run/fixture/sys/bus/pci/devices/0000:02:00.0/power/runtime_status')
-    machine.succeed('echo busy >/run/fixture/state')
+    machine.succeed('echo 3 >/run/fixture/hotplug')
+    invalid=run()
+    assert invalid['supergfxd'] is None and invalid['previews'] is None and not invalid['can_probe'],invalid
+    machine.fail(op('probe'))
+    assert accepted()==0
+    machine.succeed('rm /run/fixture/hotplug; echo busy >/run/fixture/state')
     s = run()
     assert s['supergfxd']['pending'] == 'Integrated' and s['supergfxd']['required'] == 'Logout',s
     machine.fail(op('probe'))

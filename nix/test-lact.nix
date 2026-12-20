@@ -104,6 +104,14 @@ in {
     machine.fail(op('audit'))
     machine.succeed('rm '+extra+'; systemctl daemon-reload')
     assert run()['can_audit'] and accepted()==0
+    for operation in ['curve','audit']:
+        machine.succeed('rm -f /run/fixture/clocks; echo hotplug-change >/run/fixture/lact-case')
+        result,output=machine.execute(op(operation)+' 2>&1')
+        assert result!=0 and 'graphics mode changed during inspection' in output,(operation,result)
+        machine.succeed('test ! -e /run/fixture/clocks && flock -n /run/tuf-control.lock true')
+        assert accepted()==0 and run()['supergfxd']['hotplug_type']=='Asus'
+        machine.succeed('rm /run/fixture/hotplug /run/fixture/lact-case')
+        assert run()['can_audit']
     machine.succeed('echo switch >/run/fixture/lact-case')
     assert 'graphics mode changed during inspection' in machine.fail(op('audit')+' 2>&1')
     machine.succeed('echo hybrid >/run/fixture/state; rm /run/fixture/lact-case; flock -n /run/tuf-control.lock true')

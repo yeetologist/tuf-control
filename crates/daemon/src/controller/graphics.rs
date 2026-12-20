@@ -6,7 +6,7 @@ use std::{
     os::unix::net::UnixStream,
     time::Duration,
 };
-use tuf_core::graphics::{Action, Mode, Switching};
+use tuf_core::graphics::{Action, Hotplug, Mode, Switching};
 use tuf_protocol::{Request, curve::UniqueValue};
 use zbus::{
     blocking::{Connection, Proxy, connection::Builder, fdo::DBusProxy},
@@ -63,7 +63,7 @@ fn switching(proxy: &Proxy<'_>) -> Option<Switching> {
         Action::Nothing,
     ]
     .get(usize::try_from(action).ok()?)?;
-    let (configured, _, _, always_reboot, no_logind, _, _): (
+    let (configured, _, _, always_reboot, no_logind, _, hotplug): (
         u32,
         bool,
         bool,
@@ -80,6 +80,12 @@ fn switching(proxy: &Proxy<'_>) -> Option<Switching> {
         required,
         always_reboot,
         no_logind,
+        hotplug_type: match hotplug {
+            0 => Hotplug::Std,
+            1 => Hotplug::Asus,
+            2 => Hotplug::None,
+            _ => return None,
+        },
     })
 }
 
