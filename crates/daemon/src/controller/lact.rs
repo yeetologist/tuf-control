@@ -371,6 +371,8 @@ fn evidence_only_reports_p0_bounds_and_redacted_preservation_domains() {
         json!({"min":0}),
         json!({"min":4,"max":3}),
         json!({"min":0,"max":i32::MAX}),
+        json!({"min":i64::from(i32::MAX) + 1,"max":100}),
+        json!({"min":-100,"max":i64::from(i32::MIN) - 1}),
     ] {
         table["gpu_offsets"]["0"] = invalid;
         assert_eq!(p0(&table), None);
