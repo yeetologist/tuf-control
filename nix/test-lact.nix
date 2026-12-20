@@ -83,7 +83,20 @@ in {
     assert accepted()==0
     machine.succeed('test ! -e /run/fixture/inspected && test ! -e /run/fixture/clocks && flock -n /run/tuf-control.lock true')
     machine.succeed('systemctl stop nvidia-powerd writer-gate')
-    assert run()['can_audit']
+    machine.succeed('echo positional-profiles >/run/fixture/lact-case')
+    invalid=run()
+    assert not invalid['can_audit'] and not invalid['can_read_curve']
+    for operation in ['curve','audit']:
+        machine.fail(op(operation))
+    machine.succeed('test ! -e /run/fixture/inspected')
+    for fault in ['positional-reply','mixed-reply']:
+        machine.succeed('echo '+fault+' >/run/fixture/lact-case')
+        for operation in ['curve','audit']:
+            error=machine.fail(op(operation)+' 2>&1')
+            assert 'invalid or incomplete LACT reply' in error and 'private-' not in error
+    machine.succeed('test -e /run/fixture/inspected && test ! -e /run/fixture/clocks && flock -n /run/tuf-control.lock true')
+    machine.succeed('rm /run/fixture/lact-case')
+    assert run()['can_audit'] and accepted()==0
     assert 'audit' not in run('curve')['vf_curve'] and accepted()==0
     extra='/run/systemd/system/lactd.service.d/extra.conf'
     machine.succeed('mkdir -p $(dirname '+extra+'); echo "[Service]" >'+extra+'; systemctl daemon-reload')

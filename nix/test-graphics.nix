@@ -88,7 +88,12 @@ let
                 else:
                     Path('/run/fixture/unexpected').touch()
                     break
+                if fault=='positional-profiles' and request['command']=='list_profiles':
+                    info=list(info.values())
                 reply = json.dumps(dict(status='ok',data=info))
+                if request['command']=='system_info':
+                    if fault=='positional-reply': reply=json.dumps(['ok',info])
+                    if fault=='mixed-reply': reply=json.dumps(dict(status='ok',data=info,error='private-error'))
                 if fault=='duplicate-setting':
                     reply=reply.replace('"0": 777','"0": null, "0": 777')
                 if fault=='duplicate-clock':

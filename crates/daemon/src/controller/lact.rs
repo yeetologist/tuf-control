@@ -16,7 +16,31 @@ use tuf_protocol::curve::UniqueValue;
 use tuf_protocol::session::{receive, send};
 use zbus::blocking::Connection;
 
+struct Object<T>(T);
+
+impl<'de, T: serde::Deserialize<'de>> serde::Deserialize<'de> for Object<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(input: D) -> std::result::Result<Self, D::Error> {
+        use serde::de::{MapAccess, Visitor, value::MapAccessDeserializer};
+        use std::{fmt, marker::PhantomData, result::Result};
+
+        struct Fields<T>(PhantomData<T>);
+        impl<'de, T: serde::Deserialize<'de>> Visitor<'de> for Fields<T> {
+            type Value = Object<T>;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a LACT object")
+            }
+
+            fn visit_map<M: MapAccess<'de>>(self, map: M) -> Result<Self::Value, M::Error> {
+                T::deserialize(MapAccessDeserializer::new(map)).map(Object)
+            }
+        }
+        input.deserialize_map(Fields(PhantomData))
+    }
+}
+
 #[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Reply<T> {
     status: String,
     data: T,
@@ -27,7 +51,7 @@ fn request_data<T: serde::de::DeserializeOwned>(
     request: &Value,
 ) -> Result<T> {
     send(socket, request)?;
-    let reply: Reply<T> = receive(socket, Duration::from_millis(500))
+    let Object(reply): Object<Reply<T>> = receive(socket, Duration::from_millis(500))
         .map_err(|_| Error::other("invalid or incomplete LACT reply"))?;
     if reply.status != "ok" {
         return Err(Error::other("LACT could not provide the requested data"));
@@ -41,10 +65,11 @@ fn ask(socket: &mut UnixStream, request: &Value) -> Result<Value> {
 }
 
 fn metadata(socket: &mut UnixStream) -> Result<Metadata> {
-    request_data(
+    let Object(profiles) = request_data(
         socket,
         &json!({"command":"list_profiles","args":{"include_state":false}}),
-    )
+    )?;
+    Ok(profiles)
 }
 
 pub(super) struct Session {
@@ -464,5 +489,36 @@ fn duplicate_lact_fields_are_rejected_before_comparison() -> Result<()> {
         let error = ask(&mut client, &request).unwrap_err();
         assert_eq!(error.to_string(), "invalid or incomplete LACT reply");
     }
+    Ok(())
+}
+
+#[test]
+fn lact_requires_an_unambiguous_reply_object() -> Result<()> {
+    use std::io::Write;
+    let request = json!({"command":"system_info"});
+    for reply in [
+        r#"["ok",{"version":"0.10.1"}]"#,
+        r#"{"status":"ok","data":{"version":"0.10.1"},"error":"private"}"#,
+        r#"{"status":"error","status":"ok","data":{}}"#,
+        r#"{"status":"ok","data":null,"data":{}}"#,
+    ] {
+        let (mut client, mut server) = UnixStream::pair()?;
+        writeln!(server, "{reply}")?;
+        let error = ask(&mut client, &request).unwrap_err();
+        assert_eq!(error.to_string(), "invalid or incomplete LACT reply");
+    }
+    Ok(())
+}
+
+#[test]
+fn lact_rejects_positional_profile_metadata() -> Result<()> {
+    use std::io::Write;
+    let (mut client, mut server) = UnixStream::pair()?;
+    writeln!(
+        server,
+        "{}",
+        json!({"status":"ok","data":[{}, {}, null, false, null]})
+    )?;
+    assert!(metadata(&mut client).is_err());
     Ok(())
 }
