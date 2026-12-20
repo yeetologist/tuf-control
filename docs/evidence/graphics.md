@@ -549,6 +549,14 @@ The pinned `nvml-wrapper` 0.13 `FanControlPolicy` has temperature-controlled and
 
 The graphics and memory domains remain independent. The private VM injects a reversed graphics range and an unknown policy for the second fan. The helper cannot supply those readings, while the memory zero remains visible as ambiguous. Unit tests additionally exercise partial and overflowing records at the comparison boundary, including shapes the normal helper does not emit.
 
+### P-state offset range warnings
+
+Agreement does not mean the offset fits the advertised range. In the private audit fixture, LACT and NVML both report graphics P0 at +777 MHz against identical −10 to +65 MHz bounds. Previously both comparisons said `agrees` without identifying this contradiction. The comparisons still report equality, but `tuf_core::vf::audit::coverage` also checks each P-state in each clock domain independently.
+
+For each `graphics_offsets` or `memory_offsets` entry, `outside_range.nvml` and `.lact` check each source's own reported offset against its own inclusive bounds. `config_vs_nvml` and `config_vs_lact` check the configured offset against each range separately. `true` means outside, `false` means within, and `null` means a required observation or setting is missing. These checks do not disclose the offsets, assume clamping, or establish hardware safety. LACT 0.10.1 `gpu_controller/nvidia.rs` can substitute `last_applied_offsets` for zero; NVML's `zero_ambiguous` warning is independent of range membership.
+
+The CLI and GPUI share `tuf_protocol::graphics::audit_rows`. The packaged `nix/test-lact.nix` checks JSON and the operator's terminal output for graphics P0 outside both ranges, LACT-only graphics P1 and a configured memory P0 outside NVML's range. Losing NVML graphics readback leaves LACT's own warning intact. This does not change ordinary curve inspection, passive status or the offline draft format.
+
 ### Exclusive session and recovery requirements (design only)
 
 The inspection compares observations, not an atomic generation. A change followed by a return to the same values between observations can be missed. LACT 0.10.1 has no suitable lease. In `handler.rs`, `hold_profile` changes automatic switching, selects a profile and stacks holds. Disconnect can trigger `release_profile`, reselect another profile or restore and save the snapshot. Neither operation excludes other writers. `edit_gpu_config` uses `unwrap_or_default` for an absent entry; `wait_config_confirm` reopens the **then-current** GPU map and inserts the saved object on timeout or revert. Even a successful revert can therefore populate a different profile or create an entry that was previously absent. Do not use holds or shared confirmation as a substitute for a transaction.
