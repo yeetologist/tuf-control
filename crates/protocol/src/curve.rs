@@ -91,6 +91,26 @@ fn offline_round_trip_is_redacted_and_rejects_inconsistent_evidence() {
 }
 
 #[test]
+fn v1_and_v2_exports_are_stable_and_reject_unknown_formats() {
+    let point = json!({"index":8,"voltage_mv":890,"frequency_mhz":1980,"base_voltage_mv":885,"base_frequency_mhz":1930,"offset_mhz":65});
+    let v1 = json!({"format":"tuf-vf-draft-v1","writable":false,"points":[{"index":8,"reported":point,"configured":null,"comparison":"no_setting"}],"changes":[]});
+    let draft = decode(&v1).expect("valid v1 fixture");
+    assert_eq!(export(&draft), v1);
+    let mut v2 = export(&draft);
+    v2["format"] = json!("tuf-vf-draft-v2");
+    v2["evidence"] = json!({"graphics_p0":null,"exposures":[]});
+    assert_eq!(decode(&v2).map(|d| export(&d)), Some(v2.clone()));
+    for format in ["tuf-vf-draft-v0", "tuf-vf-draft-v3", "v2"] {
+        let mut invalid = v2.clone();
+        invalid["format"] = json!(format);
+        assert!(decode(&invalid).is_none(), "{format}");
+    }
+    let mut invalid = v2;
+    invalid["writable"] = json!(true);
+    assert!(decode(&invalid).is_none());
+}
+
+#[test]
 fn limits_survive_draft_edits_but_never_grant_ownership() {
     use tuf_core::vf::draft::Edit;
     let point = json!({"index":8,"voltage_mv":890,"frequency_mhz":1980,"base_voltage_mv":885,"base_frequency_mhz":1930,"offset_mhz":65});
