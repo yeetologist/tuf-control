@@ -71,6 +71,11 @@ in {
         machine.succeed('echo '+fault+' >/run/fixture/lact-case')
         assert 'invalid LACT P-state offsets' in machine.fail(op('audit')+' 2>&1')
         assert accepted()==0
+    for fault in ['duplicate-setting','duplicate-clock','duplicate-hook']:
+        machine.succeed('echo '+fault+' >/run/fixture/lact-case')
+        error=machine.fail(op('audit')+' 2>&1')
+        assert 'invalid or incomplete LACT reply' in error and 'private-' not in error,error
+        assert accepted()==0
     for fault in ['profile','priority','rule','hook','sleep','permissions']:
         machine.succeed('echo '+fault+' >/run/fixture/lact-case')
         machine.fail(op('audit'))

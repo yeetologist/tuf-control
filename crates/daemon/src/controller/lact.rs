@@ -12,6 +12,7 @@ use std::{
 };
 use tuf_core::vf::review::{Evidence, Exposure, Limits};
 use tuf_hardware::graphics::lact_identity;
+use tuf_protocol::curve::UniqueValue;
 use tuf_protocol::session::{receive, send};
 use zbus::blocking::Connection;
 
@@ -21,7 +22,10 @@ struct Reply<T> {
     data: T,
 }
 
-fn ask<T: serde::de::DeserializeOwned>(socket: &mut UnixStream, request: &Value) -> Result<T> {
+fn request_data<T: serde::de::DeserializeOwned>(
+    socket: &mut UnixStream,
+    request: &Value,
+) -> Result<T> {
     send(socket, request)?;
     let reply: Reply<T> = receive(socket, Duration::from_millis(500))
         .map_err(|_| Error::other("invalid or incomplete LACT reply"))?;
@@ -31,8 +35,13 @@ fn ask<T: serde::de::DeserializeOwned>(socket: &mut UnixStream, request: &Value)
     Ok(reply.data)
 }
 
+fn ask(socket: &mut UnixStream, request: &Value) -> Result<Value> {
+    let UniqueValue(data) = request_data(socket, request)?;
+    Ok(data)
+}
+
 fn metadata(socket: &mut UnixStream) -> Result<Metadata> {
-    ask(
+    request_data(
         socket,
         &json!({"command":"list_profiles","args":{"include_state":false}}),
     )
@@ -253,7 +262,7 @@ impl Session {
             return Err(Error::other("NVIDIA adapter changed"));
         }
         let socket = &mut self.socket;
-        if ask::<Value>(socket, &json!({"command":"system_info"}))?["version"] != "0.10.1" {
+        if ask(socket, &json!({"command":"system_info"}))?["version"] != "0.10.1" {
             return Err(Error::other("requires LACT 0.10.1"));
         }
         let stable = |socket: &mut UnixStream| -> Result<()> {
@@ -266,10 +275,10 @@ impl Session {
             Ok(())
         };
         let config = json!({"command":"get_gpu_config","args":{"id":identity.0}});
-        let before = ask::<Value>(socket, &config)?;
+        let before = ask(socket, &config)?;
         stable(socket)?;
         let request = json!({"command":"device_clocks_info","args":{"id":identity.0}});
-        let clocks = ask::<Value>(socket, &request)?;
+        let clocks = ask(socket, &request)?;
         let mut result = compare(&before, &clocks)?;
         let table = &clocks["table"]["value"];
         result["evidence"] = json!(evidence(&before, table, &self.profiles, services));
@@ -286,13 +295,13 @@ impl Session {
                 return Err(Error::other("NVML audit target differs from LACT"));
             }
             stable(socket)?;
-            if ask::<Value>(socket, &request)?["table"] != clocks["table"] {
+            if ask(socket, &request)?["table"] != clocks["table"] {
                 return Err(Error::other("LACT clocks changed during audit"));
             }
             result["audit"] = tuf_core::vf::audit::coverage(&before, table, &data["settings"]);
             result["audit"]["private_transport"] = json!(true);
         }
-        if ask::<Value>(socket, &config)? != before {
+        if ask(socket, &config)? != before {
             return Err(Error::other(
                 "LACT GPU configuration changed during inspection",
             ));
@@ -433,4 +442,21 @@ fn audit_never_discards_invalid_offset_entries_as_absent() {
             assert!(!valid_offsets(&setting, &json!({key:bad})), "{bad}");
         }
     }
+}
+
+#[test]
+fn duplicate_lact_fields_are_rejected_before_comparison() -> Result<()> {
+    use std::io::Write;
+    let request = json!({"command":"get_gpu_config","args":{"id":"fixture"}});
+    for data in [
+        r#"{"mem_clock_offsets":{"0":null,"0":777}}"#,
+        r#"{"nvidia_gpu_vf_curve":{"7":null,"\u0037":{"clockspeed_offset":60}}}"#,
+        r#"{"private-setting":"private-content","private-setting":null}"#,
+    ] {
+        let (mut client, mut server) = UnixStream::pair()?;
+        writeln!(server, "{{\"status\":\"ok\",\"data\":{data}}}")?;
+        let error = ask(&mut client, &request).unwrap_err();
+        assert_eq!(error.to_string(), "invalid or incomplete LACT reply");
+    }
+    Ok(())
 }

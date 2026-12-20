@@ -4,6 +4,7 @@ use serde::{
 };
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, fmt};
+use tuf_protocol::curve::UniqueValue;
 
 type Entries = Vec<(String, Value)>;
 
@@ -28,7 +29,7 @@ fn ordered<'de, D: Deserializer<'de>>(input: D) -> Result<Entries, D::Error> {
                 {
                     return Err(M::Error::custom("invalid or repeated LACT profile"));
                 }
-                entries.push((name, map.next_value()?));
+                entries.push((name, map.next_value::<UniqueValue>()?.0));
             }
             Ok(entries)
         }
@@ -105,6 +106,8 @@ mod tests {
     fn reject_duplicate_names_and_inconsistent_profile_metadata() {
         for invalid in [
             SAMPLE.replace(r#""A":"#, r#""Z":"#),
+            SAMPLE.replace(r#""name":"#, r#""name":"other","name":"#),
+            SAMPLE.replace(r#""activated":"#, r#""activated":null,"activated":"#),
             SAMPLE.replace(r#""watcher_state":null"#, r#""unexpected":true"#),
             SAMPLE.replace(r#""watcher_state":null"#, r#""watcher_state":{}"#),
             SAMPLE.replace(

@@ -76,7 +76,14 @@ let
                 else:
                     Path('/run/fixture/unexpected').touch()
                     break
-                conn.sendall((json.dumps(dict(status='ok',data=info))+'\n').encode())
+                reply = json.dumps(dict(status='ok',data=info))
+                if fault=='duplicate-setting':
+                    reply=reply.replace('"0": 777','"0": null, "0": 777')
+                if fault=='duplicate-clock':
+                    reply=reply.replace('"freq_offset": 60','"freq_offset": -99, "freq_offset": 60')
+                if fault=='duplicate-hook' and sampled:
+                    reply=reply.replace('"activated":','"activated": "private-other", "activated":')
+                conn.sendall((reply+'\n').encode())
   '';
   backend = pkgs.writeText "graphics-fixture.py" ''
     import asyncio
@@ -266,7 +273,7 @@ in pkgs.testers.runNixOSTest {
     machine.succeed('test ! -e /run/fixture/inspected && echo old >/run/fixture/lact-case')
     machine.fail(op('curve'))
     machine.succeed('test -e /run/fixture/inspected && test ! -e /run/fixture/clocks')
-    for fault in ['profile','priority','config','materialized','dropped','added','empty','switch','sleep']:
+    for fault in ['profile','priority','config','materialized','dropped','added','empty','switch','sleep','duplicate-setting','duplicate-clock','duplicate-hook']:
         machine.succeed('echo '+fault+' >/run/fixture/lact-case')
         machine.fail(op('curve'))
         machine.succeed('echo active >'+gpu+'/power/runtime_status; echo hybrid >/run/fixture/state')
