@@ -249,7 +249,17 @@ fn check_telemetry(v: &serde_json::Value) -> Result<()> {
         return Err(Error::other("missing NVIDIA driver limit field"));
     }
     match v["hardware_or_thermal_slowdown"].as_bool() {
-        Some(false) => Ok(()),
+        Some(false)
+            if v.get("unrecognized_throttle_mask")
+                .is_some_and(serde_json::Value::is_null)
+                && v.get("throttle_query_error")
+                    .is_some_and(serde_json::Value::is_null)
+                && v["throttle_reasons"]
+                    .as_str()
+                    .is_some_and(|flags| !flags.trim().is_empty()) =>
+        {
+            Ok(())
+        }
         Some(true) => {
             let flags = v["throttle_reasons"]
                 .as_str()
@@ -258,7 +268,7 @@ fn check_telemetry(v: &serde_json::Value) -> Result<()> {
                 "NVIDIA hardware throttling or thermal slowdown: {flags}"
             )))
         }
-        None => {
+        Some(false) | None => {
             if let Some(bits) = v["unrecognized_throttle_mask"].as_u64() {
                 return Err(Error::other(format!(
                     "unrecognized NVML clock event mask {bits:#x}"
@@ -343,4 +353,32 @@ pub(super) fn context(
         ));
     }
     Ok(p)
+}
+
+#[test]
+fn a_clear_slowdown_flag_requires_complete_clock_event_evidence() {
+    use serde_json::{Value, json};
+    let clean = json!({
+        "driver_limit_mw":null,
+        "hardware_or_thermal_slowdown":false,
+        "unrecognized_throttle_mask":null,
+        "throttle_query_error":null,
+        "throttle_reasons":"ThrottleReasons(GPU_IDLE)"
+    });
+    assert!(check_telemetry(&clean).is_ok());
+    for (field, bad) in [
+        ("unrecognized_throttle_mask", json!(1_u64 << 40)),
+        ("unrecognized_throttle_mask", json!("unknown")),
+        ("throttle_query_error", json!("Not Supported")),
+        ("throttle_query_error", json!(false)),
+        ("throttle_reasons", Value::Null),
+        ("throttle_reasons", json!("")),
+        ("throttle_reasons", json!("  ")),
+    ] {
+        let mut sample = clean.clone();
+        sample[field] = bad;
+        assert!(check_telemetry(&sample).is_err(), "{field}");
+        sample.as_object_mut().unwrap().remove(field);
+        assert!(check_telemetry(&sample).is_err(), "missing {field}");
+    }
 }
