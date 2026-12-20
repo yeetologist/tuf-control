@@ -101,7 +101,7 @@ pub struct Assessment {
     pub proposal: BTreeSet<Finding>,
 }
 
-fn check_offset(base: u16, offset: i32, limits: Option<Limits>) -> BTreeSet<Finding> {
+fn offset_findings(offset: i32, limits: Option<Limits>) -> BTreeSet<Finding> {
     let mut issues = BTreeSet::new();
     if offset.checked_mul(1000).is_none() {
         issues.insert(Finding::KhzOverflow);
@@ -111,6 +111,11 @@ fn check_offset(base: u16, offset: i32, limits: Option<Limits>) -> BTreeSet<Find
     {
         issues.insert(Finding::OutsideP0);
     }
+    issues
+}
+
+fn check_offset(base: u16, offset: i32, limits: Option<Limits>) -> BTreeSet<Finding> {
+    let mut issues = offset_findings(offset, limits);
     if base == 0 {
         issues.insert(Finding::MissingBase);
     } else if let Some(range) = limits {
@@ -128,6 +133,12 @@ fn baseline(row: &Row, limits: Option<Limits>) -> BTreeSet<Finding> {
     let mut findings = BTreeSet::new();
     let Some(p) = &row.reported else {
         findings.insert(Finding::MissingPoint);
+        if let Some(c) = &row.configured {
+            findings.extend(offset_findings(c.offset_mhz, limits));
+            if c.voltage_mv.is_none() {
+                findings.insert(Finding::MissingAnchor);
+            }
+        }
         return findings;
     };
     if p.base_frequency_mhz == 0 {

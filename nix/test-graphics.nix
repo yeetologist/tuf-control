@@ -317,7 +317,9 @@ in pkgs.testers.runNixOSTest {
     assert report['offline'] and not any(report[k] for k in ('writable','rollback_verified','exclusive_owner_verified'))
     a,b,c=report['points']
     assert a['baseline']==original['baseline'] and a['proposed_offset_mhz']==45 and 'base_discrepancy' in a['proposal'],a
-    assert b['baseline']==['missing_point'] and b['proposed_offset_mhz']==-50 and not b['changed'],b
+    assert b['baseline']==['missing_point','missing_anchor','outside_p0'],b
+    assert b['reported_offset_mhz'] is None and b['original_offset_mhz']==b['proposed_offset_mhz']==-50,b
+    assert not b['changed'] and not b['proposal'],b
     assert c['original_offset_mhz'] is None and c['proposed_offset_mhz']==-15 and 'outside_p0' in c['proposal'],c
     machine.fail(op('review /tmp/draft.json --apply'))
     assert run('draft /tmp/draft.json 7 12 flatten 7')['changes'][1]['delta_mhz']==-85

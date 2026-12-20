@@ -139,3 +139,39 @@ fn baseline_checks_unedited_points_without_manufacturing_offsets() {
     assert!(draft.undo());
     assert_eq!(draft.review()[0].baseline, review[0].baseline);
 }
+
+#[test]
+fn configured_only_rows_keep_findings_that_do_not_require_readback() {
+    let row = |voltage_mv, offset_mhz| Row {
+        index: 9,
+        reported: None,
+        configured: Some(Setting {
+            voltage_mv,
+            offset_mhz,
+        }),
+        comparison: crate::vf::Comparison::MissingPoint,
+    };
+    let sparse = row(None, -101);
+    assert_eq!(
+        baseline(&sparse, Some(P0)),
+        BTreeSet::from([
+            Finding::MissingPoint,
+            Finding::MissingAnchor,
+            Finding::OutsideP0,
+        ])
+    );
+    assert_eq!(
+        baseline(&sparse, None),
+        BTreeSet::from([Finding::MissingPoint, Finding::MissingAnchor,])
+    );
+    for offset in [i32::MIN, i32::MAX] {
+        assert_eq!(
+            baseline(&row(Some(865), offset), None),
+            BTreeSet::from([Finding::MissingPoint, Finding::KhzOverflow,])
+        );
+    }
+    assert_eq!(
+        baseline(&row(Some(865), 0), Some(P0)),
+        BTreeSet::from([Finding::MissingPoint])
+    );
+}
