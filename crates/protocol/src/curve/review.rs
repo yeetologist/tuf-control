@@ -68,18 +68,24 @@ pub fn summary(draft: &Draft) -> Vec<String> {
     ]
 }
 
+fn offset_label(offset: i32, voltage: Option<u16>) -> String {
+    match voltage {
+        Some(mv) => format!("{offset:+} MHz @ {mv} mV"),
+        None => format!("{offset:+} MHz @ unspecified voltage"),
+    }
+}
+
 fn line(row: &Assessment) -> String {
-    let before = row
-        .original_offset_mhz
-        .map_or_else(|| "unset".to_owned(), |n| format!("{n:+} MHz"));
-    let voltage = row
-        .reported_voltage_mv
-        .map_or_else(|| "—".to_owned(), |mv| format!("{mv} mV"));
-    let reported = row
-        .reported_offset_mhz
-        .map_or_else(|| "unavailable".to_owned(), |n| format!("{n:+} MHz"));
+    let before = row.original_offset_mhz.map_or_else(
+        || "unset".to_owned(),
+        |n| offset_label(n, row.configured_voltage_mv),
+    );
+    let reported = row.reported_offset_mhz.map_or_else(
+        || "unavailable".to_owned(),
+        |n| offset_label(n, row.reported_voltage_mv),
+    );
     let mut parts = vec![format!(
-        "#{}   {voltage} · Reported {reported} · Config {before}",
+        "#{}   Reported {reported} · Config {before}",
         row.index
     )];
     if row.changed

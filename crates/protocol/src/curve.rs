@@ -108,7 +108,7 @@ fn offline_round_trip_is_redacted_and_rejects_inconsistent_evidence() {
     let sample = json!({"lact":{"names":["private"]},"writable":false,"vf_curve":{"source":"LACT 0.10.1","writable":false,"points":[{"index":8,"reported":point,"configured":null,"comparison":"no_setting"}]}});
     let mut d = decode(&sample).unwrap();
     let review = review::lines(&d).join("\n");
-    assert!(review.contains("Reported +65 MHz · Config unset"));
+    assert!(review.contains("Reported +65 MHz @ 890 mV · Config unset"));
     assert!(review.contains("offset differs from frequency minus base"));
     assert_eq!(d.edit(8, 8, Edit::Shift(-50)), Some(true));
     let saved = export(&d);
@@ -230,4 +230,24 @@ fn draft_open_rejects_replacement_after_metadata_check() -> std::io::Result<()> 
     symlink(&saved, &path)?;
     assert!(read_draft(&path, &saved.metadata()?).is_none());
     fs::remove_dir_all(dir)
+}
+
+#[test]
+fn review_pairs_offsets_with_their_own_voltage_anchors() {
+    let sample = json!({"format":"tuf-vf-draft-v1","writable":false,"changes":[{"index":8,"delta_mhz":-15}],"points":[
+        {"index":8,"reported":{"index":8,"voltage_mv":890,"frequency_mhz":1980,"base_voltage_mv":885,"base_frequency_mhz":1930,"offset_mhz":65},
+         "configured":{"voltage_mv":880,"offset_mhz":60},"comparison":"voltage_changed"},
+        {"index":9,"reported":null,"configured":{"voltage_mv":900,"offset_mhz":-50},"comparison":"missing_point"},
+        {"index":10,"reported":null,"configured":{"voltage_mv":null,"offset_mhz":0},"comparison":"missing_point"}
+    ]});
+    let draft = decode(&sample).unwrap();
+    let text = review::lines(&draft).join("\n");
+    for label in [
+        "#8   Reported +65 MHz @ 890 mV · Config +60 MHz @ 880 mV · Draft +50 MHz",
+        "#9   Reported unavailable · Config -50 MHz @ 900 mV",
+        "#10   Reported unavailable · Config +0 MHz @ unspecified voltage",
+    ] {
+        assert!(text.contains(label), "{text}");
+    }
+    assert_eq!(export(&draft), sample);
 }
