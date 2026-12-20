@@ -158,8 +158,12 @@ in {
     assert restored()['reason']=='power service job pending'
     release_writer()
     trial('trial --apply')
-    machine.succeed('systemd-run --unit=tuf-clean-shutdown --remain-after-exit --service-type=oneshot /run/current-system/sw/bin/true; tuf-controld power-event')
-    assert restored()['reason']=='competing power service'
+    machine.succeed('systemctl kill --kill-whom=main --signal=STOP tuf-controld.service')
+    machine.succeed('systemd-run --unit=tuf-clean-shutdown --remain-after-exit --service-type=oneshot /run/current-system/sw/bin/true')
+    machine.succeed('systemctl is-active tuf-clean-shutdown && test "$(systemctl show -P SubState tuf-clean-shutdown)" = exited')
+    machine.succeed('systemctl kill --kill-whom=main --signal=CONT tuf-controld.service && tuf-controld power-event')
+    active_conflict=restored()
+    assert active_conflict['reason']=='competing power service',active_conflict
     machine.succeed('systemctl is-active tuf-clean-shutdown && systemctl stop tuf-clean-shutdown')
     for file,value,reset in [(ac,0,1),(temp,86000,53000)]:
         trial('trial --apply')
