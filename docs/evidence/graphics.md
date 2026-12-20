@@ -539,6 +539,12 @@ An early queued writer already prevented the private helper connection, but the 
 
 In `nix/test-lact.nix`, a writer queued on the first configuration read now prevents both curve and audit clock requests, with zero helper connections. A second fault changes the mode during the profile check after NVML. The audit reaches the helper once but does not request a second clock table. Both cases release the lock and recover eligibility after fixture cleanup. These are synthetic request counts, not proof of physical power behavior or a guarantee against changes between checks.
 
+### Adapter activity after mode checks
+
+The adapter activity check used to precede the systemd and supergfxd queries. The synthetic supergfxd fixture suspended the adapter during its `Version` call while returning unchanged mode information. The controller rejected the result but still sent a clock request. `Session::curve` now completes the service and mode checks before its `lact_identity` check, including before either clock request and private NVML access. This rechecks the active GPU, PCI/subsystem target and sysfs inode after those D-Bus calls.
+
+`nix/test-lact.nix` verifies that both explicit requests fail with the synthetic device suspended, no clock marker, no helper connections and the transaction lock free. Eligibility returns after the fixture restores the active state. This narrows an observation window; it cannot prevent suspension immediately after a check, establish exclusive ownership or verify physical no-wake behavior.
+
 ### Baseline and offset validation
 
 The example at index 0 reports 1480 MHz with a 1425 MHz base and a +60 MHz offset. The configured +60 MHz matches the reported offset, but the frequency difference is only 55 MHz. Previously `gpu review` showed no warning until an edit. Both clients now show `base_discrepancy` before editing, retain it across edits and undo, and display the reported offset separately. A zero base gives `missing_base` rather than a computed discrepancy. No offset is inferred or rewritten.
