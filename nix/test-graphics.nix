@@ -47,6 +47,9 @@ let
                     info = dict(nvidia_gpu_vf_curve={'7':dict(voltage=865,clockspeed_offset=offset),'9':dict(clockspeed_offset=-50)},private='private-setting',mem_clock_offsets={'0':777},power_mizer_mode='Auto')
                     if fault=='invalid-scalars': info.update(power_mizer_mode='private-mode',nvidia_thermal_options=None,power_cap=1e30)
                     if fault=='matching-scalars': info.update(power_mizer_mode='Adaptive',nvidia_thermal_options=dict(target_temperature=85),power_cap=95.0)
+                    if sampled and fault=='queue-writer':
+                        import subprocess
+                        subprocess.run(['${pkgs.systemd}/bin/systemctl','start','--no-block','writer-gate','nvidia-powerd'],check=True)
                     if sampled and fault in ('restart-writer','reload-writer'):
                         import subprocess
                         subprocess.run(['${pkgs.systemd}/bin/systemctl',fault.split('-')[0],'nvidia-powerd.service'],check=True)
@@ -205,6 +208,7 @@ in pkgs.testers.runNixOSTest {
       <busconfig><policy user="root"><allow own="org.supergfxctl.Daemon"/><allow own="nvidia.powerd.server"/><allow send_destination="org.supergfxctl.Daemon"/></policy></busconfig>
     '') ];
     systemd.services.fixture = {
+      after = lib.optional private "nvidia-powerd.service";
       serviceConfig = { Type = "oneshot"; RemainAfterExit = true; };
       script = ''
         d=/run/fixture/sys

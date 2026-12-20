@@ -187,10 +187,22 @@ in {
     assert graphics['outside_range']==dict(nvml=None,lact=True,config_vs_nvml=None,config_vs_lact=None),graphics
     assert partial['memory_offsets']['0']['readback']=='zero_ambiguous',partial
     assert not any(partial[k] for k in ('writable','exclusive_owner_verified','rollback_verified')),partial
-    machine.succeed('rm /run/fixture/partial-readback; systemctl stop nvidia-powerd lactd')
+
+    machine.succeed('rm /run/fixture/partial-readback; systemctl stop nvidia-powerd')
+    for operation in ['curve','audit']:
+        before=run()
+        assert before['services']['nvidia-powerd.service']=='inactive' and before['can_audit'],before
+        machine.succeed('echo queue-writer >/run/fixture/lact-case')
+        error=machine.fail(op(operation)+' 2>&1')
+        assert 'graphics service state changed during inspection' in error,error
+        after=run()
+        assert after['services']==before['services'] and after['graphics_service_job_pending'] is True,after
+        machine.succeed('flock -n /run/tuf-control.lock true && rm /run/fixture/lact-case && systemctl stop nvidia-powerd writer-gate')
+    assert run()['can_audit']
+    machine.succeed('systemctl stop lactd')
     assert not run()['can_audit']
     machine.fail(op('audit'))
     machine.fail('systemctl is-active lactd')
-    assert accepted()==12
+    assert accepted()==13
   '';
 }
