@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 use tuf_core::graphics::{Action, Mode, Switching};
-use tuf_protocol::Request;
+use tuf_protocol::{Request, curve::UniqueValue};
 use zbus::{
     blocking::{Connection, Proxy, connection::Builder, fdo::DBusProxy},
     names::BusName,
@@ -221,11 +221,7 @@ pub(super) fn sample(path: &std::path::Path, address: &str) -> Result<Value> {
     helper(path, address, false)
 }
 pub(super) fn audit_sample(path: &std::path::Path, address: &str) -> Result<Value> {
-    let data = helper(path, address, true)?;
-    if !data["settings"].is_object() {
-        return Err(Error::other("missing recovery settings sample"));
-    }
-    Ok(data)
+    helper(path, address, true)
 }
 fn helper(path: &std::path::Path, address: &str, audit: bool) -> Result<Value> {
     use rustix::net::{self, AddressFamily, SocketAddrUnix, SocketFlags, SocketType};
@@ -247,12 +243,28 @@ fn helper(path: &std::path::Path, address: &str, audit: bool) -> Result<Value> {
     }
     socket.write_all(address.as_bytes())?;
     socket.shutdown(std::net::Shutdown::Write)?;
-    let data: Value = tuf_protocol::session::receive(&mut socket, Duration::from_secs(6))?;
-    if let Some(error) = data["error"].as_str() {
-        return Err(Error::other(error.to_owned()));
+    read_sample(&mut socket, address, audit)
+}
+
+fn read_sample(socket: &mut UnixStream, address: &str, audit: bool) -> Result<Value> {
+    let invalid = || Error::other("invalid NVML helper reply");
+    let UniqueValue(data) = tuf_protocol::session::receive(socket, Duration::from_secs(6))?;
+    let fields = data.as_object().ok_or_else(invalid)?;
+    if let Some(error) = fields.get("error") {
+        if fields.len() != 1 {
+            return Err(invalid());
+        }
+        return Err(Error::other(error.as_str().ok_or_else(invalid)?.to_owned()));
     }
     if data["address"] != address {
         return Err(Error::other("NVML returned a different device"));
+    }
+    if audit {
+        if fields.len() != 3 || !data["lact_target"].is_string() || !data["settings"].is_object() {
+            return Err(Error::other("missing recovery settings sample"));
+        }
+    } else if fields.contains_key("lact_target") || fields.contains_key("settings") {
+        return Err(invalid());
     }
     Ok(data)
 }
@@ -406,5 +418,63 @@ impl Controller {
             }
         }
         Ok(v)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ADDRESS: &str = "0000:02:00.0";
+
+    fn reply(fields: &str, audit: bool) -> Result<Value> {
+        let (mut client, mut server) = UnixStream::pair()?;
+        writeln!(server, r#"{{{fields},"address":"{ADDRESS}"}}"#)?;
+        read_sample(&mut client, ADDRESS, audit)
+    }
+
+    #[test]
+    fn nvml_probe_rejects_private_or_ambiguous_replies() {
+        for fields in [
+            r#""settings":{"power_limit_mw":95000},"lact_target":"private-id""#,
+            r#""lact_target":"private-id""#,
+            r#""settings":null"#,
+            r#""address":"0000:0b:00.0""#,
+            r#""hardware_or_thermal_slowdown":true,"hardware_or_thermal_slowdown":false"#,
+            r#""temperature_c":99,"temperature_c":50"#,
+            r#""error":null,"draw_mw":10000"#,
+        ] {
+            assert!(reply(fields, false).is_err(), "{fields}");
+        }
+    }
+
+    #[test]
+    fn nvml_audit_rejects_ambiguous_settings() {
+        let fields = r#""lact_target":"private-id","settings":{"offsets":{"0":{"graphics":{"current":120,"current":0}}}}"#;
+        let error = reply(fields, true).unwrap_err();
+        assert!(!error.to_string().contains("private-id"));
+        assert!(reply(r#""temperature_c":50"#, true).is_err());
+        assert!(
+            reply(
+                r#""settings":{},"lact_target":"private-id","draw_mw":10000"#,
+                true
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn nvml_readers_keep_valid_samples_and_helper_failures_distinct() -> Result<()> {
+        assert_eq!(reply(r#""temperature_c":50"#, false)?["temperature_c"], 50);
+        let audit = reply(
+            r#""lact_target":"private-id","settings":{"offsets":null}"#,
+            true,
+        )?;
+        assert_eq!(audit["settings"], json!({"offsets":null}));
+        let (mut client, mut server) = UnixStream::pair()?;
+        server.write_all(b"{\"error\":\"NVML identity mismatch\"}\n")?;
+        let error = read_sample(&mut client, ADDRESS, true).unwrap_err();
+        assert_eq!(error.to_string(), "NVML identity mismatch");
+        Ok(())
     }
 }
