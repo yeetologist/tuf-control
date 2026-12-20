@@ -79,7 +79,7 @@ in {
   systemd.services.tuf-restore = {
     description = "Restore TUF workload policy";
     wantedBy = [ "multi-user.target" "suspend.target" "hibernate.target" "hybrid-sleep.target" "suspend-then-hibernate.target" ];
-    after = [ "asusd.service" "lactd.service" "systemd-suspend.service" "systemd-hibernate.service" "systemd-hybrid-sleep.service" "systemd-suspend-then-hibernate.service" "tuf-clean-shutdown.service" ];
+    after = [ "multi-user.target" "asusd.service" "lactd.service" "systemd-suspend.service" "systemd-hibernate.service" "systemd-hybrid-sleep.service" "systemd-suspend-then-hibernate.service" "tuf-clean-shutdown.service" ];
 
     serviceConfig = sandbox // {
       Type = "oneshot";
