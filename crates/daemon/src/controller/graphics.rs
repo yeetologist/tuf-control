@@ -118,16 +118,22 @@ type Unit = (
     OwnedObjectPath,
 );
 #[derive(PartialEq, Eq)]
+struct ServiceIdentity {
+    invocation: [u8; 16],
+    main_pid: u32,
+}
+
+#[derive(PartialEq, Eq)]
 struct Services {
     states: Value,
-    invocations: HashMap<String, [u8; 16]>,
+    identities: HashMap<String, ServiceIdentity>,
 }
 
 fn services(c: &Connection, pin: bool) -> Option<Services> {
     let mut names = UNITS.to_vec();
     names.push("tuf-powerd@*.service");
     let mut states = json!({});
-    let mut invocations = HashMap::new();
+    let mut identities = HashMap::new();
     for unit in list_units(c, &names)? {
         if pin && unit.3 == "active" {
             let props = Proxy::new(
@@ -144,7 +150,23 @@ fn services(c: &Connection, pin: bool) -> Option<Services> {
             if bytes == [0; 16] {
                 return None;
             }
-            invocations.insert(unit.0.clone(), bytes);
+            let pid: OwnedValue = props
+                .call("Get", &("org.freedesktop.systemd1.Service", "MainPID"))
+                .ok()?;
+            let main_pid = u32::try_from(pid).ok()?;
+            if !matches!(
+                (unit.4.as_str(), main_pid),
+                ("running", 2..) | ("exited", 0)
+            ) {
+                return None;
+            }
+            identities.insert(
+                unit.0.clone(),
+                ServiceIdentity {
+                    invocation: bytes,
+                    main_pid,
+                },
+            );
         }
         states[unit.0] = json!(unit.3);
     }
@@ -153,10 +175,7 @@ fn services(c: &Connection, pin: bool) -> Option<Services> {
             states[key] = json!("not_loaded");
         }
     }
-    Some(Services {
-        states,
-        invocations,
-    })
+    Some(Services { states, identities })
 }
 
 fn list_units(c: &Connection, names: &[&str]) -> Option<Vec<Unit>> {

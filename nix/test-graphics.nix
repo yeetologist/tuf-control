@@ -47,9 +47,9 @@ let
                     info = dict(nvidia_gpu_vf_curve={'7':dict(voltage=865,clockspeed_offset=offset),'9':dict(clockspeed_offset=-50)},private='private-setting',mem_clock_offsets={'0':777},power_mizer_mode='Auto')
                     if fault=='invalid-scalars': info.update(power_mizer_mode='private-mode',nvidia_thermal_options=None,power_cap=1e30)
                     if fault=='matching-scalars': info.update(power_mizer_mode='Adaptive',nvidia_thermal_options=dict(target_temperature=85),power_cap=95.0)
-                    if sampled and fault=='restart-writer':
+                    if sampled and fault in ('restart-writer','reload-writer'):
                         import subprocess
-                        subprocess.run(['${pkgs.systemd}/bin/systemctl','restart','nvidia-powerd.service'],check=True)
+                        subprocess.run(['${pkgs.systemd}/bin/systemctl',fault.split('-')[0],'nvidia-powerd.service'],check=True)
                     if fault=='bad-state': info['mem_clock_offsets']['16']=0
                     if fault=='null-offset': info['mem_clock_offsets']['0']=None
                     if fault=='absent': info=None
@@ -175,8 +175,16 @@ in pkgs.testers.runNixOSTest {
     users.users.outsider.isNormalUser = true;
     services.tuf-control = { enable = true; mode = if legacy then "legacy" else "managed"; takeOwnership = legacy; privateLactAudit = private; lactCurve = !trial; nvmlProbe = !handoff || config.isSpecialisation; nativeCooling = trial; dynamicBoostTrial = trial && (!handoff || config.isSpecialisation); users = [ "operator" ]; inherit package; };
     specialisation.tuf-managed.configuration = lib.mkIf (handoff && !config.isSpecialisation) {};
+    systemd.services.asus-shutdown = lib.mkIf private {
+      serviceConfig = { Type = "oneshot"; RemainAfterExit = true; ExecStart = "${pkgs.coreutils}/bin/true"; };
+    };
     systemd.services.nvidia-powerd = if private then {
       serviceConfig.ExecStart = "${pkgs.coreutils}/bin/sleep infinity";
+      serviceConfig.NotifyAccess = "all";
+      serviceConfig.ExecReload = pkgs.writeShellScript "handoff-writer" ''
+        ${pkgs.coreutils}/bin/sleep infinity &
+        ${pkgs.systemd}/bin/systemd-notify --pid="$!"
+      '';
     } else lib.mkIf (handoff && !config.isSpecialisation) {
       after = [ "supergfxd.service" ];
       wantedBy = [ "multi-user.target" ];

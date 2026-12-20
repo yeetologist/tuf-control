@@ -132,6 +132,23 @@ in {
     fresh=run('curve')
     assert fresh['services']['nvidia-powerd.service']=='active' and owner not in json.dumps(fresh)
     assert 'nvidia_powerd' in fresh['vf_curve']['evidence']['exposures']
+    invocation=machine.succeed('systemctl show -P InvocationID nvidia-powerd').strip()
+    for operation in ['curve','audit']:
+        pid=machine.succeed('systemctl show -P MainPID nvidia-powerd').strip()
+        machine.succeed('echo reload-writer >/run/fixture/lact-case')
+        code,output=machine.execute(op(operation)+' 2>&1')
+        machine.succeed('rm /run/fixture/lact-case; systemctl is-active nvidia-powerd; flock -n /run/tuf-control.lock true')
+        assert invocation==machine.succeed('systemctl show -P InvocationID nvidia-powerd').strip()
+        assert pid!=machine.succeed('systemctl show -P MainPID nvidia-powerd').strip()
+        assert code!=0 and 'graphics service state changed during inspection' in output,operation
+    assert accepted()==8
+    machine.succeed('systemctl start asus-shutdown')
+    assert machine.succeed('systemctl show -P MainPID asus-shutdown').strip()=='0'
+    assert machine.succeed('systemctl show -P SubState asus-shutdown').strip()=='exited'
+    fresh=run('curve')
+    assert fresh['services']['asus-shutdown.service']=='active' and invocation not in json.dumps(fresh)
+    assert 'asus_services' in fresh['vf_curve']['evidence']['exposures']
+    machine.succeed('systemctl stop asus-shutdown')
     for fault,expected in [('invalid-scalars','invalid_setting'),('matching-scalars','agrees')]:
         machine.succeed('echo '+fault+' >/run/fixture/lact-case')
         data=run('audit')
@@ -158,6 +175,6 @@ in {
     assert not run()['can_audit']
     machine.fail(op('audit'))
     machine.fail('systemctl is-active lactd')
-    assert accepted()==11
+    assert accepted()==12
   '';
 }
