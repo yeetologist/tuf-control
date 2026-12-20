@@ -281,7 +281,7 @@ impl Session {
         address: &str,
         services: &Value,
         audit: Option<&Path>,
-        recheck: impl Fn() -> Result<()>,
+        mut recheck: impl FnMut() -> Result<()>,
     ) -> Result<Value> {
         let identity = lact_identity(sys)?;
         if !identity.0.ends_with(&format!("-{address}")) {
@@ -291,7 +291,7 @@ impl Session {
         if ask(socket, &json!({"command":"system_info"}))?["version"] != "0.10.1" {
             return Err(Error::other("requires LACT 0.10.1"));
         }
-        let stable = |socket: &mut UnixStream| -> Result<()> {
+        let mut stable = |socket: &mut UnixStream| -> Result<()> {
             if metadata(socket)? != self.metadata || !self.endpoint.stable(c) {
                 return Err(Error::other("LACT profile, endpoint or adapter changed"));
             }
@@ -303,14 +303,9 @@ impl Session {
         };
         let config = json!({"command":"get_gpu_config","args":{"id":identity.0}});
         let before = ask(socket, &config)?;
-        let read_clocks = |socket: &mut UnixStream| -> Result<Value> {
-            stable(socket)?;
-            ask(
-                socket,
-                &json!({"command":"device_clocks_info","args":{"id":identity.0}}),
-            )
-        };
-        let clocks = read_clocks(socket)?;
+        let read_clocks = json!({"command":"device_clocks_info","args":{"id":identity.0}});
+        stable(socket)?;
+        let clocks = ask(socket, &read_clocks)?;
         let mut result = compare(&before, &clocks)?;
         let table = &clocks["table"]["value"];
         result["evidence"] = json!(evidence(&before, table, &self.profiles, services));
@@ -326,7 +321,8 @@ impl Session {
             if data["lact_target"] != identity.0 {
                 return Err(Error::other("NVML audit target differs from LACT"));
             }
-            if read_clocks(socket)?["table"] != clocks["table"] {
+            stable(socket)?;
+            if ask(socket, &read_clocks)?["table"] != clocks["table"] {
                 return Err(Error::other("LACT clocks changed during audit"));
             }
             result["audit"] = tuf_core::vf::audit::coverage(&before, table, &data["settings"]);

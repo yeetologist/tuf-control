@@ -313,7 +313,7 @@ impl Controller {
         request: &Request,
         bus: Option<&Connection>,
         session: Option<&mut Session>,
-        recheck: impl Fn() -> Result<()>,
+        mut recheck: impl FnMut() -> Result<()>,
         v: &mut Value,
     ) -> Result<()> {
         let address = v["active_nvidia"]
@@ -358,7 +358,7 @@ impl Controller {
                 &address,
                 &v["services"],
                 helper,
-                &recheck,
+                &mut recheck,
             )?;
         }
         if tuf_hardware::graphics::inventory(&self.paths.sys)?["active_nvidia"] != address {
@@ -452,7 +452,9 @@ impl Controller {
                         "graphics service state changed during inspection",
                     ));
                 }
-                if c.as_ref().and_then(backend) != observation {
+                let current = c.as_ref().and_then(backend);
+                if current != observation {
+                    tracker.observe(current.as_ref().map(|(owner, s)| (owner.as_str(), s)));
                     return Err(Error::other("graphics mode changed during inspection"));
                 }
                 Ok(())

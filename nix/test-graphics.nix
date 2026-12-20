@@ -79,6 +79,7 @@ let
                         replacement=socket.socket(socket.AF_UNIX)
                         replacement.bind(endpoint)
                     if fault=='switch': Path('/run/fixture/state').write_text('busy')
+                    if fault=='lost-backend': Path('/run/fixture/state').write_text('old')
                     if fault=='permissions': os.chmod('/run/tuf-lact',0o755)
                     if fault=='sleep': Path('/run/fixture/sys/bus/pci/devices/0000:02:00.0/power/runtime_status').write_text('suspended')
                     offsets={'1':dict(min=-500,max=500,current=888)}

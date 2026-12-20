@@ -108,6 +108,14 @@ in {
     assert 'graphics mode changed during inspection' in machine.fail(op('audit')+' 2>&1')
     machine.succeed('echo hybrid >/run/fixture/state; rm /run/fixture/lact-case; flock -n /run/tuf-control.lock true')
     assert accepted()==0, 'NVML reached after graphics mode changed'
+    observed=run()['last_transition']
+    assert observed==dict(target='Integrated',action='Logout',progress='cleared_without_target'),observed
+    machine.succeed('echo lost-backend >/run/fixture/lact-case')
+    assert 'graphics mode changed during inspection' in machine.fail(op('curve')+' 2>&1')
+    machine.succeed('echo hybrid >/run/fixture/state; rm /run/fixture/lact-case')
+    interrupted=run()['last_transition']
+    assert interrupted==dict(target='Integrated',action='Logout',progress='observation_interrupted'),interrupted
+    assert accepted()==0
     for operation in ['curve','audit']:
         machine.succeed('rm -f /run/fixture/clocks; echo queue-before-probe >/run/fixture/lact-case')
         assert 'graphics service state changed during inspection' in machine.fail(op(operation)+' 2>&1')
@@ -242,7 +250,8 @@ in {
     assert accepted()==14
     machine.succeed('test ! -e /run/fixture/repeated-clocks && flock -n /run/tuf-control.lock true')
     machine.succeed('echo hybrid >/run/fixture/state; rm /run/fixture/lact-case')
-    assert run()['can_audit']
+    resumed=run()
+    assert resumed['can_audit'] and resumed['last_transition']==observed,resumed
     for fault in ['wrong-domain','wrong-bus','wrong-slot']:
         machine.succeed('touch /run/fixture/'+fault)
         for operation in ['audit','probe']:
