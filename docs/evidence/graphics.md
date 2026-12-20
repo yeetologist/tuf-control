@@ -519,6 +519,14 @@ Systemd accepts `MAINPID=` notifications (`sd_notify(3)`). A service can stay ac
 
 The `nix/test-graphics.nix` dummy `nvidia-powerd` uses `systemd-notify --pid` during reload. `nix/test-lact.nix` verifies the same invocation, changed main process and rejection of both reads with the transaction lock released. It also checks that a stable `RemainAfterExit` fixture with no main process is still visible as `asus_services`. These are before/after observations, not an exclusive lease: they cannot rule out an intervening change that reverted, a same-PID exec, other workers or untracked writers.
 
+### Queued graphics service jobs
+
+A writer can still be `inactive` while systemd has a start job waiting on another unit. The private VM reproduced `can_read_curve` and `can_audit` being advertised during that wait. The `ListUnitsByPatterns` tuple includes a numeric job ID (zero when none is queued; `org.freedesktop.systemd1(5)`). `controller::graphics::services` now checks this field for every tracked unit, including inactive units. Status preserves the active-state strings and adds `graphics_service_job_pending` (`true`, `false`, or `null` if the service observation failed), without publishing job IDs or paths.
+
+A known pending job blocks both explicit LACT reads before opening the inspection session. A job still pending at the second service snapshot invalidates the result. The CLI and GPUI explain the unavailable inspection using shared graphics rows. This does not start or cancel jobs, add polling, or turn status into a probe. It cannot detect every transition completed between observations or establish exclusive ownership.
+
+`nix/test-lact.nix` queues the synthetic `nvidia-powerd` behind a waiting oneshot in the VM. It checks status JSON and terminal messages, both refusal paths, no LACT system/clock reads or NVML connections, lock release and renewed eligibility after the VM cancels the job.
+
 ### Baseline and offset validation
 
 The example at index 0 reports 1480 MHz with a 1425 MHz base and a +60 MHz offset. The configured +60 MHz matches the reported offset, but the frequency difference is only 55 MHz. Previously `gpu review` showed no warning until an edit. Both clients now show `base_discrepancy` before editing, retain it across edits and undo, and display the reported offset separately. A zero base gives `missing_base` rather than a computed discrepancy. No offset is inferred or rewritten.
