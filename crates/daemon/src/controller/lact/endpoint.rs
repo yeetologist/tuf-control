@@ -49,7 +49,17 @@ fn private_directory(props: &Proxy<'_>) -> Option<u64> {
     let (allow, families) =
         <(bool, Vec<String>)>::try_from(property("RestrictAddressFamilies")?).ok()?;
     let no_new_privileges = bool::try_from(property("NoNewPrivileges")?).ok()?;
+    let fragment: String = String::try_from(property("FragmentPath")?).ok()?;
+    let drop_ins: Vec<String> = Vec::try_from(property("DropInPaths")?).ok()?;
+    let reload = bool::try_from(property("NeedDaemonReload")?).ok()?;
     if !no_new_privileges
+        || !fragment.is_empty()
+            && !Path::new(&fragment)
+                .canonicalize()
+                .ok()?
+                .starts_with(Path::new("/nix/store"))
+        || !drop_ins.is_empty()
+        || reload
         || !allow
         || !families.iter().any(|s| s == "AF_UNIX")
         || families
@@ -87,24 +97,7 @@ impl Endpoint {
             String::try_from(property("org.freedesktop.systemd1.Unit", "ActiveState")?).ok()?;
         let sub_state =
             String::try_from(property("org.freedesktop.systemd1.Unit", "SubState")?).ok()?;
-        let fragment: String =
-            String::try_from(property("org.freedesktop.systemd1.Unit", "FragmentPath")?).ok()?;
-        let drop_ins: Vec<String> =
-            Vec::try_from(property("org.freedesktop.systemd1.Unit", "DropInPaths")?).ok()?;
-        let reload = bool::try_from(property(
-            "org.freedesktop.systemd1.Unit",
-            "NeedDaemonReload",
-        )?)
-        .ok()?;
-        if active_state != "active"
-            || sub_state != "running"
-            || !Path::new(&fragment)
-                .canonicalize()
-                .ok()?
-                .starts_with(Path::new("/nix/store"))
-            || !drop_ins.is_empty()
-            || reload
-        {
+        if active_state != "active" || sub_state != "running" {
             return None;
         }
         let invocation: [u8; 16] =
