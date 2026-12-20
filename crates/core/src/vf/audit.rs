@@ -50,40 +50,71 @@ fn offsets(config: &Value, table: &Value, direct: &Value, memory: bool) -> Value
     states
 }
 
-fn domain(config: &Value, key: &str, direct: Option<i64>) -> &'static str {
-    if direct.is_none() {
+fn scalar<T: PartialEq>(
+    setting: Option<&Value>,
+    observed: Option<T>,
+    parse: impl FnOnce(&Value) -> Option<T>,
+) -> &'static str {
+    let Some(actual) = observed else {
         return "unavailable";
-    }
-    if config.get(key).is_none() {
+    };
+    let Some(value) = setting else {
         return "observed_without_setting";
-    }
-    match config[key].as_i64() {
-        Some(n) => compare(Some(n), direct),
+    };
+    match parse(value) {
         None => "invalid_setting",
+        Some(expected) if expected == actual => "agrees",
+        Some(_) => "differs",
+    }
+}
+
+fn mode(value: &Value) -> Option<&'static str> {
+    [
+        "Adaptive",
+        "Auto",
+        "PreferMaximumPerformance",
+        "PreferConsistentPerformance",
+    ]
+    .into_iter()
+    .find(|name| value == *name)
+}
+
+fn unsigned(value: &Value) -> Option<u32> {
+    u32::try_from(value.as_u64()?).ok()
+}
+
+fn power_limit(config: &Value, direct: &Value) -> &'static str {
+    let Some(mw) = unsigned(&direct["power_limit_mw"]).filter(|&n| n > 0) else {
+        return "unavailable";
+    };
+    let Some(cap) = config.get("power_cap") else {
+        return "observed_without_setting";
+    };
+    let Some(expected) = cap
+        .as_f64()
+        .map(|w| w * 1000.)
+        .filter(|n| (1.0..=f64::from(u32::MAX)).contains(n))
+    else {
+        return "invalid_setting";
+    };
+    if (expected - f64::from(mw)).abs() < 0.000_001 {
+        "agrees"
+    } else {
+        "differs"
     }
 }
 
 #[must_use]
 pub fn coverage(config: &Value, table: &Value, direct: &Value) -> Value {
-    let power = direct["power_limit_mw"].as_u64().filter(|&n| n > 0);
-    let power_limit = match (config.get("power_cap"), power) {
-        (_, None) => "unavailable",
-        (None, _) => "observed_without_setting",
-        (Some(cap), Some(mw)) => match (cap.as_f64(), u32::try_from(mw)) {
-            (Some(w), Ok(n)) if w > 0. && (w * 1000. - f64::from(n)).abs() < 0.000_001 => "agrees",
-            (Some(w), Ok(_)) if w > 0. => "differs",
-            _ => "invalid_setting",
-        },
-    };
-    let mode = match (
+    let power_mizer = scalar(
         config.get("power_mizer_mode"),
-        direct["power_mizer"].as_str(),
-    ) {
-        (_, None) => "unavailable",
-        (None, _) => "observed_without_setting",
-        (Some(a), Some(b)) if a == b => "agrees",
-        _ => "differs",
-    };
+        mode(&direct["power_mizer"]),
+        mode,
+    );
+    let target = unsigned(&direct["acoustic_target_c"]).filter(|n| (1..=150).contains(n));
+    let thermal = scalar(config.get("nvidia_thermal_options"), target, |options| {
+        unsigned(&options["target_temperature"])
+    });
     let fan_policy = match direct["fan_policies"].as_array() {
         Some(fans) if fans.is_empty() => "no_nvml_fans",
         Some(fans) if fans.iter().all(Value::is_u64) => "policy_only",
@@ -92,8 +123,8 @@ pub fn coverage(config: &Value, table: &Value, direct: &Value) -> Value {
     json!({
         "exclusive_owner_verified":false,"rollback_verified":false,"writable":false,
         "graphics_offsets":offsets(config,table,direct,false),"memory_offsets":offsets(config,table,direct,true),
-        "power_limit":power_limit,"power_mizer":mode,"fan_policy":fan_policy,
-        "thermal_target":domain(&config["nvidia_thermal_options"],"target_temperature",direct["acoustic_target_c"].as_i64()),
+        "power_limit":power_limit(config,direct),"power_mizer":power_mizer,"fan_policy":fan_policy,
+        "thermal_target":thermal,
         "independent_readback_missing":["vf_curve","clock_locks","voltage_boost","fan_settings"],
     })
 }
@@ -120,5 +151,64 @@ fn cached_lact_offsets_and_missing_config_are_not_recovery_proof() {
     let absent = coverage(&Value::Null, &Value::Null, &Value::Null);
     for field in ["power_limit", "power_mizer", "thermal_target", "fan_policy"] {
         assert_eq!(absent[field], "unavailable");
+    }
+}
+
+#[test]
+fn malformed_settings_are_neither_missing_nor_valid_differences() {
+    let nvml = json!({"power_mizer":"Adaptive","acoustic_target_c":85,"power_limit_mw":95000});
+    let config =
+        json!({"nvidia_thermal_options":null,"power_mizer_mode":"private-mode","power_cap":1e30});
+    let result = coverage(&config, &Value::Null, &nvml);
+    for key in ["thermal_target", "power_mizer", "power_limit"] {
+        assert_eq!(result[key], "invalid_setting", "{key}");
+    }
+    assert!(!result.to_string().contains("private-mode"));
+    for thermal in [
+        json!([]),
+        json!(85),
+        json!({}),
+        json!({"target_temperature":null}),
+        json!({"target_temperature":-1}),
+        json!({"target_temperature":u64::from(u32::MAX)+1}),
+    ] {
+        let bad = json!({"nvidia_thermal_options":thermal});
+        assert_eq!(
+            coverage(&bad, &Value::Null, &nvml)["thermal_target"],
+            "invalid_setting",
+            "{thermal}"
+        );
+    }
+    let missing = coverage(&Value::Null, &Value::Null, &nvml);
+    for key in ["thermal_target", "power_mizer", "power_limit"] {
+        assert_eq!(missing[key], "observed_without_setting");
+        assert_eq!(
+            coverage(&config, &Value::Null, &Value::Null)[key],
+            "unavailable"
+        );
+    }
+}
+
+#[test]
+fn scalar_readbacks_require_valid_observations_and_compare_to_configuration() {
+    let config = json!({"power_cap":95.125,"power_mizer_mode":"Adaptive","nvidia_thermal_options":{"target_temperature":85}});
+    for (expected, direct) in [
+        (
+            "agrees",
+            json!({"power_limit_mw":95125,"power_mizer":"Adaptive","acoustic_target_c":85}),
+        ),
+        (
+            "differs",
+            json!({"power_limit_mw":95126,"power_mizer":"Auto","acoustic_target_c":84}),
+        ),
+        (
+            "unavailable",
+            json!({"power_limit_mw":u64::from(u32::MAX)+1,"power_mizer":"unknown","acoustic_target_c":0}),
+        ),
+    ] {
+        let result = coverage(&config, &Value::Null, &direct);
+        for field in ["power_limit", "power_mizer", "thermal_target"] {
+            assert_eq!(result[field], expected, "{field}");
+        }
     }
 }

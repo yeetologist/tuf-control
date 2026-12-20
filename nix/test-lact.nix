@@ -124,10 +124,17 @@ in {
     fresh=run('curve')
     assert fresh['services']['nvidia-powerd.service']=='active' and owner not in json.dumps(fresh)
     assert 'nvidia_powerd' in fresh['vf_curve']['evidence']['exposures']
-    machine.succeed('systemctl stop nvidia-powerd lactd')
+    for fault,expected in [('invalid-scalars','invalid_setting'),('matching-scalars','agrees')]:
+        machine.succeed('echo '+fault+' >/run/fixture/lact-case')
+        data=run('audit')
+        assert 'private-' not in json.dumps(data) and 'Adaptive' not in json.dumps(data)
+        report=data['vf_curve']['audit']
+        assert all(report[key]==expected for key in ['power_limit','power_mizer','thermal_target']),report
+        assert not any(report[k] for k in ('writable','exclusive_owner_verified','rollback_verified')),report
+    machine.succeed('rm /run/fixture/lact-case; systemctl stop nvidia-powerd lactd')
     assert not run()['can_audit']
     machine.fail(op('audit'))
     machine.fail('systemctl is-active lactd')
-    assert accepted()==7
+    assert accepted()==9
   '';
 }

@@ -44,7 +44,9 @@ let
                     info = dict(version='0.10.1' if fault!='old' else '0.9.0')
                 elif request == {'command':'get_gpu_config','args':target}:
                     offset = 65 if sampled and fault == 'config' else 60
-                    info = dict(nvidia_gpu_vf_curve={'7':dict(voltage=865,clockspeed_offset=offset),'9':dict(clockspeed_offset=-50)},private='private-setting',mem_clock_offsets={'0':777},power_mizer_mode='private-mode')
+                    info = dict(nvidia_gpu_vf_curve={'7':dict(voltage=865,clockspeed_offset=offset),'9':dict(clockspeed_offset=-50)},private='private-setting',mem_clock_offsets={'0':777},power_mizer_mode='Auto')
+                    if fault=='invalid-scalars': info.update(power_mizer_mode='private-mode',nvidia_thermal_options=None,power_cap=1e30)
+                    if fault=='matching-scalars': info.update(power_mizer_mode='Adaptive',nvidia_thermal_options=dict(target_temperature=85),power_cap=95.0)
                     if sampled and fault=='restart-writer':
                         import subprocess
                         subprocess.run(['${pkgs.systemd}/bin/systemctl','restart','nvidia-powerd.service'],check=True)
