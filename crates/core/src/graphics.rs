@@ -173,7 +173,7 @@ impl Switching {
         if !self.supported.contains(&target) {
             blockers.push("Target not advertised in the current mode");
         }
-        if self.reported != target {
+        if self.reported != target || self.configured != target {
             match sessions {
                 None => blockers.push("Graphical session state unavailable"),
                 Some(0) => (),
@@ -183,6 +183,7 @@ impl Switching {
             }
         }
         let action = match (self.reported, target) {
+            _ if self.reported != self.configured => None,
             (a, b) if a == b => Some(Action::Nothing),
             (Hybrid | Integrated, AsusMuxDgpu) | (AsusMuxDgpu, Hybrid | Integrated) => {
                 warnings.push("MUX can change before reboot without waiting for logout");
@@ -295,6 +296,34 @@ mod tests {
     }
 
     #[test]
+    fn conflicting_modes_never_predict_a_noop_or_a_transition() {
+        let s = Switching {
+            reported: AsusMuxDgpu,
+            configured: Hybrid,
+            supported: vec![AsusMuxDgpu],
+            pending: Some(Integrated),
+            required: Action::Logout,
+            always_reboot: false,
+            no_logind: false,
+        };
+        for target in [AsusMuxDgpu, Integrated, Hybrid] {
+            let p = s.preview(target, Some(1));
+            assert_eq!(p.action, None, "{target:?}");
+            assert_eq!(p.warnings, Vec::<&str>::new());
+            assert!(
+                p.blockers
+                    .contains(&"Reported and configured modes disagree")
+            );
+            assert!(p.blockers.iter().any(|b| b.contains("pending")));
+            assert!(p.blockers.iter().any(|b| b.contains("sessions open")));
+            assert_eq!(
+                p.blockers.iter().any(|b| b.contains("not advertised")),
+                target != AsusMuxDgpu
+            );
+        }
+    }
+
+    #[test]
     fn mux_only_supported_list_is_not_a_switch_authorization() {
         let mut s = Switching {
             reported: AsusMuxDgpu,
@@ -317,6 +346,7 @@ mod tests {
         );
         assert!(!p.warnings.join(" ").contains("nvidia-powerd"));
         s.reported = Mode::Vfio;
+        s.configured = Mode::Vfio;
         assert_eq!(s.preview(Hybrid, Some(0)).action, None);
     }
     #[test]

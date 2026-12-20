@@ -399,7 +399,16 @@ in pkgs.testers.runNixOSTest {
     assert run()['last_transition']==dict(target='AsusMuxDgpu',action='Reboot',progress='pending')
     for state in ['action','mismatch']:
         machine.succeed('echo '+state+' >/run/fixture/state')
-        assert run()['last_transition']['progress']=='conflicting_reports'
+        conflict=run()
+        assert conflict['last_transition']['progress']=='conflicting_reports'
+        if state=='mismatch':
+            assert conflict['supergfxd']['reported']=='AsusMuxDgpu' and conflict['supergfxd']['configured']=='Hybrid'
+            assert len(conflict['previews'])==3
+            for preview in conflict['previews']:
+                assert preview['action'] is None and not preview['warnings'],preview
+                assert 'Reported and configured modes disagree' in preview['blockers'],preview
+            output=machine.succeed(terminal)
+            assert 'Preview only · AsusMuxDgpu → Unavailable' in output and 'Blocked: Reported and configured modes disagree' in output,output
         machine.fail(op('probe'))
     machine.succeed('echo mux >/run/fixture/state')
     assert run()['last_transition']['progress']=='target_reported'
