@@ -14,7 +14,7 @@ use tuf_protocol::session::{receive, send};
 use zbus::blocking::Connection;
 
 fn summary(data: &Value) -> Option<Value> {
-    if data.keys().any(|key| {
+    if data.as_object()?.keys().any(|key| {
         !matches!(
             key.as_str(),
             "profiles" | "current_profile" | "profile_hooks" | "auto_switch"
