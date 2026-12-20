@@ -112,4 +112,4 @@ Next work: do not relax the telemetry stop or claim a successful benchmark. A fu
 
 ## Development boundaries
 
-Use local commits only; do not publish or merge. Preserve unrelated edits in the separate host repository. Builds, simulated tests and relevant passive inspection are allowed. Obtain approval for a scoped live session, activation, changes to services/boot or reboot; credential availability is not authorization. Never record credentials in this project.
+Follow [AGENTS.md](AGENTS.md): commit small, verified changes separately and push to `central-control` without waiting for remote CI. Use `gh-yeet` for GitHub operations. Do not force-push or merge automatically. Continue offline work without asking for a checkpoint. Preserve unrelated edits in the separate host repository. Builds, simulated tests and relevant passive inspection are allowed. Obtain approval for a scoped live session, activation, changes to services/boot or reboot; credential availability is not authorization. Never record credentials in this project.
