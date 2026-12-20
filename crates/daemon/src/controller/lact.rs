@@ -76,6 +76,7 @@ impl Session {
 }
 
 #[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct LactPoint {
     index: u8,
     voltage: u16,
@@ -86,6 +87,7 @@ struct LactPoint {
 }
 
 #[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct LactSetting {
     voltage: Option<u16>,
     clockspeed_offset: i32,
@@ -105,10 +107,10 @@ impl From<LactPoint> for tuf_core::vf::Point {
 }
 
 fn p0(table: &Value) -> Option<Limits> {
-    let offsets = &table["gpu_offsets"]["0"];
+    let offsets = table["gpu_offsets"].as_object()?.get("0")?;
     let limits = Limits {
-        min_mhz: i32::try_from(offsets["min"].as_i64()?).ok()?,
-        max_mhz: i32::try_from(offsets["max"].as_i64()?).ok()?,
+        min_mhz: i32::try_from(offsets.get("min")?.as_i64()?).ok()?,
+        max_mhz: i32::try_from(offsets.get("max")?.as_i64()?).ok()?,
     };
     limits.valid().then_some(limits)
 }
@@ -166,11 +168,15 @@ fn evidence(config: &Value, table: &Value, profiles: &Value, services: &Value) -
 
 fn compare(config: &Value, clocks: &Value) -> Result<Value> {
     let table = &clocks["table"];
-    if table["type"] != "nvidia" || !(config.is_null() || config.is_object()) {
+    if table["type"] != "nvidia"
+        || !(config.is_null() || config.is_object())
+        || !table["value"].is_object()
+    {
         return Err(Error::other("unexpected LACT device response"));
     }
     let points = table["value"]
         .get("gpu_vf_curve")
+        .filter(|value| value.is_array())
         .ok_or_else(|| Error::other("LACT V/F readback unavailable"))?;
     let reported: Vec<LactPoint> = serde_json::from_value(points.clone())
         .map_err(|_| Error::other("invalid LACT V/F readback"))?;
@@ -179,11 +185,17 @@ fn compare(config: &Value, clocks: &Value) -> Result<Value> {
         let invalid = || Error::other("invalid LACT V/F configuration");
         for (key, point) in curve.as_object().ok_or_else(invalid)? {
             let index = key.parse::<u8>().map_err(|_| invalid())?;
+            if index == u8::MAX {
+                return Err(invalid());
+            }
             if index.to_string() != *key {
                 return Err(invalid());
             }
             let setting: LactSetting =
                 serde_json::from_value(point.clone()).map_err(|_| invalid())?;
+            if setting.voltage.is_some_and(|mv| mv == 0) {
+                return Err(invalid());
+            }
             configured.insert(
                 index,
                 tuf_core::vf::Setting {
@@ -192,6 +204,9 @@ fn compare(config: &Value, clocks: &Value) -> Result<Value> {
                 },
             );
         }
+    }
+    if reported.iter().any(|p| p.index == u8::MAX) {
+        return Err(Error::other("unsupported LACT V/F point index"));
     }
     let rows = tuf_core::vf::compare(reported.into_iter().map(Into::into).collect(), configured)
         .ok_or_else(|| Error::other("empty or inconsistent LACT V/F readback"))?;
@@ -282,6 +297,25 @@ fn vf_readback_does_not_export_private_settings_or_assume_zero() -> Result<()> {
     assert!(compare(&config, &clocks).is_err());
     clocks["table"]["value"]["gpu_vf_curve"] = json!([]);
     assert!(compare(&config, &clocks).is_err());
+    let mut unsupported = json!({"table":{"type":"nvidia","value":{"gpu_vf_curve":[{"index":37,"voltage":830,"freq":1710,"base_freq":1680,"base_voltage":830,"freq_offset":45}]}}});
+    unsupported["table"]["value"]["gpu_vf_curve"][0]["index"] = json!(255);
+    assert!(compare(&Value::Null, &unsupported).is_err());
+    let mut extra = json!({"table":{"type":"nvidia","value":{"gpu_vf_curve":[{"index":37,"voltage":830,"freq":1710,"base_freq":1680,"base_voltage":830,"freq_offset":45}]}}});
+    extra["table"]["value"]["gpu_vf_curve"][0]["extra"] = json!(1);
+    assert!(compare(&Value::Null, &extra).is_err());
+    for value in [
+        json!({"nvidia_gpu_vf_curve":{"255":{"clockspeed_offset":0}}}),
+        json!({"nvidia_gpu_vf_curve":{"37":{"clockspeed_offset":0,"voltage":0}}}),
+        json!({"nvidia_gpu_vf_curve":{"37":{"clockspeed_offset":0,"extra":1}}}),
+    ] {
+        assert!(compare(&value, &clocks).is_err());
+    }
+    for value in [
+        json!({"table":{"type":"amd","value":{}}}),
+        json!({"table":{"type":"nvidia","value":null}}),
+    ] {
+        assert!(compare(&Value::Null, &value).is_err());
+    }
     Ok(())
 }
 
