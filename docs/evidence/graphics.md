@@ -377,6 +377,12 @@ Reference: supergfxctl 5.2.7 `a86383e` (MPL-2.0), `src/{controller.rs,config.rs,
 
 Observations can miss transitions between calls. A controller restart or reboot discards the comparison. Always recheck the actual mode, outputs, configuration and service ownership after reboot; never replay a remembered target. The central UI does not offer a cancel button for an external transition it cannot safely cancel.
 
+### Transition history after inspection refusal
+
+A pending request first seen during a supergfxd recheck used to abort the inspection but leave no record in `last_transition`. If that request cleared before the next status read, the CLI and GPUI could show no previous request at all. `Controller::graphics` now passes the changed observation (including an unavailable backend) to `Tracker::observe` under the existing observation lock before returning the mode-change error. This reuses the same D-Bus reads; no failed inspection data is returned and no new probe or switch is requested.
+
+`nix/test-lact.nix` reproduced the missing record with a pending Integrated logout after the first LACT clock read. After returning to Hybrid, status now reports `cleared_without_target`, not cancellation. A temporarily incompatible supergfxd version during the next curve inspection leaves `observation_interrupted` on return. Another pending observation after the audit helper starts a new comparison, with the repeated clock request still skipped. Earlier refusals that never reach the backend recheck cannot record an unseen change. History remains volatile and is not a transaction receipt.
+
 ### Conflicting mode previews
 
 Supergfxctl 5.2.7 `zbus_iface.rs::mode` can report the dedicated MUX state while `controller.rs::set_gfx_mode` plans from `config.mode`. The old preview used only the reported source for its prediction. With `AsusMuxDgpu` reported but `Hybrid` configured, it predicted `Nothing` for dedicated even though the configured source would imply a MUX transition.
