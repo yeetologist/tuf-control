@@ -283,6 +283,10 @@ fn vf_readback_does_not_export_private_settings_or_assume_zero() -> Result<()> {
     let config = json!({"private":"secret","nvidia_gpu_vf_curve":{"37":{"clockspeed_offset":30,"voltage":830}}});
     let data = compare(&config, &clocks)?;
     assert_eq!(data["points"][0]["comparison"], "offset_changed");
+    assert!(data["config_present"].as_bool() == Some(true));
+    let absent = compare(&Value::Null, &clocks)?;
+    assert_eq!(absent["config_present"], false);
+    assert!(absent["points"][0]["configured"].is_null());
     let mut offline = clocks.clone();
     offline["table"]["value"]["gpu_vf_curve"][0] = data["points"][0]["reported"].clone();
     assert!(compare(&config, &offline).is_err());
