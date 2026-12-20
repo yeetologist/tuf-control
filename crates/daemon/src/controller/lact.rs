@@ -349,6 +349,9 @@ fn profile_summary_never_exports_rules_or_commands() {
     assert_eq!(summary(&reply["data"]).unwrap()["selected"], "A");
     reply["data"]["profile_hooks"] = json!({});
     assert_eq!(summary(&reply["data"]), None);
+    reply["data"]["profile_hooks"] = json!({"A":{}});
+    reply["data"]["unexpected"] = json!(true);
+    assert_eq!(summary(&reply["data"]), None);
 }
 
 #[test]
