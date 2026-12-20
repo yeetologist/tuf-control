@@ -452,6 +452,12 @@ A row present only in the LACT configuration used to show just `missing_point`. 
 
 The synthetic graphics VM preserves configured-only #9 at −50 MHz with a −10 to +65 MHz P0 range. It has no reported offset or voltage anchor. The row shows all three applicable warnings (`missing_point`, `missing_anchor`, `outside_p0`), no edit and no proposal warnings. No point is created. A separate packaged CLI exercise used 44 combinations of anchors, limit availability and signed offsets, including both kHz overflow boundaries. All cases preserved the input and original offset.
 
+### Voltage anchors in review
+
+The shared terminal and GPUI review previously displayed only the reported voltage, even when the configured anchor differed or was the only voltage available. `tuf_protocol::curve::review::lines` now pairs each offset with its own voltage. For example, `Reported +60 MHz @ 680 mV · Config +50 MHz @ 675 mV · Draft +45 MHz` distinguishes an edited offset from both inputs. `Config unset` means no configured point; `@ unspecified voltage` means a setting exists without an anchor. `Reported unavailable` does not erase a configured anchor. The review never substitutes base voltage or proposes a voltage edit.
+
+A packaged pseudo-terminal check exercised different anchors, an unset point and a configured-only anchor, then checked the input bytes and re-exported draft. A protocol regression also covers explicit zero with no anchor. JSON formats and edit arithmetic are unchanged.
+
 ### Why applying and reverting remain blocked
 
 - In LACT `lact-schema/src/config.rs::apply_clocks_command` the generic V/F controls change a different map from `nvidia_gpu_vf_curve`. `handler.rs::set_gpu_config` replaces the entire GPU configuration. `edit_gpu_config` invokes `apply_config` even for smaller edits. The NVIDIA path can reset an omitted power cap to default, set PowerMizer, reset clocks and reapply offsets, locks and an NVIDIA curve, change voltage boost, reset or set fans and thermal targets. Several failures are logged rather than returned. `reset_clocks` also depends on process-local knowledge of earlier writes. Preserving a JSON field is not equivalent to preserving hardware.
