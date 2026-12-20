@@ -474,7 +474,7 @@ in pkgs.testers.runNixOSTest {
     machine.wait_until_succeeds(op('status'), timeout=20)
     machine.succeed('echo action-only >/run/fixture/state')
     action = run()
-    assert action['last_transition'] == dict(target=None, action='Reboot', progress='action_pending'), action
+    assert action['last_transition'] == dict(target=None, action='Logout', progress='action_pending'), action
     machine.succeed('echo hybrid >/run/fixture/state')
     assert run()['last_transition']['progress'] == 'cleared_without_target'
   '');
