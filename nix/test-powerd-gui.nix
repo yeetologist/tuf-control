@@ -1,9 +1,10 @@
-{ pkgs }:
+{ pkgs, delayedRefresh ? true }:
 let
   python = pkgs.python3.withPackages (p: [ p.python-xlib ]);
   controls = pkgs.writeText "trial-controls.py" ''
     import json, os, socket, subprocess, sys, time
     from Xlib import X, display
+    delayed_refresh=${if delayedRefresh then "True" else "False"}
     d = display.Display()
     w = d.create_resource_object('window',int(sys.argv[1]))
     def status():
@@ -36,8 +37,16 @@ let
         raise AssertionError('GUI state did not arrive: '+str(status()))
     def click(y):
         subprocess.run(['xdotool','mousemove','--window',sys.argv[1],'50',str(y),'click','1','mousemove','--window',sys.argv[1],'5','5'],check=True)
+    def scroll_down():
+        subprocess.run(['xdotool','mousemove','--window',sys.argv[1],'15','500','click','--repeat','20','--delay','12','5'],check=True)
+        time.sleep(.3)
+    if not delayed_refresh:
+        assert (w.get_geometry().width,w.get_geometry().height)==(940,800)
+        scroll_down()
     assert status() is None
     click(wait_for(lambda: button('3f332a',False)))
+    if not delayed_refresh:
+        scroll_down()
     confirm=wait_for(lambda: button('bee470',True))
     assert status() is None
     click(confirm)
@@ -47,24 +56,29 @@ let
         y=button('bee470',True)
         return y if y!=confirm else None
     revert=wait_for(revert_button)
-    with socket.socket(socket.AF_UNIX) as session:
-        session.bind(os.environ['XDG_RUNTIME_DIR']+'/tuf-session.sock')
-        session.settimeout(7)
-        session.listen()
-        def refresh():
-            client,_=session.accept()
-            client.settimeout(2)
-            assert json.loads(client.makefile('r').readline())=={'op':'status'}
-            return client
-        with refresh() as delayed:
-            click(revert)
-            restored=wait_for(lambda: stage('restored'))
-            with refresh() as current:
-                current.sendall(b'{"result":{}}\n')
-            wait_for(lambda: button('bee470',True) is None and button('3f332a',False))
-            delayed.sendall(b'{"result":{}}\n')
-            time.sleep(.4)
-            assert button('bee470',True) is None
+    if delayed_refresh:
+        with socket.socket(socket.AF_UNIX) as session:
+            session.bind(os.environ['XDG_RUNTIME_DIR']+'/tuf-session.sock')
+            session.settimeout(7)
+            session.listen()
+            def refresh():
+                client,_=session.accept()
+                client.settimeout(2)
+                assert json.loads(client.makefile('r').readline())=={'op':'status'}
+                return client
+            with refresh() as delayed:
+                click(revert)
+                restored=wait_for(lambda: stage('restored'))
+                with refresh() as current:
+                    current.sendall(b'{"result":{}}\n')
+                wait_for(lambda: button('bee470',True) is None and button('3f332a',False))
+                delayed.sendall(b'{"result":{}}\n')
+                time.sleep(.4)
+                assert button('bee470',True) is None
+    else:
+        click(revert)
+        restored=wait_for(lambda: stage('restored'))
+        wait_for(lambda: button('bee470',True) is None and button('3f332a',False))
     assert restored['id']==running['id'] and restored['reason']=='explicit revert',restored
     assert restored['restoration_verified'] and restored['after']['enforced_limit_mw']==55000,restored
   '';
@@ -82,7 +96,7 @@ in pkgs.writeShellScript "test-powerd-gui" ''
   gui=$!
   trap 'kill "$gui" "$server"' EXIT
   window=$(timeout 12 xdotool search --sync --onlyvisible --name 'TUF Control')
-  xdotool windowmove "$window" 0 0 windowsize "$window" 940 1860 windowfocus "$window"
+  xdotool windowmove "$window" 0 0 ${pkgs.lib.optionalString delayedRefresh ''windowsize "$window" 940 1860''} windowfocus "$window"
   sleep 1
   ${python}/bin/python3 ${controls} "$window"
 ''

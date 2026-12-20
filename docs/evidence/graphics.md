@@ -198,6 +198,14 @@ The approved handoff from a running stock service does not cover removing those 
 
 Before any reboot require separate authorization, a verified private backup and a recovery route. A one-time isolated boot would have to be checked again for actual masks, markers, owner and deployment. It is not permission for a trial. Never restart stock powerd merely to recreate the earlier observation.
 
+### Service-only GUI handoff and inactive return — VM
+
+`test-gui-handoff` combines the packaged GPUI trial with the [legacy handoff](#legacy-boot-and-render-handoff). The guest boots with all six temporary masks. Unlike the render rehearsal, the booted and running legacy paths match. The guest stops its synthetic stock daemon **before** taking the enabled/inactive baseline. It drains the listener, guards against target-driven stock starts and activates the Managed child with neither rendering nor Niri integration enabled. The shutdown-hook and leftover-socket negative controls must refuse previews before NVML access.
+
+The unprivileged operator scrolls the default 940 × 800 dashboard in Xvfb and clicks **Preview trial**, **Confirm 15 s trial** and **Revert now**. The first test driver missed the confirmation because the pointer hovered over it, changing its color. Scrolling from the margin fixed the fixture without changing the application. The separate `test-powerd` scenario retains the taller window and delayed display-agent response.
+
+The guest verified one additional launch, a matching trial ID with `explicit revert`, a simulated 55 → 90.567 → 55 W enforced ceiling, separate probe checks before and after, and a free lock. After return to the exact running legacy path and removal of the temporary guard, stock stayed enabled/inactive. The listener, shutdown hook, masks, supergfxd invocation, synthetic settings, legacy sentinel and restored journal checksums all matched. This does not exercise shutdown of a real LACT daemon, an unmasked boot, Niri input or the NVIDIA driver.
+
 ## Managed deployment handoff rehearsal — 2026-12-20
 
 **Build and VM only.** Passive checks found the temporary M5 controller still running, generation 65 still the boot default, and `nvidia-powerd.service` **enabled but inactive**. The machine's booted generation is not the M5 return point. The installed stock unit is wanted by `multi-user.target`. Nixpkgs `switch-to-configuration-ng/src/main.rs` queues active targets again, even when they are omitted from the displayed start list. A successful dry activation is not evidence that the original runtime state will survive rollback.

@@ -1,5 +1,14 @@
-{ pkgs, workload }:
+{ pkgs, workload, render }:
 let
+  gui = import ./test-powerd-gui.nix { inherit pkgs; delayedRefresh = false; };
+  manual = ''
+    machine.succeed('test ! -e /etc/tuf-control/render && mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix')
+    assert run('probe')['nvml']['enforced_limit_mw']==55000
+    machine.succeed('su -s /bin/sh operator -c "timeout 40 ${gui}"',timeout=45)
+    j=run('powerd status')['journal']
+    assert j['stage']=='restored' and j['reason']=='explicit revert' and j['render'] is None,j
+    machine.succeed('flock -n /run/tuf-control.lock true')
+  '';
   masks = [ "asusd.service" "asus-shutdown.service" "lactd.service" "tuf-initialize.service" "tuf-restore.service" "tuf-power.timer" ];
 in {
   module = { config, lib, ... }: {
@@ -7,7 +16,7 @@ in {
     services.supergfxd.enable = lib.mkForce false;
     services.asusd.enable = lib.mkForce false;
     services.lact.enable = lib.mkForce false;
-    specialisation.current-legacy.configuration = lib.mkIf (!config.isSpecialisation) {
+    specialisation.current-legacy.configuration = lib.mkIf (render && !config.isSpecialisation) {
       environment.etc."tuf-fixture-current".text = "legacy-running";
     };
     systemd.services = lib.mkIf (config.services.tuf-control.mode == "legacy") (lib.genAttrs [ "asusd" "asus-shutdown" "lactd" ] (_: {
@@ -63,10 +72,13 @@ in {
         machine.fail(op('render'))
     machine.wait_for_unit('multi-user.target')
     machine.wait_for_unit('nvidia-powerd.service')
-    change(booted+'/specialisation/current-legacy')
+    rendered=${if render then "True" else "False"}
+    if rendered:
+        change(booted+'/specialisation/current-legacy')
     original=machine.succeed('realpath /run/current-system').strip()
-    assert original!=booted
-    machine.succeed('test -e /etc/tuf-fixture-current')
+    assert (original!=booted)==rendered
+    if rendered:
+        machine.succeed('test -e /etc/tuf-fixture-current')
     gfx=prop('supergfxd','InvocationID')
     initial_stock=active_stock()
     legacy_ready('active')
@@ -92,7 +104,7 @@ in {
     assert prop('tuf-clean-shutdown','ActiveState')=='inactive'
     machine.succeed('test ! -e /run/tuf-control.sock && test -S /run/tuf-control/control.sock')
     machine.fail('systemctl start tuf-controld.socket')
-    assert starts()==1 and run('powerd status')['render_enabled']
+    assert starts()==1 and run('powerd status')['render_enabled']==rendered
     assert not run('powerd trial')['applied'] and accepted()==0
     machine.succeed('systemd-run --unit=tuf-clean-shutdown --remain-after-exit --service-type=oneshot /run/current-system/sw/bin/true')
     code,why=machine.execute(op('powerd trial')+' 2>&1')
@@ -105,13 +117,14 @@ in {
     assert not run('powerd trial')['applied'] and accepted()==0 and starts()==1
     clean()
   '';
-  leave = workload.setup + workload.success + ''
+  leave = (if render then workload.setup + workload.success else manual) + ''
     assert starts()==2
     assert run('probe')['nvml']['enforced_limit_mw']==55000
     clean()
     machine.succeed('sha256sum /var/lib/tuf-control-central/powerd.json >>/run/baseline')
     change(original)
-    machine.succeed('test -e /etc/tuf-fixture-current')
+    if rendered:
+        machine.succeed('test -e /etc/tuf-fixture-current')
     assert machine.succeed('realpath /run/booted-system').strip()==booted
     legacy_ready()
     assert prop('nvidia-powerd','ConditionResult')=='no'
@@ -122,10 +135,11 @@ in {
     legacy_ready()
     clean()
     assert starts()==2
-    machine.succeed('systemctl start nvidia-powerd.service')
-    assert active_stock()!=initial_stock and starts()==3
-    legacy_ready('active')
-    preserved()
+    if rendered:
+        machine.succeed('systemctl start nvidia-powerd.service')
+        assert active_stock()!=initial_stock and starts()==3
+        legacy_ready('active')
+        preserved()
     machine.succeed('flock -n /run/tuf-control.lock true')
   '';
 }

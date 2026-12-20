@@ -60,4 +60,4 @@ jobs:
           .#test-controller .#test-legacy-order .#test-upower .#test-recovery .#test-cooling
           .#test-cpu .#test-session .#test-accessories .#test-graphics
           .#test-lact-audit .#test-powerd .#test-powerd-replacement
-          .#test-powerd-handoff .#test-render .#test-render-handoff
+          .#test-powerd-handoff .#test-gui-handoff .#test-render .#test-render-handoff

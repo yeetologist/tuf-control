@@ -1,10 +1,10 @@
-{ pkgs, package, trial ? false, replacement ? false, handoff ? false, render ? false, private ? false }:
+{ pkgs, package, trial ? false, replacement ? false, handoff ? false, guiHandoff ? false, render ? false, private ? false }:
 let
   python = pkgs.python3.withPackages (p: [ p.dbus-next ]);
   workload = import ./test-render.nix { inherit pkgs; };
-  reboot = handoff && render;
-  trialGui = trial && !render && !handoff && !replacement;
-  transition = import ./test-render-handoff.nix { inherit pkgs workload; };
+  legacyHandoff = handoff && (render || guiHandoff);
+  trialGui = trial && !render && (!handoff || guiHandoff) && !replacement;
+  transition = import ./test-render-handoff.nix { inherit pkgs workload render; };
   powerd = import ./test-powerd.nix { inherit pkgs python; };
   audit = import ./test-lact.nix { inherit pkgs python profiles; };
   editor = import ./test-curve.nix { inherit pkgs; };
@@ -192,16 +192,16 @@ let
   '';
   bindings = [ "/run/fixture/sys/bus/pci/devices:/sys/bus/pci/devices" "/run/fixture/sys/class/dmi/id:/sys/class/dmi/id" "/run/fixture/cpuinfo:/proc/cpuinfo" ];
 in pkgs.testers.runNixOSTest {
-  name = if private then "tuf-lact-audit" else if reboot then "tuf-render-handoff" else if render then "tuf-render" else if handoff then "tuf-powerd-handoff" else if replacement then "tuf-powerd-replacement" else if trial then "tuf-powerd" else "tuf-graphics";
+  name = if private then "tuf-lact-audit" else if guiHandoff then "tuf-gui-handoff" else if legacyHandoff then "tuf-render-handoff" else if render then "tuf-render" else if handoff then "tuf-powerd-handoff" else if replacement then "tuf-powerd-replacement" else if trial then "tuf-powerd" else "tuf-graphics";
   nodes.machine = { lib, config, ... }: let
     legacy = config.services.tuf-control.mode == "legacy";
     candidate = config.isSpecialisation && !legacy;
   in {
-    imports = [ ./module.nix ] ++ lib.optional reboot transition.module;
+    imports = [ ./module.nix ] ++ lib.optional legacyHandoff transition.module;
     environment.etc."tuf-control/render" = lib.mkIf (render && !legacy) { source = workload.launcher; };
     users.users.operator.isNormalUser = true;
     users.users.outsider.isNormalUser = true;
-    services.tuf-control = { enable = true; mode = if reboot then "legacy" else "managed"; takeOwnership = legacy; niriSession = trialGui; privateLactAudit = private; lactCurve = !trial; nvmlProbe = !handoff || candidate; nativeCooling = trial; dynamicBoostTrial = trial && (!handoff || candidate); users = [ "operator" ]; inherit package; };
+    services.tuf-control = { enable = true; mode = if legacyHandoff then "legacy" else "managed"; takeOwnership = legacy; niriSession = trialGui && !guiHandoff; privateLactAudit = private; lactCurve = !trial; nvmlProbe = !handoff || candidate; nativeCooling = trial; dynamicBoostTrial = trial && (!handoff || candidate); users = [ "operator" ]; inherit package; };
     specialisation.tuf-managed.configuration = lib.mkIf (handoff && !config.isSpecialisation) {
       services.tuf-control.mode = lib.mkForce "managed";
     };
@@ -293,14 +293,14 @@ in pkgs.testers.runNixOSTest {
         return json.loads(machine.succeed(op(args)))
     def accepted():
         return int(machine.succeed('systemctl show tuf-nvml.socket -p NAccepted --value'))
-  '' + (if reboot then transition.enter else ''
+  '' + (if legacyHandoff then transition.enter else ''
     machine.wait_for_unit('tuf-controld.service')
     machine.wait_until_succeeds(op('status'),timeout=20)
     machine.fail('su -s /bin/sh outsider -c "tufctl gpu status"')
   '' + pkgs.lib.optionalString handoff powerd.enter) + ''
     machine.wait_for_unit('tuf-nvml.socket')
     machine.succeed('test $(stat -c %a /run/tuf-nvml.sock) = 600')
-  '' + (if private then audit.script else if reboot then transition.leave else if render then workload.script else if handoff then powerd.leave else if replacement then powerd.replacement else if trial then powerd.script else ''
+  '' + (if private then audit.script else if legacyHandoff then transition.leave else if render then workload.script else if handoff then powerd.leave else if replacement then powerd.replacement else if trial then powerd.script else ''
     assert run()['supergfxd'] is None
     machine.fail('systemctl is-active supergfxd')
     machine.fail('systemctl is-active lactd')
