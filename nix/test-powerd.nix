@@ -1,5 +1,6 @@
 { pkgs, python }:
 let
+  gui = import ./test-powerd-gui.nix { inherit pkgs; };
   daemon = pkgs.writeText "powerd.py" ''
     import asyncio, signal
     from pathlib import Path
@@ -134,6 +135,11 @@ in {
     machine.succeed('rm /run/systemd/system/tuf-powerd@.service.d/test.conf; systemctl daemon-reload')
     assert accepted()==0
     machine.succeed('test ! -e '+journal)
+    launches=int(machine.succeed('wc -l </run/fixture/starts'))
+    machine.succeed('mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix')
+    machine.succeed('su -s /bin/sh operator -c "timeout 40 ${gui}"',timeout=45)
+    assert restored()['reason']=='explicit revert'
+    assert int(machine.succeed('wc -l </run/fixture/starts'))==launches+1
     store=json.loads(machine.succeed('tufctl policy status --json'))['store']
     store['workloads']['balanced']['base']['dynamic_boost_trial']=True
     machine.succeed(f"echo '{json.dumps(store)}' >/run/policy; tufctl policy save /run/policy")

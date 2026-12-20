@@ -3,6 +3,7 @@ let
   python = pkgs.python3.withPackages (p: [ p.dbus-next ]);
   workload = import ./test-render.nix { inherit pkgs; };
   reboot = handoff && render;
+  trialGui = trial && !render && !handoff && !replacement;
   transition = import ./test-render-handoff.nix { inherit pkgs workload; };
   powerd = import ./test-powerd.nix { inherit pkgs python; };
   audit = import ./test-lact.nix { inherit pkgs python profiles; };
@@ -228,8 +229,8 @@ in pkgs.testers.runNixOSTest {
       };
     };
     hardware.nvidia.package = lib.mkIf trial powerd.driver;
-    virtualisation.memorySize = if trial then 1024 else 2048;
-    fonts.packages = lib.optional (!trial) pkgs.dejavu_fonts;
+    virtualisation.memorySize = if trial && !trialGui then 1024 else 2048;
+    fonts.packages = lib.optional (!trial || trialGui) pkgs.dejavu_fonts;
     services.dbus.packages = [ (pkgs.writeTextDir "share/dbus-1/system.d/gfx.conf" ''
       <busconfig><policy user="root"><allow own="org.supergfxctl.Daemon"/><allow own="nvidia.powerd.server"/><allow send_destination="org.supergfxctl.Daemon"/></policy></busconfig>
     '') ];
