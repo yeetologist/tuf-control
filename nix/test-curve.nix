@@ -78,7 +78,15 @@ in pkgs.writeShellScript "test-offline-curve" ''
   }
   request_close
   kill -0 "$editor"
-  xdotool key Escape
+  xdotool key --delay 150 Escape Up ctrl+c
+  sleep .5
+  timeout 3 xclip -o -sel clipboard | jq -e '.changes == [{"index":7,"delta_mhz":1},{"index":12,"delta_mhz":1}]'
+  xdotool key --delay 150 Escape Up ctrl+c
+  sleep .5
+  timeout 3 xclip -o -sel clipboard | jq -e '.changes == [{"index":7,"delta_mhz":1},{"index":12,"delta_mhz":2}]'
+  request_close
+  kill -0 "$editor"
+  xdotool key ctrl+Down
   request_close
   kill -0 "$editor"
   request_close

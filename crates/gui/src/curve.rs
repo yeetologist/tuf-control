@@ -183,6 +183,7 @@ impl Editor {
         let step = if shift { 15 } else { 1 };
         let action = match (mods.control, event.keystroke.key.as_str()) {
             (true, key @ ("up" | "down")) if self.reviewing => {
+                self.closing = false;
                 let mut offset = self.review_scroll.offset();
                 offset.y += if key == "up" { px(110.) } else { px(-110.) };
                 self.review_scroll.set_offset(offset);
@@ -201,7 +202,11 @@ impl Editor {
             (false, "f") => Action::Edit(Edit::Flatten(self.anchor)),
             (false, "r") => Action::Edit(Edit::Restore),
             (false, "escape") => {
-                self.select(self.cursor, false);
+                if self.closing {
+                    self.closing = false;
+                } else {
+                    self.select(self.cursor, false);
+                }
                 cx.notify();
                 return;
             }
@@ -397,7 +402,7 @@ impl Render for Editor {
             .child(selection)
             .child(self.tools(cx))
             .child(hint("Click or ← → select · Shift extends · ↑ ↓ shift 1 MHz (Shift: 15) · Ctrl+A all · F flatten · R restore"))
-            .child(hint("Ctrl+Z undo · Ctrl+Shift+Z redo · Ctrl+C copy JSON · V review · Esc collapse selection"))
+            .child(hint("Ctrl+Z undo · Ctrl+Shift+Z redo · Ctrl+C copy JSON · V review · Esc cancel close or collapse selection"))
             .when_else(self.reviewing, |v| v.child(self.review()), |v| v.child(title(columns)).child(self.table(cx)))
     }
 }
