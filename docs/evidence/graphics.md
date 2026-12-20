@@ -460,6 +460,21 @@ Compare the adapter PCI address, connector type, cached status and encoder with 
 
 The hardware fixture separates NVIDIA DP and HDMI from AMD eDP, including disabled, malformed, foreign-card, symlink and suspended cases. In `nix/test-graphics.nix`, the packaged CLI observes DP connect and disconnect while an external transition is pending. A guest reboot discards a pending dedicated target. The next synthetic Hybrid snapshot has a sleeping NVIDIA adapter and DP-1 on Radeon. The test checks no stale target, no backend activation by status, no mode request and no NVML connection after reboot. This is not a physical MUX switch, a verified return to a prior mode or a measurement of power impact.
 
+### Dedicated display readback — 2026-12-20
+
+**Approved read-only check, 19:21:05–06 WIB.** FA507UI, conventional AC, Balanced. The current system matched generation 66 (`ny5frpnz4nklq7ngapzxrnq7nlmlkb2g`); the booted system was still `m6lk5xqwq12vsvr9jslihyqp59qx71pi`. The legacy listener was active, with `jjhifm2cpg71r9bpy4awn558icj0dwfm` in its template. Stock `nvidia-powerd` was **already running**. Do not assume the earlier inactive baseline or use it as a reason to stop the service.
+
+The packaged `5934113` application (`2k2116rmwarpql6rxlldka5hhargwggq`) ran as the normal user in an isolated Observe process, not the deployed socket. Bubblewrap used a private runtime directory, no GPU device nodes, read-only PCI and model information, and the existing system bus. Three `tufctl gpu status --json` responses matched independent `/sys/class/drm` reads of all **12** eDP, DP and HDMI-A entries before and after. The direct comparison used each primary card's `device` link, connector `status` and `enabled`. Niri supplied the active output names and modes separately:
+
+| Adapter | Cached connected and encoder enabled | Niri mode | Disconnected and disabled |
+|---|---|---|---|
+| NVIDIA `0000:01:00.0` (`10de:2860`) | `card1-eDP-1`, `card1-DP-1` | eDP-1 2560×1440 at 165.003 Hz; DP-1 2560×1440 at 179.999 Hz | HDMI-A-1 |
+| AMD `0000:66:00.0` (`1002:1900`) | None | No corresponding enabled output | eDP-2 and DP-2 through DP-9 |
+
+Independent non-activating D-Bus calls matched supergfxd 5.2.7: dedicated `AsusMuxDgpu` reported, configured and solely advertised, hotplug `None`, no pending target or required action. Both other previews reported `Reboot` and three blockers: unadvertised target, one open graphical session and power service not confirmed idle. No Dynamic Boost allocation or manual cap was inferred. NVML and writes were disabled.
+
+Before and after, the deployment, tracked service states and active invocation identities, supergfxd replies, Niri modes, logical layout and VRR, DRM records and both active GPU runtime states matched. The observer exited. No activation, service control, NVIDIA probe, mode or layout change, tuning, reboot or workload. No restore required. This checks the current dedicated-mode inventory only, not pixels, a switch or return, Hybrid/Integrated routing, or the power impact of inspecting a sleeping GPU.
+
 ### Offline transition checks
 
 `nix/test-graphics.nix` now simulates a pending Integrated logout clearing back to Hybrid, an AsusMuxDgpu request with a reboot action, an action without a pending mode, configured/reported mismatch, the target being reported, supergfxd owner replacement, incompatible version and an invalid enum. The packaged controller and CLI returned the expected distinctions. A synthetic NVIDIA eDP connector appeared only with the adapter active. Pending and inconsistent states blocked explicit probes, and the helper accepted zero connections until the intentional eligible probe. No `SetMode` call. The graphics VM finished in 13.71 s. Rust fixtures also cover missing attributes, disabled encoders, malformed or foreign connector names and symlink entries. No physical transition, cancellation, reboot, panel observation or stress workload was performed in this round.
