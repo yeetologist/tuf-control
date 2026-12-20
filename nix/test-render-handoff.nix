@@ -23,29 +23,46 @@ in {
         for unit in ${builtins.toJSON masks}:
             assert prop(unit,'LoadState')=='masked' and prop(unit,'ActiveState')=='inactive',unit
             machine.succeed('test "$(readlink /run/systemd/generator.early/'+unit+')" = /dev/null')
-    def clean():
-        machine.succeed('test ! -e /run/fixture/active && test ! -e /run/fixture/unexpected')
+    def preserved():
+        machine.succeed('test ! -e /run/fixture/unexpected')
         assert prop('supergfxd','InvocationID')==gfx
-        assert prop('nvidia-powerd','MainPID')=='0'
         machine.succeed('sha256sum -c /run/baseline')
         masks()
+    def clean():
+        preserved()
+        machine.succeed('test ! -e /run/fixture/active')
+        assert prop('nvidia-powerd','MainPID')=='0'
+    def active_stock():
+        machine.wait_for_unit('nvidia-powerd.service')
+        machine.succeed('systemctl is-enabled nvidia-powerd && test -e /run/fixture/active')
+        assert prop('nvidia-powerd','SubState')=='running'
+        assert not prop('nvidia-powerd','DropInPaths')
+        pid=prop('nvidia-powerd','MainPID')
+        assert int(pid)>1
+        owner=machine.succeed('busctl --system --auto-start=no call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus GetConnectionUnixProcessID s nvidia.powerd.server').strip()
+        assert owner=='u '+pid,owner
+        invocation=prop('nvidia-powerd','InvocationID')
+        assert invocation and int(invocation,16)!=0
+        return invocation
     def change(path):
         machine.succeed(path+'/bin/switch-to-configuration test >&2')
         machine.succeed(f'test "$(realpath /run/current-system)" = "$(realpath {path})"')
     def starts():
         return int(machine.succeed('wc -l </run/fixture/starts'))
-    def legacy_ready():
+    def legacy_ready(stock_state='inactive'):
         machine.wait_for_unit('tuf-clean-shutdown.service')
         machine.wait_for_unit('tuf-controld.socket')
         machine.succeed('test -S /run/tuf-control.sock && test ! -e /run/tuf-control/control.sock && test ! -e /run/tuf-nvml.sock')
         machine.succeed('test ! -e /etc/tuf-control/render && systemctl is-enabled nvidia-powerd')
         assert prop('tuf-clean-shutdown','SubState')=='exited'
         assert prop('tuf-controld.socket','SubState')=='listening'
-        assert prop('nvidia-powerd','ActiveState')=='inactive'
+        assert prop('nvidia-powerd','ActiveState')==stock_state
         machine.fail(op('render'))
     machine.wait_for_unit('multi-user.target')
     machine.wait_for_unit('nvidia-powerd.service')
     gfx=prop('supergfxd','InvocationID')
+    initial_stock=active_stock()
+    legacy_ready('active')
     machine.succeed('systemctl stop nvidia-powerd.service')
     legacy_ready()
     masks()
@@ -95,6 +112,10 @@ in {
     legacy_ready()
     clean()
     assert starts()==2
+    machine.succeed('systemctl start nvidia-powerd.service')
+    assert active_stock()!=initial_stock and starts()==3
+    legacy_ready('active')
+    preserved()
     machine.succeed('flock -n /run/tuf-control.lock true')
   '';
 }
