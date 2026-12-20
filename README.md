@@ -148,6 +148,8 @@ In central modes, **Graphics → Read status** or `tufctl gpu status --json` req
 
 [Switch tracking and panel evidence](docs/evidence/graphics.md#pending-transitions-and-panel-evidence): repeat **Read status** to compare the last pending target observed by this controller with current supergfxd reports. `last_transition` is in memory only. A cleared request is not proof of cancellation or rollback. Do not resend it or request the opposite mode to cancel. `devices[].edp` shows cached internal connector and encoder state for active adapters, not verified screen routing. No central mode or cancellation writes.
 
+[Configured dGPU hotplug](docs/evidence/graphics.md#configured-dgpu-hotplug-policy) is supergfxd’s policy, not the GPU’s power state. Previews distinguish PCI slot power (`Std`), ASUS firmware (`Asus`) and no hotplug step (`None`). `None` does not rule out driver changes or PCI removal.
+
 When [reported and configured modes disagree](docs/evidence/graphics.md#conflicting-mode-previews), preview actions are **Unavailable**, not `Nothing`. The backend’s current pending action is still shown separately.
 
 A [MUX preview marked Reboot](docs/evidence/graphics.md#mux-actions-before-reboot) does not mean switching waits for reboot or logout. On an external request, supergfxd can change the MUX immediately and may start `nvidia-powerd` when entering dedicated mode. Reading the preview does neither.

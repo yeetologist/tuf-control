@@ -401,6 +401,18 @@ Supergfxctl 5.2.7 `zbus_iface.rs::mode` can report the dedicated MUX state while
 
 `core::graphics::Switching::preview` supplies these warnings through the existing JSON, CLI and GPUI rows. `nix/test-graphics.nix` checks both entry previews, including the Integrated-only note, and packaged terminal output. The VM saw no `SetMode` or helper access from these status reads. This does not simulate successful switching, verify the physical panel or provide a cancellation API.
 
+### Configured dGPU hotplug policy
+
+The old `controller::graphics::switching` discarded the last member of supergfxd 5.2.7 `Config`. The private audit VM changed only that field during the first LACT configuration read and `gpu curve` still succeeded. It is now decoded as `supergfxd.hotplug_type` and included in the paired observations and inspection rechecks. An unknown variant makes the backend unavailable, not `None`.
+
+Reference: `config.rs::GfxConfigDbus`, `pci_device.rs::HotplugType`, `actions.rs::{action_list_for_switch,perform}`, `special_asus.rs::asus_dgpu_set_disabled`. The configured method is not the current power state. `core::graphics::Switching::preview` warns for Hybrid → Integrated (remove) and Integrated → Hybrid or dedicated (add):
+
+- `Std` (0): supergfxd may toggle PCI slot power if a hotplug path exists.
+- `Asus` (1): supergfxd may use the ASUS dGPU-disable control; enabling can also rescan PCI.
+- `None` (2): no such hotplug action. Other stages, including unbinding, driver changes or a MUX write, are not ruled out.
+
+Rust tests cover the three policies and nine source/target pairs, plus conflicting reports. `nix/test-graphics.nix` checks JSON and packaged terminal output, unknown policy refusal and no unexpected mode request or probe. `nix/test-lact.nix` changes `None` to `Asus` with stable reported/configured modes. Both inspections fail before a LACT clock request or helper connection, release the lock and regain eligibility after cleanup. No new D-Bus call or physical operation. This detects observed drift only, not an exclusive reservation or a guarantee that a backend action would succeed.
+
 ### Cached internal display evidence
 
 Linux 7.3.5 `drivers/gpu/drm/drm_sysfs.c` (GPL-2.0), `drm_sysfs_connector_add`, `status_show`, `enabled_show`: `cardN-<connector>` belongs to the primary DRM device. Reads expose the cached connector status and whether an encoder is attached. `hardware::graphics::panels` enumerates only `drm/cardN/cardN-eDP-M` directories below the corresponding PCI function for active `nvidia` or `amdgpu` adapters. It checks matching card numbers, skips symlink entries, bounds discovery, sorts and compares two observations within the existing PCI inventory checks. No EDID, connector detect write, firmware access, PCI configuration read or new NVML operation. Runtime state and routing can still race observation.
