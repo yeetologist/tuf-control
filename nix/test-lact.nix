@@ -35,7 +35,9 @@ in {
       if (o->state == 4 || (o->clock != 0 && o->clock != 2)) return 3;
       o->current = o->clock ? 0 : 777;
       if (!access("/run/fixture/drift",0)) o->current+=iteration++;
-      o->min = -10; o->max=65; return 0;
+      o->min = -10; o->max=65;
+      if (!o->clock && !access("/run/fixture/partial-readback",0)) o->min=66;
+      return 0;
     }
     int nvmlDeviceGetPowerMizerMode_v1(void *d,unsigned *v) { v[0]=0; return 0; }
     int nvmlDeviceGetTemperatureThreshold(void *d,unsigned type,unsigned *v) {
@@ -43,7 +45,10 @@ in {
       *v=85; return 0;
     }
     int nvmlDeviceGetNumFans(void *d,unsigned *n) { *n=2; return 0; }
-    int nvmlDeviceGetFanControlPolicy_v2(void *d,unsigned i,unsigned *v) { *v=0; return 0; }
+    int nvmlDeviceGetFanControlPolicy_v2(void *d,unsigned i,unsigned *v) {
+      *v=i && !access("/run/fixture/partial-readback",0) ? 2 : 0;
+      return 0;
+    }
   '';
   script = ''
     private='/run/tuf-lact/lactd.sock'
@@ -131,10 +136,17 @@ in {
         report=data['vf_curve']['audit']
         assert all(report[key]==expected for key in ['power_limit','power_mizer','thermal_target']),report
         assert not any(report[k] for k in ('writable','exclusive_owner_verified','rollback_verified')),report
-    machine.succeed('rm /run/fixture/lact-case; systemctl stop nvidia-powerd lactd')
+    machine.succeed('rm /run/fixture/lact-case; touch /run/fixture/partial-readback')
+    partial=run('audit')['vf_curve']['audit']
+    graphics=partial['graphics_offsets']['0']
+    assert all(graphics[k]=='unavailable' for k in ('readback','ranges','lact_report')),graphics
+    assert graphics['configured']=='not_configured' and partial['fan_policy']=='unavailable',partial
+    assert partial['memory_offsets']['0']['readback']=='zero_ambiguous',partial
+    assert not any(partial[k] for k in ('writable','exclusive_owner_verified','rollback_verified')),partial
+    machine.succeed('rm /run/fixture/partial-readback; systemctl stop nvidia-powerd lactd')
     assert not run()['can_audit']
     machine.fail(op('audit'))
     machine.fail('systemctl is-active lactd')
-    assert accepted()==9
+    assert accepted()==10
   '';
 }
