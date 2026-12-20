@@ -130,6 +130,11 @@ fn baseline(row: &Row, limits: Option<Limits>) -> BTreeSet<Finding> {
         findings.insert(Finding::MissingPoint);
         return findings;
     };
+    if p.base_frequency_mhz == 0 {
+        findings.insert(Finding::MissingBase);
+    } else if i32::from(p.frequency_mhz) - i32::from(p.base_frequency_mhz) != p.offset_mhz {
+        findings.insert(Finding::BaseDiscrepancy);
+    }
     if let Some(c) = &row.configured {
         findings.extend(check_offset(p.base_frequency_mhz, c.offset_mhz, limits));
         match c.voltage_mv {
@@ -174,8 +179,7 @@ impl Draft {
                     if index == u8::MAX {
                         proposal.insert(Finding::UnsupportedIndex);
                     }
-                    if i32::from(p.frequency_mhz) - i32::from(p.base_frequency_mhz) != p.offset_mhz
-                    {
+                    if baseline.contains(&Finding::BaseDiscrepancy) {
                         proposal.insert(Finding::BaseDiscrepancy);
                     }
                 }

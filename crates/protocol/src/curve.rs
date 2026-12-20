@@ -82,6 +82,9 @@ fn offline_round_trip_is_redacted_and_rejects_inconsistent_evidence() {
     let point = json!({"index":8,"voltage_mv":890,"frequency_mhz":1980,"base_voltage_mv":885,"base_frequency_mhz":1930,"offset_mhz":65});
     let sample = json!({"lact":{"names":["private"]},"writable":false,"vf_curve":{"source":"LACT 0.10.1","writable":false,"points":[{"index":8,"reported":point,"configured":null,"comparison":"no_setting"}]}});
     let mut d = decode(&sample).unwrap();
+    let review = review::lines(&d).join("\n");
+    assert!(review.contains("Reported +65 MHz · Config unset"));
+    assert!(review.contains("offset differs from frequency minus base"));
     assert_eq!(d.edit(8, 8, Edit::Shift(-50)), Some(true));
     let saved = export(&d);
     assert!(!saved.to_string().contains("private"));

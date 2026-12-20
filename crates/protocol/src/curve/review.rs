@@ -75,7 +75,13 @@ fn line(row: &Assessment) -> String {
     let voltage = row
         .reported_voltage_mv
         .map_or_else(|| "—".to_owned(), |mv| format!("{mv} mV"));
-    let mut parts = vec![format!("#{}   {voltage} · Config {before}", row.index)];
+    let reported = row
+        .reported_offset_mhz
+        .map_or_else(|| "unavailable".to_owned(), |n| format!("{n:+} MHz"));
+    let mut parts = vec![format!(
+        "#{}   {voltage} · Reported {reported} · Config {before}",
+        row.index
+    )];
     if row.changed
         && let Some(n) = row.proposed_offset_mhz
     {

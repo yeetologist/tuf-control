@@ -292,10 +292,12 @@ in pkgs.testers.runNixOSTest {
     assert set(draft['evidence']['exposures'])=={'other_settings','power_mizer','memory_offsets','profile_hooks'},draft
     assert '777' not in json.dumps(draft) and 'private' not in json.dumps(draft)
     machine.succeed('rm /run/fixture/inspected /run/fixture/clocks')
+    original=run('review /tmp/sample.json')['points'][0]
+    assert not original['changed'] and not original['proposal'] and original['baseline']==['base_discrepancy'],original
     report=run('review /tmp/draft.json')
     assert report['offline'] and not any(report[k] for k in ('writable','rollback_verified','exclusive_owner_verified'))
     a,b,c=report['points']
-    assert a['proposed_offset_mhz']==45 and 'base_discrepancy' in a['proposal'],a
+    assert a['baseline']==original['baseline'] and a['proposed_offset_mhz']==45 and 'base_discrepancy' in a['proposal'],a
     assert b['baseline']==['missing_point'] and b['proposed_offset_mhz']==-50 and not b['changed'],b
     assert c['original_offset_mhz'] is None and c['proposed_offset_mhz']==-15 and 'outside_p0' in c['proposal'],c
     machine.fail(op('review /tmp/draft.json --apply'))
