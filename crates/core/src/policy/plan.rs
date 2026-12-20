@@ -68,6 +68,8 @@ pub struct ResolvedWorkload {
     pub cpu: Resolved<CpuSettings>,
     pub cooling: ResolvedCooling,
     pub gpu: Resolved<String>,
+    #[serde(default)]
+    pub dynamic_boost_trial: bool,
     pub display_hz: Resolved<u16>,
     pub required: Vec<Domain>,
     pub carryover_warnings: Vec<String>,
@@ -383,6 +385,16 @@ impl PolicyStore {
         )?;
         let cooling = resolve_cooling(self, &workload.base, variant)?;
         let gpu = resolve_gpu(self, &workload.base, variant)?;
+        let dynamic_boost_trial = variant
+            .and_then(|v| v.dynamic_boost_trial)
+            .or(workload.base.dynamic_boost_trial)
+            .unwrap_or(false);
+        if dynamic_boost_trial {
+            warnings.push(
+                "Dynamic Boost is an explicit AC-only trial, never started by workload execution"
+                    .into(),
+            );
+        }
         let display_hz = resolve_control(&workload.base.display_hz, variant.map(|v| &v.display_hz));
         let mut required: BTreeSet<Domain> = workload.required.iter().copied().collect();
         if matches!(cooling, ResolvedCooling::Custom { .. })
@@ -413,6 +425,7 @@ impl PolicyStore {
             cpu,
             cooling,
             gpu,
+            dynamic_boost_trial,
             display_hz,
             required: required.into_iter().collect(),
             carryover_warnings,
@@ -439,6 +452,28 @@ impl PolicyStore {
         let snapshot = self.resolve_workload(id, workload, source, automatic)?;
         let [platform, cooling, cpu, gpu, display] = domain_actions(&snapshot);
         let mut builder = PlanBuilder::new(source, caps.supported_hardware);
+        if snapshot.dynamic_boost_trial {
+            builder.push(
+                "dynamic_boost",
+                Some("Manual NVIDIA service trial only".into()),
+                true,
+                Access::Unavailable,
+                "stop only the owned trial and verify baseline",
+            );
+        }
+        let needs_pair = platform.is_some() || snapshot.required.contains(&Domain::Cooling);
+        if needs_pair && cooling.is_none() {
+            builder.blockers.push("cooling: explicit factory or custom cooling required before platform or dependent power changes".to_owned());
+        }
+        if let ResolvedCooling::Custom { curves, .. } = snapshot.cooling
+            && [curves.cpu, curves.gpu]
+                .iter()
+                .any(|fan| fan.duty_percent[0] == 0)
+        {
+            builder
+                .blockers
+                .push("cooling: custom zero duty is not supported".to_owned());
+        }
         let req = |domain: Domain| snapshot.required.contains(&domain);
         builder.push(
             "platform",
@@ -450,7 +485,7 @@ impl PolicyStore {
         builder.push(
             "cooling",
             cooling,
-            req(Domain::Cooling),
+            needs_pair,
             caps.cooling,
             "restore previous curves or release to factory",
         );
@@ -459,7 +494,7 @@ impl PolicyStore {
             cpu,
             req(Domain::Cpu),
             caps.cpu,
-            "clear CO, disable boost and restore previous limits",
+            "disable boost, request CO zero; previous limits require explicit verified restore",
         );
         builder.push(
             "gpu",
@@ -510,6 +545,7 @@ impl ResolvedWorkload {
             || self.cpu != fresh.cpu
             || self.cooling != fresh.cooling
             || self.gpu != fresh.gpu
+            || self.dynamic_boost_trial != fresh.dynamic_boost_trial
             || self.display_hz != fresh.display_hz
             || self.required != fresh.required
     }

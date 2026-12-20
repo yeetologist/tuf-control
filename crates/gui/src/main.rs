@@ -1,6 +1,14 @@
+mod accessories;
 mod battery;
+mod cpu;
+mod curve;
+mod display;
+mod graphics;
 mod monitor;
+mod powerd;
+mod render;
 mod status;
+mod thermal;
 mod views;
 use gpui::{
     AppContext, Application, Bounds, Div, FontWeight, SharedString, Stateful, TitlebarOptions,
@@ -20,12 +28,19 @@ struct Panel {
     msg: String,
     busy: bool,
     confirm: Option<String>,
+    accessories: accessories::Draft,
+    thermal_preview: Option<Request>,
+    display_preview: Option<tuf_core::display::Preview>,
+    cpu_preview: Option<tuf_core::cpu::Preview>,
     charge: i32,
     advanced: bool,
     page: usize,
     active: String,
     failure: Option<String>,
     blocked: bool,
+    graphics: graphics::Sample,
+    render: render::Trial,
+    powerd_preview: Option<(std::time::Instant, tuf_core::powerd::Preview)>,
     inspect: Value,
 }
 const MINT: u32 = 0x70_e4_be;
@@ -147,11 +162,18 @@ impl Panel {
             charge: 80,
             busy: false,
             confirm: None,
+            accessories: accessories::Draft::default(),
+            thermal_preview: None,
+            display_preview: None,
+            cpu_preview: None,
             advanced: false,
             page: 0,
             active: "—".into(),
             failure: None,
             blocked: false,
+            graphics: None,
+            render: render::Trial::default(),
+            powerd_preview: None,
             inspect: Value::Null,
         };
         app.send(Request::Status, cx);
@@ -371,6 +393,7 @@ impl Panel {
 impl Render for Panel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = match &self.controller {
+            _ if self.render.cancel.is_some() => self.running_render(cx),
             Controller::Legacy(readings) => self.legacy(readings, cx),
             Controller::Central(snapshot) => self.battery(snapshot, cx),
             Controller::Connecting => card()
@@ -404,13 +427,35 @@ impl Render for Panel {
     }
 }
 fn main() {
-    Application::new().run(|cx| {
-        cx.on_window_closed(|cx| {
-            if cx.windows().is_empty() {
+    let mut args = std::env::args_os().skip(1);
+    let offline = match args.next() {
+        None => None,
+        Some(flag) if flag == "--vf-draft" => {
+            let Some(draft) = args
+                .next()
+                .filter(|_| args.next().is_none())
+                .and_then(|path| tuf_protocol::curve::load(path.as_ref()))
+            else {
+                eprintln!("Expected --vf-draft FILE with a GPU curve or offline draft JSON");
+                std::process::exit(2);
+            };
+            Some(draft)
+        }
+        Some(_) => {
+            eprintln!("Usage: tuf-control [--vf-draft FILE]");
+            std::process::exit(2);
+        }
+    };
+    Application::new().run(move |cx| {
+        if let Some(draft) = offline {
+            if curve::open(draft, cx) {
+                cx.activate(true);
+            } else {
+                eprintln!("Cannot open V/F editor");
                 cx.quit();
             }
-        })
-        .detach();
+            return;
+        }
         if let Err(error) = cx.open_window(
             WindowOptions {
                 app_id: Some("tuf-control".into()),

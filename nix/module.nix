@@ -25,6 +25,15 @@ in {
       description = "Observe by default; legacy keeps the old stack. Managed controls charging. Recovery boots without the controller for explicit offline repairs.";
     };
     enable = lib.mkEnableOption "FA507UI TUF Control";
+    renderTrial = lib.mkEnableOption "supervised user-mode FurMark Vulkan verification with Managed Dynamic Boost";
+    dynamicBoostTrial = lib.mkEnableOption "isolated 15-second NVIDIA Dynamic Boost trials on Managed AC";
+    privateLactAudit = lib.mkEnableOption "private LACT socket and read-only GPU recovery audit (changes access and restarts an explicitly enabled LACT service on deployment)";
+    lactCurve = lib.mkEnableOption "on-demand, read-only LACT NVIDIA V/F inspection in Managed mode without native cooling";
+    nvmlProbe = lib.mkEnableOption "isolated on-demand active NVIDIA telemetry in Managed mode";
+    nativeAccessories = lib.mkEnableOption "experimental managed FA507UI overdrive and keyboard controls";
+    niriSession = lib.mkEnableOption "unprivileged Niri display session and guarded Managed display trials";
+    managedCpu = lib.mkEnableOption "experimental manual AC CPU transactions with RyzenAdj and verified native cooling";
+    nativeCooling = lib.mkEnableOption "experimental managed ASUS profile and coordinated CPU/GPU curve transactions";
     users = lib.mkOption { type = lib.types.listOf lib.types.str; default = []; };
     package = lib.mkOption { type = lib.types.package; default = pkgs.callPackage ./package.nix {}; };
     takeOwnership = lib.mkEnableOption "coordinate ASUS EPP and platform switching; back up asusd.ron first";
@@ -90,7 +99,7 @@ in {
     };
   };
   users.groups.tuf-control = {};
-  systemd.sockets.tuf-controld = {
+  systemd.sockets.tuf-controld = lib.mkIf (cfg.mode == "legacy") {
     wantedBy = [ "sockets.target" ];
     socketConfig = {
       ListenStream = "/run/tuf-control.sock";
@@ -101,7 +110,7 @@ in {
       RemoveOnStop = true;
     };
   };
-  systemd.services."tuf-controld@" = {
+  systemd.services."tuf-controld@" = lib.mkIf (cfg.mode == "legacy") {
     description = "TUF workload profile request";
     serviceConfig = sandbox // {
       ExecStart = "${daemon}/bin/tuf-controld";

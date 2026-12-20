@@ -102,15 +102,15 @@ fn wait_for_power(events: &UnixDatagram) -> Result<()> {
             }
             events.set_nonblocking(false)
         }
-        Err(e)
-            if matches!(
-                e.kind(),
-                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-            ) =>
-        {
-            Ok(())
-        }
-        Err(e) => Err(e),
+        Err(e) => power_wait_error(e),
+    }
+}
+
+fn power_wait_error(error: Error) -> Result<()> {
+    use std::io::ErrorKind;
+    match error.kind() {
+        ErrorKind::Interrupted | ErrorKind::WouldBlock | ErrorKind::TimedOut => Ok(()),
+        _ => Err(error),
     }
 }
 
@@ -132,8 +132,12 @@ pub(super) fn run(mode: &str) -> Result<()> {
     fs::set_permissions(path, fs::Permissions::from_mode(0o660))?;
     let events = UnixDatagram::bind(POWER_SOCKET)?;
     fs::set_permissions(POWER_SOCKET, fs::Permissions::from_mode(0o600))?;
-    events.set_read_timeout(Some(Duration::from_secs(5)))?;
     let controller = Arc::new(Controller::new(Paths::default(), mode));
+    events.set_read_timeout(Some(Duration::from_secs(if controller.powerd_enabled() {
+        1
+    } else {
+        5
+    })))?;
     let sampler = Arc::clone(&controller);
     thread::spawn(move || sample(&sampler, &events));
     listen(&listener, &controller)

@@ -1,0 +1,191 @@
+use super::{Point, Row, compare, review::Evidence};
+use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+
+const HISTORY: usize = 64;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Edit {
+    Shift(i32),
+    Flatten(u8),
+    Restore,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Change {
+    pub index: u8,
+    pub delta_mhz: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Preview {
+    pub frequency_mhz: u16,
+    pub offset_mhz: i32,
+}
+
+fn preview(point: &Point, delta: i32) -> Option<Preview> {
+    let frequency_mhz = u16::try_from(i32::from(point.frequency_mhz).checked_add(delta)?).ok()?;
+    let offset_mhz = point.offset_mhz.checked_add(delta)?;
+    (frequency_mhz != 0).then_some(Preview {
+        frequency_mhz,
+        offset_mhz,
+    })
+}
+
+pub struct Draft {
+    rows: Vec<Row>,
+    evidence: Option<Evidence>,
+    deltas: Vec<i32>,
+    undo: VecDeque<Vec<i32>>,
+    redo: Vec<Vec<i32>>,
+}
+
+impl Draft {
+    #[must_use]
+    pub fn new(rows: Vec<Row>, changes: &[Change]) -> Option<Self> {
+        if rows.len() > 256 || changes.len() > rows.len() {
+            return None;
+        }
+        let points = rows.iter().filter_map(|r| r.reported.clone()).collect();
+        let settings = rows
+            .iter()
+            .filter_map(|r| Some((r.index, r.configured.clone()?)))
+            .collect();
+        if compare(points, settings)? != rows
+            || changes
+                .windows(2)
+                .any(|pair| pair[0].index >= pair[1].index)
+        {
+            return None;
+        }
+        let mut deltas = vec![0; rows.len()];
+        for change in changes {
+            let i = rows.binary_search_by_key(&change.index, |r| r.index).ok()?;
+            preview(rows[i].reported.as_ref()?, change.delta_mhz)?;
+            if change.delta_mhz == 0 {
+                return None;
+            }
+            deltas[i] = change.delta_mhz;
+        }
+        Some(Self {
+            rows,
+            evidence: None,
+            deltas,
+            undo: VecDeque::new(),
+            redo: Vec::new(),
+        })
+    }
+
+    #[must_use]
+    pub fn with_evidence(mut self, evidence: Evidence) -> Option<Self> {
+        if evidence.graphics_p0.is_some_and(|range| !range.valid()) {
+            return None;
+        }
+        self.evidence = Some(evidence);
+        Some(self)
+    }
+
+    #[must_use]
+    pub fn evidence(&self) -> Option<&Evidence> {
+        self.evidence.as_ref()
+    }
+
+    #[must_use]
+    pub fn rows(&self) -> &[Row] {
+        &self.rows
+    }
+
+    #[must_use]
+    pub fn changes(&self) -> Vec<Change> {
+        self.rows
+            .iter()
+            .zip(&self.deltas)
+            .filter_map(|(row, &delta_mhz)| {
+                (delta_mhz != 0).then_some(Change {
+                    index: row.index,
+                    delta_mhz,
+                })
+            })
+            .collect()
+    }
+
+    fn position(&self, index: u8) -> Option<usize> {
+        let pos = self.rows.binary_search_by_key(&index, |r| r.index).ok()?;
+        self.rows[pos].reported.as_ref()?;
+        Some(pos)
+    }
+
+    #[must_use]
+    pub fn at(&self, index: u8) -> Option<Preview> {
+        let pos = self.position(index)?;
+        preview(self.rows[pos].reported.as_ref()?, self.deltas[pos])
+    }
+
+    #[must_use]
+    pub fn descending_steps(&self) -> usize {
+        let mut last = None;
+        self.rows
+            .iter()
+            .filter_map(|r| self.at(r.index))
+            .filter(|p| {
+                last.replace(p.frequency_mhz)
+                    .is_some_and(|prev| prev > p.frequency_mhz)
+            })
+            .count()
+    }
+
+    pub fn edit(&mut self, first: u8, last: u8, action: Edit) -> Option<bool> {
+        let start = self.position(first)?;
+        let end = self.position(last)?;
+        if end < start {
+            return None;
+        }
+        let mut next = self.deltas.clone();
+        for (r, delta) in self.rows[start..=end].iter().zip(&mut next[start..=end]) {
+            let Some(p) = r.reported.as_ref() else {
+                continue;
+            };
+            *delta = match action {
+                Edit::Shift(by) => delta.checked_add(by)?,
+                Edit::Restore => 0,
+                Edit::Flatten(anchor) if (first..=last).contains(&anchor) => {
+                    i32::from(self.at(anchor)?.frequency_mhz) - i32::from(p.frequency_mhz)
+                }
+                Edit::Flatten(_) => return None,
+            };
+            preview(p, *delta)?;
+        }
+        if next == self.deltas {
+            return Some(false);
+        }
+        if self.undo.len() == HISTORY {
+            self.undo.pop_front();
+        }
+        self.undo
+            .push_back(std::mem::replace(&mut self.deltas, next));
+        self.redo.clear();
+        Some(true)
+    }
+
+    pub fn undo(&mut self) -> bool {
+        let Some(previous) = self.undo.pop_back() else {
+            return false;
+        };
+        self.redo
+            .push(std::mem::replace(&mut self.deltas, previous));
+        true
+    }
+
+    pub fn redo(&mut self) -> bool {
+        let Some(next) = self.redo.pop() else {
+            return false;
+        };
+        self.undo
+            .push_back(std::mem::replace(&mut self.deltas, next));
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests;

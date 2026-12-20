@@ -6,11 +6,11 @@ license="MIT"
 [dependencies]
 tuf-core.workspace=true
 tuf-protocol.workspace=true
-tuf-hardware.workspace=true
+tuf-hardware = { workspace = true, features = ["nvml-wrapper"] }
 serde_json.workspace=true
 serde.workspace=true
 zbus = "5.19"
-rustix = { version = "1.1", features = ["time"] }
+rustix = { version = "1.1", features = ["time", "net", "process"] }
 
 [lints]
 workspace = true

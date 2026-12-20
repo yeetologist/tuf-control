@@ -1,28 +1,40 @@
 name: CI
-on: [push, pull_request, workflow_dispatch]
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
 permissions:
   contents: read
+
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
+
+env:
+  NIX_CONFIG: "extra-experimental-features = nix-command flakes"
+
 jobs:
   rust:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@v31
+      - uses: DeterminateSystems/magic-nix-cache-action@v13
       - uses: Swatinem/rust-cache@v2
       - run: python3 .github/check-source.py
       - run: nix develop -c cargo fmt --all -- --check
       - run: nix develop -c cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: nix develop -c cargo test --locked --workspace
       - run: nix develop -c cargo build --release --locked --workspace
+
   nix:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -30,4 +42,22 @@ jobs:
       - uses: cachix/install-nix-action@v31
       - uses: DeterminateSystems/magic-nix-cache-action@v13
       - run: nix flake check --print-build-logs
-      - run: nix build .#tuf-control .#tufctl .#tuf-controld
+      - run: nix build --no-link --print-out-paths -L .#tuf-control .#tufctl .#tuf-controld
+
+  vm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    needs: [rust, nix]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v31
+      - uses: DeterminateSystems/magic-nix-cache-action@v13
+      - name: Run controller and graphics VM tests
+        run: >-
+          nix build --no-link -L --print-out-paths --max-jobs 2
+          .#test-controller .#test-upower .#test-recovery .#test-cooling
+          .#test-cpu .#test-session .#test-accessories .#test-graphics
+          .#test-lact-audit .#test-powerd .#test-powerd-replacement
+          .#test-powerd-handoff .#test-render .#test-render-handoff

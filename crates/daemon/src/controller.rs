@@ -1,5 +1,11 @@
+mod accessory;
 mod conservation;
+mod cpu;
+mod graphics;
+mod lact;
 mod policy;
+mod powerd;
+mod thermal;
 use crate::{
     charge::{self, Record},
     upower::{self, Policy},
@@ -15,9 +21,26 @@ use std::{
 use tuf_hardware::{battery, discovery};
 use tuf_protocol::Request;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum LactAccess {
+    Profiles,
+    Curve,
+    Private,
+}
+
 pub(super) struct Paths {
     pub now: fn() -> u64,
     pub policy: fn(&str) -> Policy,
+    pub cooling: bool,
+    pub display: bool,
+    pub lact: LactAccess,
+    pub nvml: Option<PathBuf>,
+    pub renderer: Option<PathBuf>,
+    pub powerd: Option<PathBuf>,
+    pub accessories: bool,
+    pub ryzen: Option<PathBuf>,
+    pub legacy: PathBuf,
+    pub units: PathBuf,
     pub sys: PathBuf,
     pub cpuinfo: PathBuf,
     pub boot: PathBuf,
@@ -33,6 +56,28 @@ impl Default for Paths {
                     .unsigned_abs()
             },
             policy: upower::policy,
+            renderer: std::env::var_os("TUF_RENDER")
+                .map(PathBuf::from)
+                .filter(|p| p.starts_with("/nix/store")),
+            powerd: (std::env::var("TUF_POWERD_TRIAL").as_deref() == Ok("1"))
+                .then(|| PathBuf::from("/var/lib/tuf-control-central/powerd.json")),
+            lact: if std::env::var("TUF_LACT_PRIVATE").as_deref() == Ok("1") {
+                LactAccess::Private
+            } else if std::env::var("TUF_LACT_CURVE").as_deref() == Ok("1") {
+                LactAccess::Curve
+            } else {
+                LactAccess::Profiles
+            },
+            nvml: (std::env::var("TUF_NVML").as_deref() == Ok("1"))
+                .then(|| PathBuf::from("/run/tuf-nvml.sock")),
+            accessories: std::env::var("TUF_ACCESSORIES").as_deref() == Ok("1"),
+            display: std::env::var("TUF_NIRI").as_deref() == Ok("1"),
+            cooling: std::env::var("TUF_NATIVE_COOLING").as_deref() == Ok("1"),
+            ryzen: std::env::var_os("TUF_RYZENADJ")
+                .map(PathBuf::from)
+                .filter(|p| p.starts_with("/nix/store")),
+            legacy: "/var/lib/tuf-control".into(),
+            units: "/etc/systemd/system".into(),
             sys: "/sys".into(),
             cpuinfo: "/proc/cpuinfo".into(),
             boot: "/proc/sys/kernel/random/boot_id".into(),
@@ -138,6 +183,11 @@ impl Paths {
         v["mode"] = json!(mode);
         v["protocol"] = json!(1);
         v["version"] = json!(env!("CARGO_PKG_VERSION"));
+        v["accessories"] = self.accessory_status(mode == "managed");
+        v["graphics_available"] = json!(true);
+        v["display_session"] = json!(self.display);
+        v["cpu"] = self.cpu_status(mode == "managed");
+        v["cooling"] = self.thermal_status(mode == "managed");
         v["battery"] = self.battery(mode == "managed", v["supported"] == true);
         v
     }
@@ -147,6 +197,8 @@ pub(super) struct Controller {
     mode: String,
     latest: RwLock<(Instant, Value)>,
     writer: Mutex<()>,
+    graphics_lock: Mutex<tuf_core::graphics::Tracker>,
+    powerd_lease: Mutex<Option<std::fs::File>>,
 }
 impl Controller {
     pub(super) fn new(paths: Paths, mode: &str) -> Self {
@@ -156,6 +208,8 @@ impl Controller {
             mode: mode.to_owned(),
             latest,
             writer: Mutex::new(()),
+            graphics_lock: Mutex::default(),
+            powerd_lease: Mutex::new(None),
         }
     }
     fn refresh(&self) -> Result<()> {
@@ -174,12 +228,25 @@ impl Controller {
         let Ok(_lease) = self.writer.try_lock() else {
             return Ok(());
         };
+        if self.powerd_enabled() {
+            self.powerd_tick();
+        }
         if self.mode == "managed"
             && self.status()?["battery"]["full_once"].is_object()
             && let Err(e) = self.paths.reconcile()
         {
             self.refresh()?;
             return Err(e);
+        }
+        if self.mode == "managed"
+            && let Err(e) = self.paths.check_drift()
+        {
+            eprintln!("cooling verification failed: {e}");
+        }
+        if self.mode == "managed"
+            && let Err(e) = self.paths.check_cpu_drift()
+        {
+            eprintln!("CPU verification failed: {e}");
         }
         self.refresh()
     }
@@ -189,8 +256,15 @@ impl Controller {
             .read()
             .map_err(|_| Error::other("cache unavailable"))?;
         let mut v = latest.1.clone();
+        v["powerd"] = self.powerd_status();
         v["age_ms"] = json!(latest.0.elapsed().as_millis());
         Ok(v)
+    }
+    fn check_trial(&self) -> Result<()> {
+        if self.powerd_enabled() && self.paths.trial_pending()? {
+            return Err(Error::other("active or unresolved Dynamic Boost trial"));
+        }
+        Ok(())
     }
     fn change(&self, request: &Request) -> Result<Value> {
         if self.mode != "managed" {
@@ -200,7 +274,20 @@ impl Controller {
             .writer
             .try_lock()
             .map_err(|_| Error::other("busy: observation or transaction in progress"))?;
-        let result = self.paths.execute(request);
+        self.check_trial()?;
+        let result = match request {
+            Request::AccessoryApply { .. } => self.paths.accessory_change(request),
+            Request::CpuProbe
+            | Request::CpuApply { .. }
+            | Request::CpuRestore { .. }
+            | Request::CpuRestoreReduced { .. }
+            | Request::CpuReduceKeep { .. }
+            | Request::CpuReduce => self.paths.cpu_change(request),
+            Request::CoolingApply { .. } | Request::CoolingRevalidate { .. } => {
+                self.paths.thermal_change(request)
+            }
+            _ => self.paths.execute(request),
+        };
         self.refresh()?;
         result
     }
@@ -212,11 +299,48 @@ impl Controller {
             .writer
             .try_lock()
             .map_err(|_| Error::other("busy: observation or transaction in progress"))?;
-        self.paths.policy_write(request)
+        self.check_trial()?;
+        let result = self.paths.policy_write(request);
+        if self.paths.cooling {
+            self.refresh()?;
+        }
+        result
     }
     pub(super) fn handle(&self, request: &Request) -> Result<Value> {
         match request {
             Request::Status | Request::Inspect | Request::Capabilities => self.status(),
+            Request::PowerdStatus {} => Ok(self.powerd_status()),
+            Request::PowerdPreview { .. }
+            | Request::RenderStart { .. }
+            | Request::RenderPulse { .. }
+            | Request::RenderFinish { .. }
+            | Request::PowerdStart { .. }
+            | Request::PowerdRevert { .. } => self.powerd_action(request),
+            Request::GpuStatus {}
+            | Request::GpuProbe {}
+            | Request::GpuCurve {}
+            | Request::GpuAudit {} => self.graphics(request),
+            Request::DisplayPolicy => self.paths.display_policy(self.mode == "managed"),
+            Request::AccessoriesStatus => {
+                let s = self.status()?;
+                let mut info = s["accessories"].clone();
+                info["age_ms"] = s["age_ms"].clone();
+                Ok(info)
+            }
+            Request::CpuStatus => {
+                let s = self.status()?;
+                let mut info = s["cpu"].clone();
+                info["age_ms"] = s["age_ms"].clone();
+                info["mode"] = s["mode"].clone();
+                Ok(info)
+            }
+            Request::CoolingStatus => {
+                let s = self.status()?;
+                let mut info = s["cooling"].clone();
+                info["age_ms"] = s["age_ms"].clone();
+                info["mode"] = s["mode"].clone();
+                Ok(info)
+            }
             Request::BatteryStatus => {
                 let s = self.status()?;
                 let mut b = s["battery"].clone();
@@ -236,13 +360,22 @@ impl Controller {
             | Request::PolicyRestoreRevision { .. }
             | Request::PolicyImport { .. }
             | Request::PolicyMigrate { apply: true, .. } => self.policy_change(request),
-            Request::Charge { .. }
+            Request::AccessoryApply { .. }
+            | Request::CpuProbe
+            | Request::CpuApply { .. }
+            | Request::CpuRestore { .. }
+            | Request::CpuRestoreReduced { .. }
+            | Request::CpuReduceKeep { .. }
+            | Request::CpuReduce
+            | Request::CoolingApply { .. }
+            | Request::CoolingRevalidate { .. }
+            | Request::Charge { .. }
             | Request::RestoreCharge
             | Request::SaveCharge { .. }
             | Request::FullOnce { .. }
             | Request::CancelFull => self.change(request),
             _ => Err(Error::other(
-                "operation not available in central deployment; only battery management is supported",
+                "operation not available in central deployment",
             )),
         }
     }

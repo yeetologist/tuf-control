@@ -6,6 +6,7 @@ license="MIT"
 [dependencies]
 tuf-core.workspace=true
 serde_json.workspace=true
+nvml-wrapper = { version = "0.13", optional = true }
 
 [lints]
 workspace = true

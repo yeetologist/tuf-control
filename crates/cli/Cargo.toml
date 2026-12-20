@@ -6,6 +6,7 @@ license="MIT"
 [dependencies]
 tuf-core.workspace=true
 tuf-protocol.workspace=true
+tuf-render={path="../render"}
 tuf-hardware.workspace=true
 serde_json.workspace=true
 

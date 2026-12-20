@@ -109,8 +109,29 @@ impl Snapshot {
 }
 
 impl Controller {
-    fn permits(&self, request: &Request) -> bool {
+    fn permits_trial(&self, request: &Request) -> bool {
+        let Self::Central(s) = self else { return false };
+        let info = &s.data["powerd"];
+        if s.data["mode"] != "managed" || info["enabled"] != true {
+            return false;
+        }
+        if let Request::PowerdRevert { id } = request {
+            return info["journal"]["stage"] == "running"
+                && info["journal"]["id"].as_str() == Some(id);
+        }
+        s.fresh()
+            && s.data["supported"] == true
+            && info["error"].is_null()
+            && (info["journal"].is_null() || info["journal"]["stage"] == "restored")
+    }
+    pub(super) fn permits(&self, request: &Request) -> bool {
         match (self, request) {
+            (
+                _,
+                Request::PowerdStart { .. }
+                | Request::PowerdPreview { .. }
+                | Request::PowerdRevert { .. },
+            ) => self.permits_trial(request),
             (Self::Central(s), Request::SaveCharge { percent }) => {
                 s.adjustable()
                     && s.data["battery"].get("normal_percent").is_some()
@@ -122,9 +143,77 @@ impl Controller {
             (Self::Central(s), Request::CancelFull) => {
                 s.data["battery"]["full_once"].is_object() && s.restore_target().is_some()
             }
-            (_, Request::SaveCharge { .. } | Request::FullOnce { .. } | Request::CancelFull) => {
-                false
+            (
+                Self::Central(s),
+                Request::CpuProbe
+                | Request::CpuApply { .. }
+                | Request::CpuRestore { .. }
+                | Request::CpuRestoreReduced { .. }
+                | Request::CpuReduceKeep { .. }
+                | Request::CpuReduce,
+            ) => {
+                let info = &s.data["cpu"];
+                s.fresh()
+                    && s.data["mode"] == "managed"
+                    && s.data["supported"] == true
+                    && match request {
+                        Request::CpuProbe => info["can_probe"] == true,
+                        Request::CpuRestore { expected }
+                        | Request::CpuRestoreReduced { expected } => {
+                            tuf_protocol::cpu_restore(info).is_ok_and(|r| {
+                                std::mem::discriminant(&r) == std::mem::discriminant(request)
+                            }) && serde_json::to_value(expected).is_ok_and(|v| v == info["restore"])
+                        }
+                        Request::CpuReduceKeep { expected } => {
+                            info["can_retain_snapshot"] == true
+                                && serde_json::to_value(expected)
+                                    .is_ok_and(|v| v == info["restore"])
+                        }
+                        Request::CpuReduce => info["can_reduce"] == true,
+                        Request::CpuApply {
+                            preview,
+                            confirm_co,
+                        } => tuf_protocol::cpu_preview(info, &preview.id).is_ok_and(|p| {
+                            p == *preview && (p.settings.curve_optimizer_steps < 0) == *confirm_co
+                        }),
+                        _ => false,
+                    }
             }
+            (Self::Central(s), Request::AccessoryApply { .. }) => {
+                s.fresh()
+                    && s.data["mode"] == "managed"
+                    && s.data["supported"] == true
+                    && tuf_protocol::check_accessory(&s.data["accessories"], request).is_ok()
+            }
+            (Self::Central(s), Request::CoolingRevalidate { .. }) => {
+                s.fresh()
+                    && s.data["mode"] == "managed"
+                    && s.data["cooling"]["factory_review"].is_object()
+            }
+            (Self::Central(s), Request::CoolingApply { .. }) => {
+                s.fresh()
+                    && s.data["mode"] == "managed"
+                    && s.data["supported"] == true
+                    && s.data["cooling"]["writable"] == true
+            }
+            (
+                _,
+                Request::AccessoryApply { .. }
+                | Request::SaveCharge { .. }
+                | Request::FullOnce { .. }
+                | Request::CancelFull
+                | Request::CpuProbe
+                | Request::CpuApply { .. }
+                | Request::CpuRestore { .. }
+                | Request::CpuRestoreReduced { .. }
+                | Request::CpuReduceKeep { .. }
+                | Request::CpuReduce
+                | Request::CoolingApply { .. }
+                | Request::CoolingRevalidate { .. }
+                | Request::RenderStart { .. }
+                | Request::RenderPulse { .. }
+                | Request::RenderFinish { .. },
+            ) => false,
             (_, Request::Status) | (Self::Legacy(_), _) => true,
             (Self::Central(s), Request::Charge { percent }) => {
                 s.adjustable() && (40..=100).contains(percent)
@@ -151,24 +240,29 @@ struct Update {
 }
 
 fn status() -> Result<Update, String> {
-    let data = call(Request::Status).map_err(|e| e.to_string())?;
+    let mut data = call(Request::Status).map_err(|e| e.to_string())?;
     if let Some(config) = legacy_config(&data)? {
         Ok(Update {
             controller: Controller::Legacy(Readings::legacy()),
             legacy: Some((config, data)),
         })
     } else {
+        let received = Instant::now();
+        if data["display_session"] == true {
+            data["display"] = tuf_protocol::session::call(&tuf_protocol::session::Request::Status)
+                .unwrap_or_else(
+                    |e| serde_json::json!({"error":format!("Session unavailable: {e}")}),
+                );
+        }
         Ok(Update {
-            controller: Controller::Central(Snapshot {
-                data,
-                received: Instant::now(),
-            }),
+            controller: Controller::Central(Snapshot { data, received }),
             legacy: None,
         })
     }
 }
 
 fn request(req: Request) -> Result<(String, Option<Value>), String> {
+    let accessory = matches!(req, Request::AccessoryApply { .. });
     let inspect = matches!(req, Request::Inspect);
     let apply = matches!(req, Request::Apply { .. });
     let charge = matches!(
@@ -179,7 +273,35 @@ fn request(req: Request) -> Result<(String, Option<Value>), String> {
             | Request::CancelFull
     );
     let v = call(req).map_err(|e| e.to_string())?;
-    let mut message = if charge {
+    let mut message = if accessory {
+        super::accessories::receipt(&v)
+    } else if v["restoration_verified"].is_boolean() {
+        "Dynamic Boost trial updated · Check the latest trial state".into()
+    } else if v["observed_limits"].is_object() {
+        let warning = if v["drift_detected"] == true {
+            " • Limit drift: restore blocked"
+        } else {
+            ""
+        };
+        format!(
+            "Last SMU probe: {} • CO unavailable{warning}",
+            v["observed_limits"]
+        )
+    } else if v["co_acknowledged"].is_number() {
+        if v["recovery_incomplete"] == true {
+            "Boost disabled • CO zero acknowledged • limits not restored • recovery incomplete"
+                .into()
+        } else {
+            format!(
+                "CPU {} • Limits and policies verified • CO {} acknowledged only",
+                v["stage"], v["co_acknowledged"]
+            )
+        }
+    } else if v["revalidated"] == true {
+        "Factory state revalidated • No hardware writes".into()
+    } else if v["cooling_verified"] == true {
+        "Platform and both fan settings verified • Physical response unverified".into()
+    } else if charge {
         if v["verified"] == true
             && let Some(n) = limit(&v["threshold_percent"])
         {
@@ -213,6 +335,12 @@ impl Panel {
         cx.spawn(async move |this, cx| {
             loop {
                 let Ok(delay) = this.update(cx, |s, _| match &s.controller {
+                    Controller::Central(s)
+                        if s.data["display"]["pending"].is_object()
+                            || s.data["powerd"]["journal"]["stage"] == "running" =>
+                    {
+                        1
+                    }
                     Controller::Legacy(r) if r.ac => 3,
                     Controller::Legacy(_) => 9,
                     _ => 5,
@@ -275,9 +403,21 @@ impl Panel {
     }
 
     fn receive(&mut self, update: Result<Update, String>) {
+        if let Some(req) = &self.accessories.preview
+            && (!self.controller.permits(req)
+                || !update
+                    .as_ref()
+                    .is_ok_and(|next| next.controller.permits(req)))
+        {
+            self.accessories.preview = None;
+        }
         let update = match update {
             Ok(update) => update,
             Err(error) => {
+                self.display_preview = None;
+                self.render.preview = None;
+                self.graphics = None;
+                self.powerd_preview = None;
                 self.controller = Controller::Offline(error);
                 self.confirm = None;
                 return;
@@ -301,7 +441,24 @@ impl Panel {
                 self.confirm = None;
                 self.msg.clear();
             }
+            if let Controller::Central(old) = &self.controller
+                && old.data["cpu"] != next.data["cpu"]
+            {
+                self.cpu_preview = None;
+                self.confirm = None;
+            }
+            if let Controller::Central(old) = &self.controller
+                && old.data["display"] != next.data["display"]
+            {
+                self.display_preview = None;
+            }
             self.charge = next.next_target(&self.controller, self.charge);
+        }
+        if !matches!((&self.controller,&update.controller),(Controller::Central(a),Controller::Central(b)) if a.data["mode"]==b.data["mode"] && b.data["graphics_available"]==true)
+        {
+            self.render.preview = None;
+            self.graphics = None;
+            self.powerd_preview = None;
         }
         self.controller = update.controller;
     }
@@ -325,7 +482,7 @@ impl Panel {
         }
     }
 
-    fn work(
+    pub(super) fn work(
         &mut self,
         action: Option<impl FnOnce() -> Result<(String, Option<Value>), String> + Send + 'static>,
         cx: &mut Context<Self>,
@@ -374,6 +531,35 @@ mod tests {
             data,
             received: Instant::now(),
         })
+    }
+
+    #[test]
+    fn accessory_preview_is_bound_to_the_fresh_managed_observation() -> std::io::Result<()> {
+        use tuf_core::accessory::{Change, Device};
+        let mut data = managed();
+        data["accessories"] = json!({"enabled":true,"brightness":{"writable":true,"sequence":1,"observed":{"inode":10,"value":0}}});
+        let req = tuf_protocol::accessory_request(
+            &data["accessories"],
+            Change::Set {
+                device: Device::Brightness,
+                value: 1,
+            },
+        )?;
+        assert!(central(data.clone()).permits(&req));
+        for (path, new) in [
+            ("/age_ms", json!(15_000)),
+            ("/mode", json!("observe")),
+            ("/supported", json!(false)),
+            ("/accessories/enabled", json!(false)),
+            ("/accessories/brightness/sequence", json!(2)),
+            ("/accessories/brightness/observed/value", json!(2)),
+            ("/accessories/brightness/observed/inode", json!(11)),
+        ] {
+            let mut stale = data.clone();
+            *stale.pointer_mut(path).unwrap() = new;
+            assert!(!central(stale).permits(&req), "{path}");
+        }
+        Ok(())
     }
 
     #[test]
@@ -462,5 +648,19 @@ mod tests {
         data["battery"]["ownership_conflict"] = Value::Null;
         data["battery"]["previous_percent"] = Value::Null;
         assert!(!central(data).permits(&Request::RestoreCharge));
+    }
+
+    #[test]
+    fn trial_requires_opt_in_and_only_reverts_the_current_id() {
+        let mut data = managed();
+        let preview = Request::PowerdPreview { workload: None };
+        assert!(!central(data.clone()).permits(&preview));
+        data["powerd"] = json!({"enabled":true});
+        assert!(central(data.clone()).permits(&preview));
+        data["powerd"]["journal"] = json!({"stage":"running","id":"one"});
+        let c = central(data);
+        assert!(!c.permits(&preview));
+        assert!(c.permits(&Request::PowerdRevert { id: "one".into() }));
+        assert!(!c.permits(&Request::PowerdRevert { id: "two".into() }));
     }
 }

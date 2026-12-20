@@ -5,7 +5,7 @@ mod upower;
 use serde_json::{Value, json};
 use std::{
     fs,
-    io::{self, Error, Result, Write},
+    io::{self, Error, Read, Result, Write},
     path::Path,
 };
 use tuf_core::{Active, Config, Limits, Profile};
@@ -220,7 +220,31 @@ fn is_central_only(req: &Request) -> bool {
             | Request::FullOnce { .. }
             | Request::CancelFull
             | Request::RestoreCharge
+            | Request::CpuStatus
+            | Request::CpuProbe
+            | Request::CpuApply { .. }
+            | Request::CpuRestore { .. }
+            | Request::CpuRestoreReduced { .. }
+            | Request::CpuReduceKeep { .. }
+            | Request::CpuReduce
+            | Request::CoolingStatus
+            | Request::CoolingRevalidate { .. }
+            | Request::CoolingApply { .. }
             | Request::BatteryStatus
+            | Request::AccessoriesStatus
+            | Request::AccessoryApply { .. }
+            | Request::GpuStatus {}
+            | Request::GpuProbe {}
+            | Request::GpuCurve {}
+            | Request::GpuAudit {}
+            | Request::PowerdStatus {}
+            | Request::PowerdPreview { .. }
+            | Request::RenderStart { .. }
+            | Request::RenderPulse { .. }
+            | Request::RenderFinish { .. }
+            | Request::PowerdStart { .. }
+            | Request::PowerdRevert { .. }
+            | Request::DisplayPolicy
             | Request::Capabilities
             | Request::PolicyStatus
             | Request::PolicyPlan { .. }
@@ -363,6 +387,19 @@ fn automatic(c: &Config, mut active: Option<Active>, blocked: bool) -> Result<Va
 }
 fn main() {
     let op = std::env::args().nth(1).unwrap_or_default();
+    if op == "nvml-sample" {
+        let mut address = String::new();
+        let v = io::stdin()
+            .take(19)
+            .read_to_string(&mut address)
+            .and_then(|_| match address.strip_prefix("audit:") {
+                Some(bdf) => tuf_hardware::graphics::audit(bdf),
+                None => tuf_hardware::graphics::probe(&address),
+            })
+            .unwrap_or_else(|e| json!({"error":e.to_string()}));
+        println!("{v}");
+        return;
+    }
     if op == "power-event" {
         if let Err(e) = server::notify() {
             eprintln!("power event failed: {e}");

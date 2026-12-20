@@ -1,0 +1,177 @@
+{ pkgs, package }:
+let
+  ryzen = pkgs.writeShellScript "fixture-ryzenadj" ''
+    set -eu
+    cd /sys/kernel/ryzen_smu_drv
+    echo 'detected compatible ryzen_smu kernel module' >&2
+    echo "$*" >> commands
+    case "$*" in
+      --info)
+        read -r stapm slow fast temp < limits
+        printf '| STAPM LIMIT | %s.000 | stapm-limit |\n' "$stapm"
+        printf '| PPT LIMIT FAST | %s.000 | fast-limit |\n' "$fast"
+        printf '| PPT LIMIT SLOW | %s.000 | slow-limit |\n' "$slow"
+        printf '| THM LIMIT CORE | %s.000 | tctl-temp |\n' "$temp"
+        ;;
+      --set-coall=0) echo 'Successfully set coall to 0' ;;
+      --stapm-limit=*)
+        test "$#" = 4
+        echo "$(( ''${1#*=} / 1000 )) $(( ''${2#*=} / 1000 )) $(( ''${3#*=} / 1000 )) ''${4#*=}" > limits
+        for arg in "$@"; do
+          key=''${arg%%=*}
+          key=''${key#--}
+          echo "Successfully set ''${key//-/_} to ''${arg#*=}"
+        done
+        ;;
+      *) exit 1 ;;
+    esac
+  '';
+in pkgs.testers.runNixOSTest {
+  name = "tuf-cpu";
+  nodes.machine = { lib, ... }: {
+    imports = [ ./module.nix ];
+    users.users.operator.isNormalUser = true;
+    services.tuf-control = { enable = true; inherit package; mode = "managed"; nativeCooling = true; managedCpu = true; users = [ "operator" ]; };
+    powerManagement.cpuFreqGovernor = lib.mkForce null;
+    boot.extraModulePackages = lib.mkForce [];
+    boot.kernelModules = lib.mkForce [];
+    virtualisation.memorySize = 1024;
+    systemd.services.fixture = {
+      serviceConfig.Type = "oneshot";
+      serviceConfig.RemainAfterExit = true;
+      script = ''
+        mkdir -p /run/cpu/sys
+        echo 'model name: AMD Ryzen 9 8945H' >/run/cpu/cpuinfo
+        cd /run/cpu/sys
+        hw=devices/platform/asus-nb-wmi/hwmon/hwmon5
+        cpu=devices/system/cpu
+        mkdir -p class/dmi/id class/hwmon class/power_supply/ACAD firmware/acpi $hw $cpu/{amd_pstate,cpufreq} kernel/ryzen_smu_drv
+        echo FA507UI >class/dmi/id/product_name
+        echo FA507UI >class/dmi/id/board_name
+        echo 1 >class/power_supply/ACAD/online
+        echo balanced >firmware/acpi/platform_profile
+        echo quiet balanced performance >firmware/acpi/platform_profile_choices
+        ln -s ../../$hw class/hwmon/hwmon5
+        echo asus_custom_fan_curve >$hw/name
+        sensors=devices/platform/asus-nb-wmi/hwmon/hwmon4
+        mkdir -p $sensors
+        ln -s ../../$sensors class/hwmon/hwmon4
+        echo asus >$sensors/name
+        echo cpu_fan >$sensors/fan1_label
+        echo gpu_fan >$sensors/fan2_label
+        echo 2700 >$sensors/fan1_input
+        echo 2800 >$sensors/fan2_input
+        for n in 1 2; do
+          echo 2 >$hw/pwm''${n}_enable
+          for i in {1..8}; do
+            echo 0 >$hw/pwm''${n}_auto_point''${i}_temp
+            echo 0 >$hw/pwm''${n}_auto_point''${i}_pwm
+          done
+        done
+        echo active >$cpu/amd_pstate/status
+        echo 0-15 >$cpu/online
+        echo 0 >$cpu/cpufreq/boost
+        for i in {0..15}; do
+          p=$cpu/cpufreq/policy$i
+          mkdir -p $p
+          echo "$i" >$p/affected_cpus
+          echo amd-pstate-epp >$p/scaling_driver
+          echo powersave >$p/scaling_governor
+          echo 'power balance_power balance_performance performance' >$p/energy_performance_available_preferences
+          echo balance_performance >$p/energy_performance_preference
+          echo 0 >$p/boost
+        done
+        echo power >$cpu/cpufreq/policy0/energy_performance_preference
+        cd kernel/ryzen_smu_drv
+        echo 0.1.7 >drv_version
+        touch smn pm_table pm_table_size
+        echo '65 70 80 93' >limits
+      '';
+    };
+    systemd.services.tuf-controld = {
+      after = [ "fixture.service" ];
+      requires = [ "fixture.service" ];
+      environment.TUF_RYZENADJ = lib.mkForce "${ryzen}";
+      serviceConfig = {
+        BindReadOnlyPaths = [ "/run/cpu/cpuinfo:/proc/cpuinfo" ];
+        BindPaths = [ "/run/cpu/sys:/sys" ];
+        ReadWritePaths = [ "/run/cpu/sys" ];
+      };
+    };
+  };
+  testScript = ''
+    import json
+    machine.start()
+    machine.wait_for_unit("tuf-controld.service")
+    def op(cmd):
+        return "su -s /bin/sh operator -c 'tufctl " + cmd + " --json'"
+    def cpu(cmd):
+        return json.loads(machine.succeed(op("cpu " + cmd)))
+    machine.wait_until_succeeds(op("cpu status"), timeout=20)
+    smu = "/run/cpu/sys/kernel/ryzen_smu_drv"
+    freq = "/run/cpu/sys/devices/system/cpu/cpufreq"
+    journal = "/var/lib/tuf-control-central/cpu.json"
+    assert len(cpu("status")["frequency"]["policies"]) == 16
+    preview = cpu("workload balanced")
+    assert not preview["applied"] and preview["preview"]["settings"]["slow_ppt_w"] == 20
+    machine.fail(op("cpu workload gaming --apply"))
+    machine.succeed(f"test ! -e {smu}/commands && test ! -e {journal}")
+    plan = json.loads(machine.succeed(op("policy plan balanced")))
+    assert plan["executable"], plan
+    machine.succeed("echo 0 > /run/cpu/sys/class/hwmon/hwmon4/fan1_input")
+    machine.fail(op("cpu workload balanced --apply"))
+    machine.succeed(f"test ! -e {smu}/commands && test ! -e {journal}")
+    machine.succeed("echo 2700 > /run/cpu/sys/class/hwmon/hwmon4/fan1_input; tuf-controld power-event")
+    machine.wait_until_succeeds(op("cpu workload balanced"), timeout=10)
+    assert cpu("probe")["observed_limits"]["fast_ppt_w"] == 80
+    result = cpu("workload balanced --apply")
+    assert result["stage"] == "applied" and result["co_readback"] is None, result
+    machine.succeed(f"grep -qx '20 20 25 80' {smu}/limits && grep -qx balance_power {freq}/policy0/energy_performance_preference")
+    machine.fail(op("cooling factory quiet --apply"))
+    machine.succeed("systemctl restart tuf-controld")
+    machine.wait_until_succeeds(op("cpu status"), timeout=20)
+    assert cpu("restore")["preview"]["limits"]["stapm_w"] == 65
+    assert cpu("restore --apply")["stage"] == "restored"
+    machine.succeed(f"grep -qx '65 70 80 93' {smu}/limits && grep -qx power {freq}/policy0/energy_performance_preference && grep -qx balance_performance {freq}/policy15/energy_performance_preference")
+    machine.fail(op("cpu restore --apply"))
+    cpu("workload balanced --apply")
+    before = cpu("restore")["preview"]
+    assert cpu("reduce --keep-snapshot")["snapshot"] == before
+    reduced = cpu("reduce --keep-snapshot --apply")
+    assert reduced["recovery_incomplete"] and reduced["co_locked"] and reduced["snapshot_retained"], reduced
+    assert not reduced["limits_restored"] and reduced["stage"] == "reduced_with_snapshot", reduced
+    machine.succeed(f"grep -qx '20 20 25 80' {smu}/limits && grep -qx balance_power {freq}/policy0/energy_performance_preference")
+    machine.fail(op("cpu workload balanced --apply"))
+    machine.fail(op("cpu reduce --keep-snapshot --apply"))
+    machine.fail(op("cooling factory quiet --apply"))
+    machine.succeed("systemctl restart tuf-controld")
+    machine.wait_until_succeeds(op("cpu status"), timeout=20)
+    assert cpu("restore")["preview"] == before
+    assert cpu("restore --apply")["verified"] == before
+    assert cpu("status")["journal"]["co_locked"]
+    cpu("workload balanced --apply")
+    cpu("reduce --keep-snapshot --apply")
+    machine.succeed(f"echo '19 20 25 80' >{smu}/limits")
+    assert cpu("probe")["drift_detected"]
+    machine.succeed(f"echo '20 20 25 80' >{smu}/limits")
+    machine.succeed("sleep 61; systemctl restart tuf-controld", timeout=75)
+    machine.wait_until_succeeds(op("cpu status") + " | grep drifted", timeout=10)
+    machine.fail(op("cpu restore --apply"))
+    machine.fail(op("cpu reduce --keep-snapshot --apply"))
+    assert cpu("reduce --apply")["co_locked"]
+    machine.fail(op("cpu restore --apply"))
+    cpu("workload balanced --apply")
+    machine.succeed(f"echo '20 20 26 80' >{smu}/limits")
+    machine.fail(op("cpu restore --apply"))
+    assert cpu("status")["journal"]["stage"] == "drifted"
+    machine.succeed(f"grep -qx '20 20 26 80' {smu}/limits")
+    assert cpu("reduce --apply")["recovery_incomplete"]
+    cpu("workload balanced --apply")
+    machine.succeed("echo 0 >/run/cpu/sys/class/power_supply/ACAD/online; tuf-controld power-event")
+    machine.wait_until_succeeds(op("cpu status") + " | grep drifted", timeout=10)
+    machine.fail(op("cpu restore --apply"))
+    reduced = cpu("reduce --apply")
+    assert reduced["co_locked"] and reduced["recovery_incomplete"] and not reduced["limits_restored"], reduced
+    machine.succeed(f"grep -qx '20 20 25 80' {smu}/limits && grep -qx 0 {freq}/boost")
+  '';
+}

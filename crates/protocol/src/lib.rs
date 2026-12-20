@@ -1,3 +1,6 @@
+pub mod curve;
+pub mod graphics;
+pub mod session;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -7,15 +10,72 @@ use std::{
 };
 use tuf_core::{
     Config, Profile,
+    cooling::{State, Target},
     policy::{Domain, PolicyStore, PowerSource, Workload},
 };
 pub const MAX: u64 = 262_144;
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
     Status,
     Inspect,
     Capabilities,
+    DisplayPolicy,
+    GpuStatus {},
+    GpuProbe {},
+    GpuCurve {},
+    GpuAudit {},
+    PowerdStatus {},
+    PowerdPreview {
+        workload: Option<String>,
+    },
+    RenderStart {
+        expected: Box<tuf_core::powerd::Preview>,
+    },
+    RenderPulse {
+        id: String,
+    },
+    RenderFinish {
+        id: String,
+    },
+    PowerdStart {
+        expected: Box<tuf_core::powerd::Preview>,
+    },
+    PowerdRevert {
+        id: String,
+    },
+    AccessoriesStatus,
+    AccessoryApply {
+        change: tuf_core::accessory::Change,
+        expected: tuf_core::accessory::Observation,
+        sequence: u64,
+    },
+    CpuStatus,
+    CpuProbe,
+    CpuApply {
+        preview: tuf_core::cpu::Preview,
+        confirm_co: bool,
+    },
+    CpuRestore {
+        expected: tuf_core::cpu::Snapshot,
+    },
+    CpuRestoreReduced {
+        expected: tuf_core::cpu::Snapshot,
+    },
+    CpuReduce,
+    CpuReduceKeep {
+        expected: tuf_core::cpu::Snapshot,
+    },
+    CoolingStatus,
+    CoolingRevalidate {
+        expected: State,
+    },
+    CoolingApply {
+        target: Target,
+        expected: State,
+        source: PowerSource,
+        workload: Option<(String, u64)>,
+    },
     BatteryStatus,
     Charge {
         percent: u8,
@@ -89,14 +149,47 @@ pub fn decode(r: impl Read) -> Result<Request> {
 }
 #[doc = include_str!("../docs/transport.md")]
 pub fn call(request: Request) -> Result<Value> {
+    let timeout = if matches!(request, Request::RenderPulse { .. }) {
+        Duration::from_millis(1050)
+    } else if matches!(request, Request::DisplayPolicy) {
+        Duration::from_millis(600)
+    } else {
+        Duration::from_secs(48)
+    };
+    exchange(request, timeout)
+}
+
+#[doc = include_str!("../docs/transport.md")]
+pub fn render_journal() -> Result<Value> {
+    let mut value = exchange(Request::PowerdStatus {}, Duration::from_millis(500))?;
+    value
+        .get_mut("journal")
+        .map(Value::take)
+        .ok_or_else(|| Error::other("missing trial journal"))
+}
+
+fn exchange(request: Request, timeout: Duration) -> Result<Value> {
+    let central_only = matches!(
+        request,
+        Request::GpuCurve {}
+            | Request::GpuAudit {}
+            | Request::RenderStart { .. }
+            | Request::RenderPulse { .. }
+            | Request::RenderFinish { .. }
+            | Request::PowerdStatus {}
+            | Request::PowerdRevert { .. }
+    );
     let mut s = match UnixStream::connect("/run/tuf-control/control.sock") {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+        Err(e) if !central_only && e.kind() == std::io::ErrorKind::NotFound => {
             UnixStream::connect("/run/tuf-control.sock")?
         }
         result => result?,
     };
-    s.set_read_timeout(Some(Duration::from_secs(48)))?;
-    s.set_write_timeout(Some(Duration::from_secs(3)))?;
+    if central_only && !rustix::net::sockopt::socket_peercred(&s)?.uid.is_root() {
+        return Err(Error::other("untrusted controller peer"));
+    }
+    s.set_read_timeout(Some(timeout))?;
+    s.set_write_timeout(Some(timeout.min(Duration::from_secs(3))))?;
     s.write_all(&serde_json::to_vec(&Message {
         version: 1,
         request,
@@ -115,9 +208,156 @@ fn reject_unknown() -> Result<()> {
     for s in [
         r#"{"version":2,"request":{"op":"safe"}}"#,
         r#"{"version":1,"request":{"op":"exec"}}"#,
+        r#"{"version":1,"request":{"op":"gpu_probe","wake":true}}"#,
+        r#"{"version":1,"request":{"op":"gpu_audit","apply":true}}"#,
+        r#"{"version":1,"request":{"op":"gpu_audit","id":"override"}}"#,
+        r#"{"version":1,"request":{"op":"gpu_curve","id":"override"}}"#,
+        r#"{"version":1,"request":{"op":"gpu_curve","apply":true}}"#,
+        r#"{"version":1,"request":{"op":"gpu_status","limit":100}}"#,
+        r#"{"version":1,"request":{"op":"gpu_apply"}}"#,
+        r#"{"version":1,"request":{"op":"render_pulse","id":"x","exec":"run"}}"#,
+        r#"{"version":1,"request":{"op":"render_finish","id":"x","watts":200}}"#,
+        r#"{"version":1,"request":{"op":"powerd_start","unit":"nvidia-powerd.service"}}"#,
+        r#"{"version":1,"request":{"op":"powerd_preview","watts":100}}"#,
+        r#"{"version":1,"request":{"op":"powerd_revert","id":"x","force":true}}"#,
     ] {
         assert!(decode(s.as_bytes()).is_err());
     }
     assert!(decode(vec![0; usize::try_from(MAX).map_err(Error::other)? + 1].as_slice()).is_err());
     Ok(())
+}
+
+#[doc = include_str!("../docs/cooling.md")]
+pub fn cooling_request(status: &Value, target: Target, id: Option<&str>) -> Result<Request> {
+    if status["writable"] != true || status["owner"] != "tuf-control" {
+        return Err(Error::other(
+            status["error"]
+                .as_str()
+                .unwrap_or("cooling is read-only")
+                .to_owned(),
+        ));
+    }
+    let expected: State = serde_json::from_value(status["observed"].clone())?;
+    if !status["choices"]
+        .as_array()
+        .is_some_and(|c| c.iter().any(|v| v == target.profile.as_str()))
+        || target.resolve(expected).is_none()
+    {
+        return Err(Error::other("unsupported profile or invalid custom curves"));
+    }
+    let workload = if let Some(id) = id {
+        if status["workloads"][id] != serde_json::to_value(target)? {
+            return Err(Error::other("unknown or stale workload cooling target"));
+        }
+        Some((
+            id.to_owned(),
+            status["revision"]
+                .as_u64()
+                .ok_or_else(|| Error::other("missing policy revision"))?,
+        ))
+    } else {
+        None
+    };
+    Ok(Request::CoolingApply {
+        target,
+        expected,
+        source: serde_json::from_value(status["source"].clone())?,
+        workload,
+    })
+}
+
+#[doc = include_str!("../docs/cpu.md")]
+pub fn cpu_preview(status: &Value, id: &str) -> Result<tuf_core::cpu::Preview> {
+    if status["backend_enabled"] != true || !status["previews"][id].is_object() {
+        return Err(Error::other(
+            status["error"]
+                .as_str()
+                .unwrap_or("no eligible CPU target; check AC, cooling, policy and permissions")
+                .to_owned(),
+        ));
+    }
+    Ok(tuf_core::cpu::Preview {
+        id: id.to_owned(),
+        revision: serde_json::from_value(status["revision"].clone())?,
+        frequency: serde_json::from_value(status["frequency"].clone())?,
+        source: serde_json::from_value(status["source"].clone())?,
+        cooling: serde_json::from_value(status["cooling"].clone())?,
+        settings: serde_json::from_value(status["previews"][id].clone())?,
+    })
+}
+
+#[doc = include_str!("../docs/cpu.md")]
+pub fn cpu_restore(status: &Value) -> Result<Request> {
+    let expected = serde_json::from_value(status["restore"].clone())?;
+    match status["journal"]["stage"].as_str() {
+        Some("applied") => Ok(Request::CpuRestore { expected }),
+        Some("reduced_with_snapshot") => Ok(Request::CpuRestoreReduced { expected }),
+        _ => Err(Error::other("no eligible CPU restore snapshot")),
+    }
+}
+
+#[doc = include_str!("../docs/accessory.md")]
+pub fn accessory_request(info: &Value, change: tuf_core::accessory::Change) -> Result<Request> {
+    use tuf_core::accessory::Change;
+    let item = &info[change.device().name()];
+    let valid = match &change {
+        Change::Set { device, value } => device.accepts(*value),
+        Change::Restore { device, value } => device.accepts(*value) && item["previous"] == *value,
+        Change::Manual { revision, .. } => info["revision"] == *revision,
+        Change::Preset {
+            id,
+            revision,
+            lighting,
+        } => {
+            info["revision"] == *revision && info["presets"][id] == serde_json::to_value(lighting)?
+        }
+    };
+    if info["enabled"] != true || !valid || item["writable"] != true {
+        return Err(Error::other("invalid or unavailable ASUS setting"));
+    }
+    let expected: tuf_core::accessory::Observation =
+        serde_json::from_value(item["observed"].clone())?;
+    let device = change.device();
+    if expected.inode == 0
+        || match device {
+            tuf_core::accessory::Device::Rgb => expected.value.is_some(),
+            _ => expected.value.is_none_or(|v| !device.accepts(v)),
+        }
+    {
+        return Err(Error::other("invalid ASUS observation"));
+    }
+    Ok(Request::AccessoryApply {
+        change,
+        expected,
+        sequence: item["sequence"]
+            .as_u64()
+            .ok_or_else(|| Error::other("missing ASUS sequence"))?,
+    })
+}
+
+#[doc = include_str!("../docs/accessory.md")]
+pub fn check_accessory(info: &Value, request: &Request) -> Result<()> {
+    let Request::AccessoryApply {
+        change,
+        expected,
+        sequence,
+    } = request
+    else {
+        return Err(Error::other("not an accessory request"));
+    };
+    let fresh = accessory_request(info, change.clone())?;
+    match fresh {
+        Request::AccessoryApply {
+            expected: observed,
+            sequence: current,
+            ..
+        } if observed == *expected && current == *sequence => Ok(()),
+        _ => Err(Error::other("stale ASUS preview")),
+    }
+}
+
+#[must_use]
+pub fn now_ms() -> u64 {
+    let t = rustix::time::clock_gettime(rustix::time::ClockId::Boottime);
+    t.tv_sec.unsigned_abs() * 1000 + t.tv_nsec.unsigned_abs() / 1_000_000
 }

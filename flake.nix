@@ -24,8 +24,20 @@
   in {
     packages.${system} = {
       tuf-recover = recovery;
+      tuf-session = app;
       default = app; tuf-control = app; tufctl = app; tuf-controld = app;
       test-controller = import ./nix/test.nix { inherit pkgs; package = app; };
+      test-cooling = import ./nix/test-cooling.nix { inherit pkgs; package = app; };
+      test-cpu = import ./nix/test-cpu.nix { inherit pkgs; package = app; };
+      test-session = import ./nix/test-session.nix { inherit pkgs; package = app; };
+      test-render-handoff = import ./nix/test-graphics.nix { inherit pkgs; package = app; trial = true; render = true; handoff = true; };
+      test-render = import ./nix/test-graphics.nix { inherit pkgs; package = app; trial = true; render = true; };
+      test-powerd-handoff = import ./nix/test-graphics.nix { inherit pkgs; package = app; trial = true; handoff = true; };
+      test-powerd-replacement = import ./nix/test-graphics.nix { inherit pkgs; package = app; trial = true; replacement = true; };
+      test-powerd = import ./nix/test-graphics.nix { inherit pkgs; package = app; trial = true; };
+      test-lact-audit = import ./nix/test-graphics.nix { inherit pkgs; package = app; private = true; };
+      test-graphics = import ./nix/test-graphics.nix { inherit pkgs; package = app; };
+      test-accessories = import ./nix/test-accessories.nix { inherit pkgs; package = app; };
       test-upower = import ./nix/test-upower.nix { inherit pkgs; package = app; };
       test-recovery = import ./nix/test-recovery.nix { inherit pkgs; };
     };
@@ -48,6 +60,8 @@
         assert !rescue.systemd.units."asusd.service".enable;
         assert !(builtins.elem "tuf_control.recovery=1" legacy.boot.kernelParams);
         assert central (testBoot "tuf-baseline") && central (testBoot "tuf-managed");
+        assert !(managed.systemd.services ? "tuf-powerd@") && !(observe.systemd.services ? "tuf-powerd@");
+        assert !(managed.systemd.sockets ? tuf-nvml) && !(observe.systemd.sockets ? tuf-nvml);
         assert central observe && central managed && central baseline;
         assert observe.services.tuf-control.mode == "observe";
         assert observe.systemd.services.tuf-controld.serviceConfig.ProtectKernelTunables;

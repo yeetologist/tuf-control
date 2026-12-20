@@ -6,7 +6,7 @@ Experimental native Rust/GPUI workload manager targeting the ASUS TUF A15 FA507U
 
 ## Central controller (development branch)
 
-Read [the control map](CONTROL_MAP.md) before deploying. This is an incremental migration, **not a complete replacement for the legacy workload manager**. The central GUI and CLI currently expose passive power and cooling observations plus an opt-in native charge limit. No central mode starts the legacy tuning stack, edits vendor settings, applies a workload or resets hardware on boot.
+Read [the control map](CONTROL_MAP.md) before deploying. This is an incremental migration, **not a complete replacement for the legacy workload manager**. The central GUI and CLI currently expose passive observations, a managed charge limit and separately opt-in platform, fan, CPU, Niri display and ASUS accessory controls. No central mode starts the legacy tuning stack, edits vendor settings, applies a workload or resets hardware on boot.
 
 Pin the desired revision and import `inputs.tuf-control.nixosModules.default`. For a new observation-only install:
 
@@ -24,7 +24,7 @@ Log in again for group membership. Run `tuf-control` unprivileged, or use `tufct
 |---|---|
 | `observe` | Default when `takeOwnership` is false. Read-only, other host services may still tune hardware. |
 | `baseline` | Read-only with assertions against known competing services. Does not reset firmware or prove a stock machine. |
-| `managed` | Experimental battery threshold only; requires asusd and TLP disabled and no other charge writers. Only a requested one-time full charge restores automatically, within the same boot. |
+| `managed` | Experimental battery threshold plus optional `nativeCooling`, `managedCpu`, `niriSession` and `nativeAccessories`; requires asusd and TLP disabled and no other charge writers. One-time full charge and unconfirmed display trials have guarded rollback. |
 | `recovery` | Console boot (`multi-user.target`) with `tuf_control.recovery=1`, all tuning daemons masked and only the standalone `tuf-recover` tool installed. |
 | `legacy` | Existing workload stack below. Selected implicitly by `takeOwnership = true` for compatibility. |
 
@@ -78,7 +78,142 @@ tufctl policy history
 tufctl policy restore 0
 ```
 
-Saving, migrating, importing or restoring a policy revision never writes to hardware and never activates automation or experimental undervolt permissions. Charge scheduling and hardware writes outside battery thresholds are [planned](docs/architecture/roadmap.md), not active in central modes yet.
+Saving, migrating, importing or restoring a policy revision never writes to hardware. Review permissions before saving a policy store. The central controller does not execute full workloads, restore CPU settings automatically or apply GPU power settings.
+
+### Manual platform and cooling (experimental)
+
+`services.tuf-control.nativeCooling = true;` opts **managed** deployments into manual control of the ACPI platform profile and both ASUS fan curves. Off by default, including in test specialisations. Disable competing tuners (including tuned and GameMode) and inspect running services before use. The module masks known conflicting units; this is not a lock against other privileged writers. A fresh isolated boot is preferable. Do not run the legacy stack alongside it.
+
+```sh
+tufctl cooling status --json
+tufctl cooling factory quiet             # preview a profile and firmware cooling
+tufctl cooling workload gaming           # preview only this workload’s platform and cooling
+tufctl cooling custom balanced pair.json # preview independent CPU/GPU curves
+```
+
+Append `--apply` to one of the three previews to **change hardware**. Each invocation resolves a fresh request; compare the current preview first. `tufctl cooling factory --apply` keeps the current profile, releases both custom curves and restores their original inactive point tables. It does not reset firmware, restore a previous profile or discover factory defaults. Check both flags, all points and RPM separately. Driver readback alone cannot prove cooling performance. `tufctl cooling status` reports RPM separately from raw PWM (0–255); missing telemetry is not zero.
+
+`pair.json` has `cpu` and `gpu`, each with `temp_c` and `duty_percent` arrays of eight integers. Temperatures must strictly increase within 20–90 °C. Duty must be nondecreasing, 1–100%, at least 50% at each point from 75 °C and 100% at the last point. Do not assume presets are tested for your workload. In the GUI, choose Factory, Custom or a workload preview. Editing a point creates an unsaved independent draft. **Confirm & apply** only changes the platform and cooling. No profile or curve is reapplied at startup, power change or resume.
+
+**Older M5 deployments:** A service restart can change the private sysfs mount number without changing the controller. If status explicitly offers `factory_review`, first check isolation and compare both disabled fan tables and the platform profile with your independent backup. `tufctl cooling revalidate` previews this limited same-boot review. `--apply` or confirmation in the GUI records the reviewed identity without writing hardware. This is not a general drift reset and cannot clear interrupted transactions.
+
+If a transaction fails, inspect `tufctl cooling status` and `journalctl -b -u tuf-controld`. The daemon attempts bounded rollback, then factory release if possible. `factory_fallback`, `incomplete`, interruption and drift require manual investigation. Preserve `/var/lib/tuf-control-central/cooling.json`; do not delete it or retry writes against another owner. If cooling is uncertain, stop heavy work and use the separate recovery boot. See [M5 evidence and limitations](docs/evidence/cooling.md).
+
+### Manual CPU control (experimental, limited AC verification)
+
+`services.tuf-control.managedCpu = true;` is off by default. It requires Managed, `nativeCooling = true;`, `powerManagement.cpuFreqGovernor = null;` and exclusive control. The module adds `ryzen_smu` and configures RyzenAdj. This path is for the FA507UI on conventional AC with matching platform and cooling, both fans rotating, and 16 active AMD P-State policies already using `powersave` and static EPP. A read-only plan does not establish that the SMU will accept a setting. Zero-CO application, planned reduction and explicit same-boot restore were verified on AC. Recovery after an actual fault remains unverified on hardware.
+
+```sh
+tufctl cpu status --json          # passive, including frequency policies and journal
+tufctl cpu workload balanced      # preview CPU only, using the saved workload
+tufctl cpu restore                # preview eligible same-boot snapshot, not factory defaults
+tufctl cpu reduce                 # preview boost off and CO zero; drops restore eligibility
+tufctl cpu reduce --keep-snapshot # planned reduction only; retain a guarded manual restore
+```
+
+`tufctl cpu probe` is an **active SMU operation**, not part of status or the previews. It reads limits and can record drift. Append `--apply` to a workload, restore or reduce command to **change hardware**. Each invocation builds a fresh request. The GUI uses the same requests and confirmations. Application coordinates boost, per-policy EPP, STAPM, slow/fast PPT and Tctl, requesting CO zero first. Negative Curve Optimizer additionally requires manual policy permission and `--confirm-co` or separate GUI confirmation. **Acknowledgement is not voltage readback or evidence of stability.**
+
+Restore can raise limits. It requires the original boot, AC, matching cooling, current policies and limit readback, and never restores a negative CO offset. Restore before changing cooling or disconnecting AC. Interruption or drift can block replay. Both reduction modes lock negative CO and leave limits and EPP unchanged by design. **Neither is a full restore.**
+
+- `cpu reduce --apply` is the ordinary recovery action. On success it releases the cooling interlock and drops the restore option. It does not depend on a matching power source or working cooling telemetry.
+- `cpu reduce --keep-snapshot --apply` is for a planned reduction from a verified, unchanged zero-CO session on AC. It checks limits and policies before and after, and keeps conflicting CPU and cooling changes blocked. Inspect `cpu restore` again before separately requesting `cpu restore --apply`. The negative CO lock persists after restoration. If the snapshot is no longer eligible, do not force a restore.
+
+Preserve `/var/lib/tuf-control-central/cpu.json`; stop demanding work and inspect recovery status rather than retrying. See [M6 evidence, limitations and recovery](docs/evidence/cpu.md) before use.
+
+### Niri display and ASUS accessories (experimental)
+
+Both options default to off. In Managed mode, `services.tuf-control.niriSession` adds `tuf-session` under the graphical user, not root. `tufctl display status` lists exact modes. Preview with `tufctl display refresh 60`, `tufctl display vrr on` or `tufctl display workload ID`. Append `--apply` to start a 15-second internal-panel trial; use `tufctl display keep ID` or `tufctl display revert ID` with its trial ID. This does not apply other workload settings. A timeout is **not** proof that nothing changed: check `tufctl display status` and `niri msg -j outputs` before any further action. VRR changes replace on-demand behavior. See [display evidence](docs/evidence/display.md).
+
+`services.tuf-control.nativeAccessories` also requires `nativeCooling = true` and isolated writers. In GPUI, select a setting under **Keyboard & panel**, review the preview and apply it explicitly. CLI examples below only read or preview; append `--apply` to a change to write it. Always use a matching client and daemon: earlier experimental accessory clients wrote immediately.
+
+```sh
+tufctl accessories status
+tufctl accessories brightness 1
+tufctl accessories brightness restore
+tufctl accessories overdrive off
+tufctl accessories overdrive restore
+tufctl accessories rgb static '#70E4BE'
+tufctl accessories rgb breathe '#70E4BE' slow
+tufctl accessories rgb pulse '#70E4BE' medium
+tufctl accessories rgb rainbow-cycle fast
+tufctl accessories rgb rainbow-wave medium
+tufctl accessories rgb preset desk
+```
+
+Brightness is the **keyboard** level (0–3), not screen brightness. A restore is available only for a matching last numeric change on the same boot and device. The saved policy's optional `presets.lighting` map accepts entries like `"desk": {"effect":"static","rgb":[112,228,190]}`. Use the full current policy with `tufctl policy save FILE` to store a preset without applying it. RGB commands are temporary, have no color readback and cannot restore an unknown previous effect. No power-state commands or automatic lighting writes. See [accessory evidence](docs/evidence/accessories.md).
+
+### Graphics diagnostics (experimental, limited AC verification)
+
+In central modes, **Graphics → Read status** or `tufctl gpu status --json` requests PCI runtime state, active Radeon sensors, service and available LACT profile metadata, and supergfxd transition previews. It does not initialize NVML, change GPU modes, start a tuning backend or apply a profile. Reported mode is not proof of display routing. The regular dashboard poll never requests a graphics sample.
+
+[Switch tracking and panel evidence](docs/evidence/graphics.md#pending-transitions-and-panel-evidence): repeat **Read status** to compare the last pending target observed by this controller with current supergfxd reports. `last_transition` is in memory only. A cleared request is not proof of cancellation or rollback. Do not resend it or request the opposite mode to cancel. `devices[].edp` shows cached internal connector and encoder state for active adapters, not verified screen routing. No central mode or cancellation writes.
+
+**[NVIDIA voltage/frequency inspection](docs/evidence/graphics.md#lact-nvidia-curve-inspection)** is separate from `gpu probe`. In a Managed deployment with `services.tuf-control.lactCurve = true`, native cooling off and LACT 0.10.1 already running, use **Graphics → Read status → Read LACT V/F** or `tufctl gpu curve --json`. This explicit read can affect GPU power. The plot and table compare LACT's reported curve with the current profile's point settings; base values do not prove stock operation. No live edits or resets. The option neither starts LACT nor removes isolation masks. Do not start LACT just to populate the view: it can reapply tuning.
+
+`services.tuf-control.nvmlProbe` defaults off. In Managed mode it enables an isolated one-shot helper for **Probe NVIDIA** / `tufctl gpu probe --json` on a supported, already active GPU. This explicit request can affect runtime power. Draw, driver limit, enforced ceiling, default and reported range are separate readings. Running `nvidia-powerd` does not prove Dynamic Boost allocation. No central GPU writes or automatic wake requests. See [M8 evidence and limitations](docs/evidence/graphics.md).
+
+### Private LACT recovery audit (disabled)
+
+`services.tuf-control.privateLactAudit` is a separate, default-off deployment option. It requires explicitly enabled LACT 0.10.1, `lactCurve`, `nvmlProbe`, no native cooling and no stock Dynamic Boost service. It creates a private LACT socket and allows `tufctl gpu audit --json` to compare selected LACT settings with direct NVML observations. The audit may affect dGPU runtime power. It is evidence only: no writes, resets, confirmations or restoration claim. It remains unverified on the physical machine and should not be enabled merely to inspect a curve.
+
+### Offline NVIDIA curve drafts
+
+Try the [synthetic example](docs/examples/synthetic-vf.json) from this checkout without a running controller or LACT:
+
+```sh
+nix run .#tuf-control -- --vf-draft docs/examples/synthetic-vf.json
+```
+
+Or choose **Edit offline copy** after an explicit curve read. The editor opens in a separate window. Click a blue draft point or table row to set the anchor; Shift-click a second point to extend the selection. Use **All** for a whole-curve shift. Adjust by 1 or 15 MHz, flatten to the anchor, or restore selected points to the reported snapshot. Ctrl+Z undoes, Ctrl+Shift+Z redoes. **Copy JSON** exports the draft to the clipboard; paste it into a file before closing. Open it later with `tuf-control --vf-draft FILE`.
+
+The CLI accepts an existing `gpu curve --json` file or a draft. It prints a new draft to stdout. Use distinct output files; shell redirection to the input file would truncate it.
+
+```sh
+tufctl gpu draft docs/examples/synthetic-vf.json 4 12 shift 15 > shifted.json
+tufctl gpu draft shifted.json 4 12 flatten 4 > flat.json
+tufctl gpu review flat.json --json
+tufctl gpu draft flat.json 4 12 restore > restored.json
+```
+
+**[Review](docs/evidence/graphics.md#offline-lact-review)** (V, Ctrl+↑/↓ to scroll) or `tufctl gpu review FILE` checks the captured configuration separately from the edits. It flags missing points, voltage and offset mismatches, graphics P0 range violations and values LACT would clamp. A sample without captured limits, including the older synthetic example, shows **unknown**, not a guessed range. The report cannot verify exclusive control or rollback. LACT may reset unrelated settings even for a curve-only change, and its confirmation is shared across clients.
+
+These [offline edits](docs/evidence/graphics.md#offline-vf-draft-editor) never change hardware or saved profiles. They are not driver settings, stability results or rollback files. No `--apply` option.
+
+### Dynamic Boost trial (experimental, limited AC verification)
+
+[One supervised idle AC trial](docs/evidence/graphics.md#physical-managed-dynamic-boost-trial--2026-12-20) verified 55 → 80 → 55 W enforced ceiling, automatic expiry and return to the previous deployment. That is a ceiling change, not 80 W of power draw or a gaming result.
+
+`services.tuf-control.dynamicBoostTrial` defaults off. It requires Managed mode, `nativeCooling` and `nvmlProbe`, with `managedCpu` and `hardware.nvidia.dynamicBoost.enable` **off**. This is a separate ownership configuration: it masks the normal NVIDIA service so supergfxd cannot start it. Do not activate it over a running or enabled service without a reviewed handoff and recovery plan. The controller never enables or disables the stock unit at runtime. [Rollback rehearsal](docs/evidence/graphics.md#managed-deployment-handoff-rehearsal--2026-12-20) showed that returning to a previous generation can start a previously stopped service.
+
+```text
+tufctl gpu powerd status --json
+tufctl gpu powerd trial                     # preview, no NVML
+tufctl gpu powerd workload balanced         # only if explicitly opted in
+tufctl gpu powerd trial --apply             # supervised, temporary service only
+tufctl gpu powerd revert TRIAL_ID
+```
+
+In GPUI use **Dynamic Boost → Preview trial → Confirm 15 s trial** and **Revert now**. Confirmation probes NVML, may raise GPU power, and starts a time-limited instance of NVIDIA's daemon only after checking the baseline. No benchmark, manual cap, CPU policy, MUX or LACT operation. The trial ends automatically; check `journal.stage` and `restoration_verified`, not just the countdown. If a reply is lost, inspect status instead of resending.
+
+A workload can set `dynamic_boost_trial: true` in its base or AC variant. An omitted variant inherits; `false` opts out. `workload ID --apply` runs only the trial, not the rest of the workload. Built-ins, migration and automatic execution never start it. See [trial guards and recovery](docs/evidence/graphics.md#managed-dynamic-boost-trial).
+
+**After reboot:** rediscover the actual running controller, socket, boot masks and service state. A legacy socket or shutdown hook is a competing owner, even if automatic restore is disabled. Do not activate Managed while a legacy request, interruption or undervolt marker remains unresolved. [Legacy handoff rehearsal](docs/evidence/graphics.md#legacy-boot-and-render-handoff) explains the additional checks and rollback limits.
+
+### Supervised GPU verification (experimental, completion unverified)
+
+**[Integrated load test](docs/evidence/graphics.md#integrated-load-and-telemetry-abort--2026-12-20):** the GPU reached 100% busy at a variable 90.075–95 W ceiling. A telemetry safety check aborted the run. The 55 W baseline and original deployment were independently verified, but there is no valid FPS report. The client now rechecks a matching cleanup in progress and distinguishes unavailable clock-event readings from reported slowdown. Do not retry automatically.
+
+**[First integrated physical attempt](docs/evidence/graphics.md#physical-renderer-failure-and-recovery--2026-12-20): FurMark exited 139 before verified load.** TUF Control rejected the run, restored the 55 W ceiling and returned to the original deployment under supervision. No valid FPS result. Do not repeat as a routine test; the renderer crash is unresolved. [Software-only checks](docs/evidence/graphics.md#isolated-renderer-startup-checks--2026-12-20) found a separate startup failure on X servers without resources. After confirmation, the launcher checks for a readable, nonempty X11 `RESOURCE_MANAGER` string before requesting Dynamic Boost. It never modifies the display. A failure hint names a logged milestone, not the cause. A separate [two-frame stock-power diagnostic](docs/evidence/graphics.md#physical-two-frame-diagnostic--2026-12-20) passed with both displays connected. It did not test the five-second Dynamic Boost workload.
+
+`services.tuf-control.renderTrial` defaults off. It requires the isolated Managed Dynamic Boost deployment above and [FurMark](https://www.geeks3d.com/furmark/) 2.10.2 from Nixpkgs (separate proprietary freeware; not bundled with the app). This is a **GPU stress test**. Use the normal desktop account, never sudo. Requires a local XWayland socket and NVIDIA Vulkan. Save work, use the original AC adapter, keep vents clear and supervise the screen. Do not activate over another owner or rely on a previous trial's baseline.
+
+```text
+tufctl gpu render --json                            # preview only, no NVML or benchmark
+tufctl gpu render --apply --confirm-stress --json   # one 5 s windowed Vulkan render + temporary Dynamic Boost
+tufctl gpu powerd status --json                     # inspect stage and restoration
+```
+
+GPUI: **GPU verification → Preview supervised render → Confirm GPU stress + Dynamic Boost**. Use **Cancel render and restore** or Ctrl-C in the terminal. A separate client can request `tufctl gpu powerd revert TRIAL_ID`. After interruption, inspect the journal and wait for verified restoration before any further change. Never replay an uncertain start. The [supervised render protocol](docs/evidence/graphics.md#supervised-render-verification) requires both a credible renderer report and measured load; it does not check pixels, stability or efficiency. The legacy `benchmark` command is unchanged.
 
 ## Legacy installation
 
@@ -125,4 +260,4 @@ A successful fallback leaves boost off, requests CO 0 and pauses automatic resto
 
 ## Development
 
-Run `nix build --no-link .#test-controller .#test-upower .#test-recovery` for the isolated NixOS VM tests (KVM required). `nix develop`, then `cargo test --locked --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `nix flake check`. Tests use no hardware writes. The GUI launcher prefers Radeon Vulkan on Wayland; `TUF_RENDERER=software` selects lavapipe when available. Release archives are dynamic Linux binaries, not standalone installers. MIT for original code; dependencies retain their own licenses. The compatibility crate re-exports modern xattr for GPUI.
+Run `nix build --no-link .#test-controller .#test-upower .#test-recovery .#test-cooling .#test-cpu .#test-session .#test-accessories .#test-graphics .#test-powerd .#test-powerd-replacement .#test-powerd-handoff .#test-render .#test-render-handoff` for the isolated NixOS VM tests (KVM required). `nix develop`, then `cargo test --locked --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `nix flake check`. Tests use no hardware writes. The GUI launcher prefers Radeon Vulkan on Wayland; `TUF_RENDERER=software` selects lavapipe when available. Release archives are dynamic Linux binaries, not standalone installers. MIT for original code; dependencies retain their own licenses. The compatibility crate re-exports modern xattr for GPUI.

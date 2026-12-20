@@ -1,0 +1,166 @@
+use crate::discovery::attribute;
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{Error, Result},
+    os::unix::fs::MetadataExt,
+    path::Path,
+};
+
+#[cfg(feature = "nvml-wrapper")]
+mod nvidia;
+mod panels;
+#[cfg(feature = "nvml-wrapper")]
+pub use nvidia::{audit, probe};
+
+#[derive(Debug, PartialEq, Eq)]
+struct Adapter {
+    address: String,
+    vendor: String,
+    device: String,
+    driver: Option<String>,
+    runtime: String,
+    inode: u64,
+}
+
+fn hex(path: &Path, digits: usize) -> Option<String> {
+    let value = attribute(path)?;
+    let n = value.strip_prefix("0x")?;
+    (n.len() == digits && n.bytes().all(|b| b.is_ascii_hexdigit())).then(|| n.to_ascii_lowercase())
+}
+fn bdf(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 12
+        && b[8] <= b'1'
+        && b[11] <= b'7'
+        && b.iter().enumerate().all(|(i, c)| match i {
+            4 | 7 => *c == b':',
+            10 => *c == b'.',
+            _ => c.is_ascii_hexdigit(),
+        })
+}
+fn scan(sys: &Path) -> Result<Vec<Adapter>> {
+    let mut devices = Vec::new();
+    for entry in fs::read_dir(sys.join("bus/pci/devices"))? {
+        let entry = entry?;
+        let p = entry.path();
+        let addr = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| Error::other("invalid PCI entry"))?;
+        let class =
+            hex(&p.join("class"), 6).ok_or_else(|| Error::other("incomplete PCI inventory"))?;
+        if !class.starts_with("03") {
+            continue;
+        }
+        if !bdf(&addr) || devices.len() >= 16 {
+            return Err(Error::other("unexpected PCI inventory"));
+        }
+        let driver = fs::read_link(p.join("driver"))
+            .ok()
+            .and_then(|d| Some(d.file_name()?.to_str()?.to_owned()));
+        let runtime = match attribute(&p.join("power/runtime_status")).as_deref() {
+            Some(
+                v @ ("active" | "resuming" | "suspending" | "suspended" | "unsupported" | "error"),
+            ) => v.to_owned(),
+            _ => "unknown".into(),
+        };
+        devices.push(Adapter {
+            address: addr,
+            driver,
+            runtime,
+            inode: fs::metadata(&p)?.ino(),
+            vendor: hex(&p.join("vendor"), 4).ok_or_else(|| Error::other("missing GPU vendor"))?,
+            device: hex(&p.join("device"), 4)
+                .ok_or_else(|| Error::other("missing GPU device ID"))?,
+        });
+    }
+    devices.sort_by(|a, b| a.address.cmp(&b.address));
+    Ok(devices)
+}
+fn number(p: &Path) -> Option<u64> {
+    attribute(p)?
+        .parse()
+        .ok()
+        .filter(|&n| n < u64::from(u32::MAX))
+}
+fn amd(p: &Path) -> Value {
+    let mut data = json!({"busy_percent":number(&p.join("gpu_busy_percent")).filter(|&n|n<=100)});
+    let Ok(entries) = fs::read_dir(p.join("hwmon")) else {
+        return data;
+    };
+    let nodes = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|n| !n.is_symlink() && attribute(&n.join("name")).as_deref() == Some("amdgpu"))
+        .collect::<Vec<_>>();
+    if let [n] = nodes.as_slice() {
+        data["edge_millicelsius"] = json!(
+            attribute(&n.join("temp1_input"))
+                .and_then(|s| s.parse::<i32>().ok())
+                .filter(|t| (-50_000..=200_000).contains(t))
+        );
+        data["average_microwatts"] = json!(number(&n.join("power1_average")));
+        data["graphics_hz"] = json!(number(&n.join("freq1_input")));
+        data["memory_hz"] = json!(number(&n.join("freq2_input")));
+    }
+    data
+}
+fn eligible(devices: &[Adapter]) -> Option<&Adapter> {
+    let mut nv = devices.iter().filter(|d| d.vendor == "10de");
+    let d = nv.next()?;
+    (nv.next().is_none()
+        && d.device == "2860"
+        && d.driver.as_deref() == Some("nvidia")
+        && d.runtime == "active")
+        .then_some(d)
+}
+
+#[doc = include_str!("../docs/telemetry.md")]
+pub fn inventory(sys: &Path) -> Result<Value> {
+    let devices = scan(sys)?;
+    let mut rows = Vec::new();
+    for d in &devices {
+        let sensors =
+            if d.vendor == "1002" && d.driver.as_deref() == Some("amdgpu") && d.runtime == "active"
+            {
+                amd(&sys.join("bus/pci/devices").join(&d.address))
+            } else {
+                Value::Null
+            };
+        rows.push(json!({"address":d.address,"vendor":d.vendor,"device":d.device,"driver":d.driver,"runtime":d.runtime,"edp":panels::observe(sys,d),"amd":sensors}));
+    }
+    if devices != scan(sys)? {
+        return Err(Error::other("GPU inventory changed during observation"));
+    }
+    Ok(json!({"devices":rows,"active_nvidia":eligible(&devices).map(|d|&d.address)}))
+}
+
+#[cfg(test)]
+mod tests;
+
+#[doc = include_str!("../docs/telemetry.md")]
+pub fn active_identity(sys: &Path) -> Result<(String, u64)> {
+    let devices = scan(sys)?;
+    let gpu =
+        eligible(&devices).ok_or_else(|| Error::other("requires one active RTX 4070 Laptop"))?;
+    Ok((gpu.address.clone(), gpu.inode))
+}
+
+#[doc = include_str!("../docs/telemetry.md")]
+pub fn lact_identity(sys: &Path) -> Result<(String, u64)> {
+    let (address, inode) = active_identity(sys)?;
+    let path = sys.join("bus/pci/devices").join(&address);
+    let id = |field: &str| {
+        hex(&path.join(field), 4)
+            .filter(|v| v != "0000" && v != "ffff")
+            .map(|v| v.to_ascii_uppercase())
+            .ok_or_else(|| Error::other("missing NVIDIA subsystem identity"))
+    };
+    let vendor = id("subsystem_vendor")?;
+    let device = id("subsystem_device")?;
+    if active_identity(sys)? != (address.clone(), inode) {
+        return Err(Error::other("GPU changed during LACT identification"));
+    }
+    Ok((format!("10DE:2860-{vendor}:{device}-{address}"), inode))
+}

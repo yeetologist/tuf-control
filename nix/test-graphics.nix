@@ -1,0 +1,343 @@
+{ pkgs, package, trial ? false, replacement ? false, handoff ? false, render ? false, private ? false }:
+let
+  python = pkgs.python3.withPackages (p: [ p.dbus-next ]);
+  workload = import ./test-render.nix { inherit pkgs; };
+  reboot = handoff && render;
+  transition = import ./test-render-handoff.nix { inherit pkgs workload; };
+  powerd = import ./test-powerd.nix { inherit pkgs python; };
+  audit = import ./test-lact.nix { inherit pkgs python; };
+  editor = import ./test-curve.nix { inherit pkgs; };
+  profiles = pkgs.writeText "lact-fixture.py" ''
+    import json, os, socket
+    from pathlib import Path
+    os.umask(0o117)
+    server = socket.socket(socket.AF_UNIX)
+    endpoint=os.environ.get('LACT_DAEMON_SOCKET_PATH','/run/lactd.sock')
+    if endpoint!='/run/lactd.sock':
+        try:
+            socket.socket(socket.AF_INET)
+        except OSError:
+            Path('/run/fixture/tcp-denied').touch()
+    server.bind(endpoint)
+    server.listen()
+    while True:
+        conn, _ = server.accept()
+        with conn, conn.makefile('r') as stream:
+            sampled = False
+            for line in stream:
+                request = json.loads(line)
+                case = Path('/run/fixture/lact-case')
+                fault = case.read_text().strip() if case.exists() else 'normal'
+                target = {'id':'10DE:2860-1043:ABCD-0000:02:00.0'}
+                if request == {'command':'list_profiles','args':{'include_state':False}}:
+                    selected = 'Desk' if sampled and fault == 'profile' else None
+                    info = dict(profiles={'Desk':{'filter':'private-rule'}}, profile_hooks={'Desk':{'activated':'private-command'}}, current_profile=selected, auto_switch=False, watcher_state=None)
+                    if sampled and fault=='rule': info['profiles']['Desk']['filter']='private-other'
+                    if sampled and fault=='hook': info['profile_hooks']['Desk']['activated']='private-other'
+                elif request == {'command':'system_info'}:
+                    Path('/run/fixture/inspected').touch()
+                    info = dict(version='0.10.1' if fault!='old' else '0.9.0')
+                elif request == {'command':'get_gpu_config','args':target}:
+                    offset = 65 if sampled and fault == 'config' else 60
+                    info = dict(nvidia_gpu_vf_curve={'7':dict(voltage=865,clockspeed_offset=offset),'9':dict(clockspeed_offset=-50)},private='private-setting',mem_clock_offsets={'0':777},power_mizer_mode='private-mode')
+                elif request == {'command':'device_clocks_info','args':target}:
+                    Path('/run/fixture/clocks').touch()
+                    repeat = sampled
+                    sampled = True
+                    points = [dict(index=7,freq=1850,voltage=865,base_voltage=862,base_freq=1780,freq_offset=60),dict(index=12,freq=1920,voltage=900,base_voltage=900,base_freq=1920,freq_offset=0)]
+                    if fault=='empty': points=[]
+                    if fault=='clock-drift' and repeat: points[0]['freq_offset']+=1
+                    if fault=='replace':
+                        os.rename(endpoint,endpoint+'.saved')
+                        replacement=socket.socket(socket.AF_UNIX)
+                        replacement.bind(endpoint)
+                    if fault=='switch': Path('/run/fixture/state').write_text('busy')
+                    if fault=='permissions': os.chmod('/run/tuf-lact',0o755)
+                    if fault=='sleep': Path('/run/fixture/sys/bus/pci/devices/0000:02:00.0/power/runtime_status').write_text('suspended')
+                    offsets={'1':dict(min=-500,max=500,current=888)}
+                    if fault!='missing-p0': offsets['0']=dict(min=-10,max=65,current=777)
+                    info = dict(table=dict(type='nvidia',value=dict(gpu_vf_curve=points,gpu_offsets=offsets)))
+                else:
+                    Path('/run/fixture/unexpected').touch()
+                    break
+                conn.sendall((json.dumps(dict(status='ok',data=info))+'\n').encode())
+  '';
+  backend = pkgs.writeText "graphics-fixture.py" ''
+    import asyncio
+    from pathlib import Path
+    from dbus_next.aio import MessageBus
+    from dbus_next import BusType
+    from dbus_next.service import ServiceInterface, method
+    name = 'org.supergfxctl.Daemon'
+    def state():
+        return Path('/run/fixture/state').read_text().strip()
+    class Graphics(ServiceInterface):
+        @method()
+        def Version(self) -> 's':
+            return '5.2.7' if state() != 'old' else '5.0.0'
+        @method()
+        def Mode(self) -> 'u':
+            return 5 if state() in ('mux','mismatch') else 0
+        @method()
+        def Config(self) -> '(ubbbbtu)':
+            return [5 if state() == 'mux' else 0,False,False,False,False,180,2]
+        @method()
+        def Supported(self) -> 'au':
+            return [5] if state() == 'mux' else [0,1,5]
+        @method()
+        def PendingMode(self) -> 'u':
+            return {'busy':1,'reboot':5,'invalid':7}.get(state(),6)
+        @method()
+        def PendingUserAction(self) -> 'u':
+            return {'busy':0,'reboot':1,'action':1}.get(state(),4)
+        @method()
+        def SetMode(self, mode: 'u') -> 'u':
+            Path('/run/fixture/unexpected').touch()
+            return 0
+    async def main():
+        bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
+        bus.export('/org/supergfxctl/Gfx', Graphics(name))
+        await bus.request_name(name)
+        await bus.wait_for_disconnect()
+    asyncio.run(main())
+  '';
+  nvml = pkgs.runCommand "fixture-nvml" { nativeBuildInputs = [ pkgs.stdenv.cc ]; } ''
+    mkdir -p $out/lib
+    cc -shared -fPIC -x c -o $out/lib/libnvidia-ml.so.1 - <<'EOF'
+    typedef struct { char legacy[16]; unsigned domain,bus,device,id,sub; char addr[32]; } Pci;
+    static int ready;
+    int nvmlInit_v2(void) { ready=1; return 0; }
+    int nvmlInitWithFlags(unsigned flags) { ready=0; return flags == 2 ? 0 : 2; }
+    int nvmlShutdown(void) { return 0; }
+    int nvmlDeviceGetHandleByPciBusId_v2(const char *id, void **gpu) {
+      if (!ready) return 6;
+      if (__builtin_strcmp(id,"0000:02:00.0")) return 2;
+      static int device;
+      *gpu=&device;
+      return 0;
+    }
+    int nvmlDeviceGetPciInfo_v3(void *d, Pci *p) {
+      *p=(Pci){.id=0x286010de,.bus=2,.addr="00000000:02:00.0"};
+      return 0;
+    }
+    int nvmlDeviceGetPerformanceState(void *d, unsigned *v) { *v=4; return 0; }
+    extern int access(const char *, int);
+    ${pkgs.lib.optionalString private audit.driver}
+    int loaded(void) { return !access("/run/fixture/load",0) && !access("/run/fixture/active",0); }
+    int nvmlDeviceGetPowerUsage(void *d, unsigned *v) { *v=loaded()?85000:12340; return 0; }
+    ${if trial then powerd.telemetry else ''
+    int nvmlDeviceGetPowerManagementLimit(void *d, unsigned *v) { *v=95000; return 0; }
+    int nvmlDeviceGetEnforcedPowerLimit(void *d, unsigned *v) { *v=80000; return 0; }
+    ''}
+    int nvmlDeviceGetPowerManagementDefaultLimit(void *d, unsigned *v) { *v=55000; return 0; }
+    int nvmlDeviceGetPowerManagementLimitConstraints(void *d, unsigned *a, unsigned *b) { *a=15000; *b=140000; return 0; }
+    EOF
+  '';
+  bindings = [ "/run/fixture/sys/bus/pci/devices:/sys/bus/pci/devices" "/run/fixture/sys/class/dmi/id:/sys/class/dmi/id" "/run/fixture/cpuinfo:/proc/cpuinfo" ];
+in pkgs.testers.runNixOSTest {
+  name = if private then "tuf-lact-audit" else if reboot then "tuf-render-handoff" else if render then "tuf-render" else if handoff then "tuf-powerd-handoff" else if replacement then "tuf-powerd-replacement" else if trial then "tuf-powerd" else "tuf-graphics";
+  nodes.machine = { lib, config, ... }: let legacy = reboot && !config.isSpecialisation; in {
+    imports = [ ./module.nix ] ++ lib.optional reboot transition.module;
+    environment.etc."tuf-control/render" = lib.mkIf (render && !legacy) { source = workload.launcher; };
+    users.users.operator.isNormalUser = true;
+    users.users.outsider.isNormalUser = true;
+    services.tuf-control = { enable = true; mode = if legacy then "legacy" else "managed"; takeOwnership = legacy; privateLactAudit = private; lactCurve = !trial; nvmlProbe = !handoff || config.isSpecialisation; nativeCooling = trial; dynamicBoostTrial = trial && (!handoff || config.isSpecialisation); users = [ "operator" ]; inherit package; };
+    specialisation.tuf-managed.configuration = lib.mkIf (handoff && !config.isSpecialisation) {};
+    systemd.services.nvidia-powerd = lib.mkIf (handoff && !config.isSpecialisation) {
+      after = [ "supergfxd.service" ];
+      wantedBy = [ "multi-user.target" ];
+      serviceConfig = {
+        Type = "dbus";
+        BusName = "nvidia.powerd.server";
+        ExecStart = "${powerd.driver}/bin/nvidia-powerd";
+      };
+    };
+    hardware.nvidia.package = lib.mkIf trial powerd.driver;
+    virtualisation.memorySize = if trial then 1024 else 2048;
+    fonts.packages = lib.optional (!trial) pkgs.dejavu_fonts;
+    services.dbus.packages = [ (pkgs.writeTextDir "share/dbus-1/system.d/gfx.conf" ''
+      <busconfig><policy user="root"><allow own="org.supergfxctl.Daemon"/><allow own="nvidia.powerd.server"/><allow send_destination="org.supergfxctl.Daemon"/></policy></busconfig>
+    '') ];
+    systemd.services.fixture = {
+      serviceConfig = { Type = "oneshot"; RemainAfterExit = true; };
+      script = ''
+        d=/run/fixture/sys
+        mkdir -p $d/{bus/pci/devices,class/dmi/id}
+        echo 'model name: AMD Ryzen 9 8945H' >/run/fixture/cpuinfo
+        echo FA507UI >$d/class/dmi/id/product_name
+        echo FA507UI >$d/class/dmi/id/board_name
+        echo hybrid >/run/fixture/state
+        cd $d/bus/pci/devices
+        gpu() {
+          mkdir -p "$1/power"
+          echo 0x030000 >"$1/class"
+          echo "$2" >"$1/vendor"
+          echo "$3" >"$1/device"
+          ln -s "$4" "$1/driver"
+          echo "$5" >"$1/power/runtime_status"
+        }
+        gpu 0000:02:00.0 0x10de 0x2860 nvidia suspended
+        gpu 0000:03:00.0 0x1002 0x15bf amdgpu active
+        panel=0000:02:00.0/drm/card7/card7-eDP-1
+        mkdir -p $panel
+        echo connected >$panel/status
+        echo enabled >$panel/enabled
+        echo 21 >0000:03:00.0/gpu_busy_percent
+        ${lib.optionalString trial powerd.sensors}
+      '';
+    };
+    services.lact = lib.mkIf private { enable = true; package = audit.package; };
+    systemd.services.lactd = lib.mkIf (!trial) {
+      wantedBy = lib.mkIf private (lib.mkForce []);
+      serviceConfig.ExecStart = "${python}/bin/python ${profiles}";
+    };
+    systemd.services.supergfxd = {
+      wantedBy = lib.optional handoff "multi-user.target";
+      after = [ "fixture.service" ];
+      requires = [ "fixture.service" ];
+      serviceConfig = { Type = "dbus"; BusName = "org.supergfxctl.Daemon"; ExecStart = "${python}/bin/python ${backend}"; };
+    };
+    systemd.services.tuf-controld = lib.mkIf (!legacy) {
+      environment = lib.optionalAttrs render { TUF_RENDER = "${workload.launcher}"; };
+      after = [ "fixture.service" ];
+      requires = [ "fixture.service" ];
+      serviceConfig.BindReadOnlyPaths = if trial then [ "/run/fixture/sys:/sys" "/run/fixture/cpuinfo:/proc/cpuinfo" ] else bindings;
+    };
+    systemd.services."tuf-nvml@" = lib.mkIf config.services.tuf-control.nvmlProbe {
+      serviceConfig.BindReadOnlyPaths = bindings ++ [ "${nvml}:/run/opengl-driver" ];
+    };
+  };
+  testScript = ''
+    import json
+    machine.start()
+    def op(args):
+        return "su -s /bin/sh operator -c 'tufctl gpu " + args + " --json'"
+    def run(args='status'):
+        return json.loads(machine.succeed(op(args)))
+    def accepted():
+        return int(machine.succeed('systemctl show tuf-nvml.socket -p NAccepted --value'))
+  '' + (if reboot then transition.enter else ''
+    machine.wait_for_unit('tuf-controld.service')
+    machine.wait_until_succeeds(op('status'),timeout=20)
+    machine.fail('su -s /bin/sh outsider -c "tufctl gpu status"')
+  '' + pkgs.lib.optionalString handoff powerd.enter) + ''
+    machine.wait_for_unit('tuf-nvml.socket')
+    machine.succeed('test $(stat -c %a /run/tuf-nvml.sock) = 600')
+  '' + (if private then audit.script else if reboot then transition.leave else if render then workload.script else if handoff then powerd.leave else if replacement then powerd.replacement else if trial then powerd.script else ''
+    assert run()['supergfxd'] is None
+    machine.fail('systemctl is-active supergfxd')
+    machine.fail('systemctl is-active lactd')
+    machine.succeed('systemctl start supergfxd lactd')
+    machine.wait_until_succeeds('test -S /run/lactd.sock', timeout=10)
+    info = run()
+    assert info['lact']==dict(names=['Desk'],selected=None,with_hooks=['Desk'],auto_switch=False),info
+    assert 'private-' not in json.dumps(info)
+    assert info['devices'][0]['edp'] is None and info['last_transition'] is None,info
+    gpu='/run/fixture/sys/bus/pci/devices/0000:02:00.0'
+    machine.fail(op('curve'))
+    machine.fail(op('curve --apply'))
+    machine.fail(op('audit'))
+    machine.succeed('echo active >'+gpu+'/power/runtime_status; echo busy >/run/fixture/state')
+    machine.fail(op('curve'))
+    machine.succeed('echo hybrid >/run/fixture/state')
+    machine.fail(op('curve'))
+    machine.succeed('test ! -e /run/fixture/inspected && test ! -e /run/fixture/clocks')
+    machine.succeed('echo 0x1043 >'+gpu+'/subsystem_vendor; echo 0xabcd >'+gpu+'/subsystem_device')
+    assert run()['can_read_curve']
+    machine.succeed('test ! -e /run/fixture/inspected && echo old >/run/fixture/lact-case')
+    machine.fail(op('curve'))
+    machine.succeed('test -e /run/fixture/inspected && test ! -e /run/fixture/clocks')
+    for fault in ['profile','config','empty','switch','sleep']:
+        machine.succeed('echo '+fault+' >/run/fixture/lact-case')
+        machine.fail(op('curve'))
+        machine.succeed('echo active >'+gpu+'/power/runtime_status; echo hybrid >/run/fixture/state')
+    machine.succeed('echo missing-p0 >/run/fixture/lact-case')
+    assert run('curve')['vf_curve']['evidence']['graphics_p0'] is None
+    machine.succeed('rm /run/fixture/lact-case')
+    data=run('curve')
+    assert data['vf_curve']['writable'] is False and data['writable'] is False,data
+    assert 'private-' not in json.dumps(data) and 'nvml' not in data,data
+    points=data['vf_curve']['points']
+    assert [(r['index'],r['comparison']) for r in points]==[(7,'matches'),(9,'missing_point'),(12,'no_setting')],points
+    assert points[0]['reported']['offset_mhz']==60 and points[0]['reported']['base_voltage_mv']==862,points
+    machine.succeed(op('curve')+' >/tmp/sample.json')
+    machine.succeed(op('draft /tmp/sample.json 7 12 shift -15')+' >/tmp/draft.json')
+    draft=run('draft /tmp/draft.json')
+    assert draft['changes']==[dict(index=7,delta_mhz=-15),dict(index=12,delta_mhz=-15)],draft
+    assert draft['points']==points and not draft['writable'] and 'lact' not in draft,draft
+    assert draft['format']=='tuf-vf-draft-v2' and draft['evidence']==data['vf_curve']['evidence']
+    assert draft['evidence']['graphics_p0']==dict(min_mhz=-10,max_mhz=65),draft
+    assert set(draft['evidence']['exposures'])=={'other_settings','power_mizer','memory_offsets','profile_hooks'},draft
+    assert '777' not in json.dumps(draft) and 'private' not in json.dumps(draft)
+    machine.succeed('rm /run/fixture/inspected /run/fixture/clocks')
+    report=run('review /tmp/draft.json')
+    assert report['offline'] and not any(report[k] for k in ('writable','rollback_verified','exclusive_owner_verified'))
+    a,b,c=report['points']
+    assert a['proposed_offset_mhz']==45 and 'base_discrepancy' in a['proposal'],a
+    assert b['baseline']==['missing_point'] and b['proposed_offset_mhz']==-50 and not b['changed'],b
+    assert c['original_offset_mhz'] is None and c['proposed_offset_mhz']==-15 and 'outside_p0' in c['proposal'],c
+    machine.fail(op('review /tmp/draft.json --apply'))
+    assert run('draft /tmp/draft.json 7 12 flatten 7')['changes'][1]['delta_mhz']==-85
+    assert run('draft /tmp/draft.json 7 12 restore')['changes']==[]
+    machine.fail(op('draft /tmp/draft.json 7 9 shift -15'))
+    machine.fail(op('draft /tmp/draft.json 7 12 restore --apply'))
+    machine.succeed('mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix')
+    machine.succeed('su -s /bin/sh operator -c "timeout 35 ${editor}"',timeout=45)
+    machine.succeed('test ! -e /run/fixture/inspected && test ! -e /run/fixture/clocks')
+    assert accepted()==0 and 'vf_curve' not in run()
+    machine.succeed('echo suspended >'+gpu+'/power/runtime_status')
+    machine.succeed('chmod 666 /run/lactd.sock')
+    assert run()['lact'] is None
+    machine.succeed('systemctl stop lactd')
+    s = run()
+    assert s['devices'][1]['amd']['busy_percent'] == 21 and not s['can_probe'], s
+    assert s['devices'][0]['edp'] is None and s['last_transition']['progress']=='cleared_without_target',s
+    assert s['services']['supergfxd.service'] == 'active' and s['supergfxd']['reported'] == 'Hybrid', s
+    assert s['previews'][1]['action'] == 'Logout' and s['previews'][1]['blockers'], s
+    machine.fail(op('probe'))
+    machine.fail(op('mode Integrated'))
+    machine.fail(op('probe --apply'))
+    machine.succeed('echo active >/run/fixture/sys/bus/pci/devices/0000:02:00.0/power/runtime_status')
+    machine.succeed('echo busy >/run/fixture/state')
+    s = run()
+    assert s['supergfxd']['pending'] == 'Integrated' and s['supergfxd']['required'] == 'Logout',s
+    machine.fail(op('probe'))
+    assert s['last_transition']==dict(target='Integrated',action='Logout',progress='pending'),s
+    assert s['devices'][0]['edp']==[dict(connector='card7-eDP-1',status='connected',enabled=True)],s
+    machine.succeed('echo hybrid >/run/fixture/state')
+    assert run()['last_transition']['progress']=='cleared_without_target'
+    machine.succeed('echo reboot >/run/fixture/state')
+    assert run()['last_transition']==dict(target='AsusMuxDgpu',action='Reboot',progress='pending')
+    for state in ['action','mismatch']:
+        machine.succeed('echo '+state+' >/run/fixture/state')
+        assert run()['last_transition']['progress']=='conflicting_reports'
+        machine.fail(op('probe'))
+    machine.succeed('echo mux >/run/fixture/state')
+    assert run()['last_transition']['progress']=='target_reported'
+    machine.succeed('echo busy >/run/fixture/state')
+    assert run()['last_transition']['progress']=='pending'
+    machine.succeed('echo hybrid >/run/fixture/state; systemctl restart supergfxd')
+    assert run()['last_transition']['progress']=='observation_interrupted'
+    for state in ['old','invalid']:
+        machine.succeed('echo '+state+' >/run/fixture/state')
+        s=run()
+        assert s['supergfxd'] is None and s['last_transition']['progress']=='backend_unavailable',s
+        machine.fail(op('probe'))
+    machine.succeed('echo mux >/run/fixture/state')
+    s = run()
+    assert s['can_probe'] and s['supergfxd']['supported'] == ['AsusMuxDgpu'],s
+    assert s['previews'][0]['action']=='Reboot' and s['previews'][0]['blockers'],s
+    assert accepted()==0
+    machine.fail(op('limit 95 --apply'))
+    machine.fail(op('mode AsusMuxDgpu'))
+    s = run('probe')
+    n = s['nvml']
+    assert n["pstate"] == "P4", n
+    assert [n[k+'_mw'] for k in ['draw','driver_limit','enforced_limit','default_limit','min_limit','max_limit']]==[12340,95000,80000,55000,15000,140000], n
+    assert n['temperature_c'] is None and s['dynamic_boost_active'] is None and s['manual_cap_mw'] is None and not s['writable'],s
+    machine.succeed('rm -r /run/fixture/sys/bus/pci/devices/0000:02:00.0')
+    assert not run()['can_probe'] and accepted()==1
+    machine.fail(op('probe'))
+    machine.succeed('test ! -e /run/fixture/unexpected')
+  '');
+}

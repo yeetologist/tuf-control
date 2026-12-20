@@ -1,0 +1,89 @@
+{ pkgs, python }:
+let
+  checkAccess = pkgs.writeText "check-private-access.py" ''
+    import socket
+    try:
+        socket.socket(socket.AF_UNIX).connect('/run/tuf-lact/lactd.sock')
+    except PermissionError:
+        pass
+    else:
+        raise RuntimeError('operator reached private LACT socket')
+  '';
+in {
+  package = pkgs.runCommand "lact-audit-fixture" { version = "0.10.1"; } "mkdir -p $out";
+  driver = ''
+    int nvmlDeviceGetSupportedPerformanceStates(void *d, unsigned *v, unsigned bytes) {
+      if (bytes < 12) return 2;
+      v[0]=4; v[1]=0; v[2]=32; return 0;
+    }
+    typedef struct { unsigned version, clock, state; int current, min, max; } Offset;
+    int nvmlDeviceGetClockOffsets(void *d,Offset *o) {
+      static int iteration;
+      if (o->state == 4 || (o->clock != 0 && o->clock != 2)) return 3;
+      o->current = o->clock ? 0 : 777;
+      if (!access("/run/fixture/drift",0)) o->current+=iteration++;
+      o->min = -10; o->max=65; return 0;
+    }
+    int nvmlDeviceGetPowerMizerMode_v1(void *d,unsigned *v) { v[0]=0; return 0; }
+    int nvmlDeviceGetTemperatureThreshold(void *d,unsigned type,unsigned *v) {
+      if (type!=5) return 2;
+      *v=85; return 0;
+    }
+    int nvmlDeviceGetNumFans(void *d,unsigned *n) { *n=2; return 0; }
+    int nvmlDeviceGetFanControlPolicy_v2(void *d,unsigned i,unsigned *v) { *v=0; return 0; }
+  '';
+  script = ''
+    private='/run/tuf-lact/lactd.sock'
+    machine.succeed('systemctl start supergfxd lactd')
+    machine.wait_until_succeeds('test -S '+private,timeout=10)
+    machine.succeed('test ! -e /run/lactd.sock && test $(stat -c %a /run/tuf-lact) = 700')
+    machine.succeed('test -e /run/fixture/tcp-denied')
+    machine.succeed('su -s /bin/sh operator -c "${python}/bin/python ${checkAccess}"')
+    machine.fail(op('audit --apply'))
+    machine.fail(op('audit'))
+    assert not run()['can_audit'] and accepted()==0
+    gpu='/run/fixture/sys/bus/pci/devices/0000:02:00.0'
+    machine.succeed('echo 0x1043 >'+gpu+'/subsystem_vendor; echo 0xabcd >'+gpu+'/subsystem_device; echo active >'+gpu+'/power/runtime_status')
+    status=run()
+    assert status['private_lact'] and status['can_audit'] and status['can_read_curve'],status
+    assert 'audit' not in run('curve')['vf_curve'] and accepted()==0
+    for fault in ['rule','hook','sleep','permissions']:
+        machine.succeed('echo '+fault+' >/run/fixture/lact-case')
+        machine.fail(op('audit'))
+        machine.succeed('chmod 700 /run/tuf-lact; echo active >'+gpu+'/power/runtime_status; rm /run/fixture/lact-case')
+        assert accepted()==0
+    machine.succeed('echo replace >/run/fixture/lact-case')
+    machine.fail(op('audit'))
+    machine.succeed('mv -f '+private+'.saved '+private+'; rm /run/fixture/lact-case')
+    assert accepted()==0
+    machine.succeed('ln -s '+private+' /run/lactd.sock')
+    assert not run()['can_audit']
+    machine.fail(op('audit'))
+    machine.succeed('rm /run/lactd.sock')
+    machine.fail('flock /run/tuf-control.lock '+op('audit'))
+    assert accepted()==0
+    audit=run('audit')
+    assert accepted()==1 and audit['owner']=='unmanaged' and not audit['writable']
+    assert 'private-' not in json.dumps(audit) and '777' not in json.dumps(audit)
+    report=audit['vf_curve']['audit']
+    assert report['private_transport'] and not any(report[k] for k in ('writable','exclusive_owner_verified','rollback_verified')),report
+    assert report['graphics_offsets']['0']['ranges']=='agrees' and report['graphics_offsets']['0']['lact_report']=='agrees',report
+    assert report['memory_offsets']['0']['configured']=='differs' and report['memory_offsets']['0']['readback']=='zero_ambiguous',report
+    assert report['memory_offsets']['4']['readback']=='unavailable',report
+    assert report['fan_policy']=='policy_only' and report['power_mizer']=='differs' and report['power_limit']=='observed_without_setting',report
+    assert report['thermal_target']=='observed_without_setting',report
+    machine.succeed('touch /run/fixture/drift')
+    machine.fail(op('audit'))
+    machine.succeed('rm /run/fixture/drift; echo config >/run/fixture/lact-case')
+    machine.fail(op('audit'))
+    machine.succeed('echo clock-drift >/run/fixture/lact-case')
+    machine.fail(op('audit'))
+    machine.succeed('rm /run/fixture/lact-case; flock -n /run/tuf-control.lock true; test ! -e /run/fixture/unexpected')
+    assert accepted()==4
+    machine.succeed('systemctl stop lactd')
+    assert not run()['can_audit']
+    machine.fail(op('audit'))
+    machine.fail('systemctl is-active lactd')
+    assert accepted()==4
+  '';
+}

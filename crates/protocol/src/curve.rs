@@ -1,0 +1,122 @@
+pub mod review;
+use serde_json::{Value, json};
+use std::{fs::File, io::Read, path::Path};
+use tuf_core::vf::draft::{Change, Draft};
+
+#[must_use]
+pub fn export(draft: &Draft) -> Value {
+    let mut value = json!({"format":"tuf-vf-draft-v1","writable":false,"points":draft.rows(),"changes":draft.changes()});
+    if let Some(evidence) = draft.evidence() {
+        value["format"] = json!("tuf-vf-draft-v2");
+        value["evidence"] = json!(evidence);
+    }
+    value
+}
+
+#[must_use]
+pub fn decode(value: &Value) -> Option<Draft> {
+    let (points, changes) = if value.get("format").is_some() {
+        let changes: Vec<Change> = serde_json::from_value(value.get("changes")?.clone()).ok()?;
+        (value.get("points")?, changes)
+    } else {
+        let curve = value.get("vf_curve")?;
+        if value["writable"] != false
+            || curve["writable"] != false
+            || curve["source"] != "LACT 0.10.1"
+        {
+            return None;
+        }
+        (curve.get("points")?, vec![])
+    };
+    if points.as_array()?.len() > 256 {
+        return None;
+    }
+    let mut draft = Draft::new(serde_json::from_value(points.clone()).ok()?, &changes)?;
+    let source = if value.get("format").is_some() {
+        value
+    } else {
+        &value["vf_curve"]
+    };
+    if let Some(data) = source.get("evidence") {
+        draft = draft.with_evidence(serde_json::from_value(data.clone()).ok()?)?;
+    }
+    if value.get("format").is_some() {
+        (export(&draft) == *value).then_some(draft)
+    } else {
+        (json!(draft.rows()) == *points).then_some(draft)
+    }
+}
+
+#[must_use]
+pub fn load(path: &Path) -> Option<Draft> {
+    let prior = path.symlink_metadata().ok()?;
+    if !prior.is_file() || prior.len() == 0 || prior.len() > super::MAX {
+        return None;
+    }
+    let file = File::open(path).ok()?;
+    let metadata = file.metadata().ok()?;
+    if !metadata.is_file() || metadata.len() > super::MAX {
+        return None;
+    }
+    let mut data = Vec::new();
+    file.take(super::MAX + 1).read_to_end(&mut data).ok()?;
+    if data.len() as u64 > super::MAX {
+        return None;
+    }
+    decode(&serde_json::from_slice(&data).ok()?)
+}
+
+#[test]
+fn offline_round_trip_is_redacted_and_rejects_inconsistent_evidence() {
+    use tuf_core::vf::draft::Edit;
+    let point = json!({"index":8,"voltage_mv":890,"frequency_mhz":1980,"base_voltage_mv":885,"base_frequency_mhz":1930,"offset_mhz":65});
+    let sample = json!({"lact":{"names":["private"]},"writable":false,"vf_curve":{"source":"LACT 0.10.1","writable":false,"points":[{"index":8,"reported":point,"configured":null,"comparison":"no_setting"}]}});
+    let mut d = decode(&sample).unwrap();
+    assert_eq!(d.edit(8, 8, Edit::Shift(-50)), Some(true));
+    let saved = export(&d);
+    assert!(!saved.to_string().contains("private"));
+    assert_eq!(decode(&saved).unwrap().at(8).unwrap().offset_mhz, 15);
+    for (pointer, replacement) in [
+        ("/format", json!("v2")),
+        ("/writable", json!(true)),
+        ("/points/0/comparison", json!("matches")),
+        ("/points/0/index", json!(7)),
+        ("/changes/0/index", json!(6)),
+        ("/changes/0/delta_mhz", json!(-1980)),
+    ] {
+        let mut bad = saved.clone();
+        *bad.pointer_mut(pointer).unwrap() = replacement;
+        assert!(decode(&bad).is_none(), "{pointer}");
+    }
+}
+
+#[test]
+fn limits_survive_draft_edits_but_never_grant_ownership() {
+    use tuf_core::vf::draft::Edit;
+    let point = json!({"index":8,"voltage_mv":890,"frequency_mhz":1980,"base_voltage_mv":885,"base_frequency_mhz":1930,"offset_mhz":65});
+    let sample = json!({"writable":false,"vf_curve":{"source":"LACT 0.10.1","writable":false,"points":[{"index":8,"reported":point,"configured":null,"comparison":"no_setting"}],"evidence":{"graphics_p0":{"min_mhz":-50,"max_mhz":70},"exposures":["memory_offsets"]}}});
+    let mut draft = decode(&sample).unwrap();
+    assert_eq!(draft.edit(8, 8, Edit::Shift(15)), Some(true));
+    let mut saved = export(&draft);
+    assert_eq!(saved["format"], "tuf-vf-draft-v2");
+    let again = decode(&saved).unwrap();
+    let report = review::report(&again);
+    assert_eq!(report["writable"], false);
+    assert_eq!(report["rollback_verified"], false);
+    assert_eq!(report["exclusive_owner_verified"], false);
+    assert_eq!(report["points"][0]["proposed_offset_mhz"], 80);
+    let text = review::lines(&again).join("\n");
+    for expected in [
+        "outside graphics P0",
+        "memory offsets",
+        "Writes blocked",
+        "-50 to 70 MHz",
+    ] {
+        assert!(text.contains(expected));
+    }
+    saved["evidence"]["graphics_p0"]["max_mhz"] = json!(-100);
+    assert!(decode(&saved).is_none());
+    saved["evidence"]["graphics_p0"] = Value::Null;
+    saved["evidence"]["secret"] = json!("private");
+    assert!(decode(&saved).is_none());
+}

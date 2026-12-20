@@ -1,0 +1,111 @@
+{ pkgs, package }:
+let
+  compositor = pkgs.writeText "niri-fixture.py" ''
+    import json, os, socket, time
+    from pathlib import Path
+    root = Path(os.environ["XDG_RUNTIME_DIR"])
+    listener = socket.socket(socket.AF_UNIX)
+    listener.bind(str(root / "niri.test.sock"))
+    listener.listen()
+    def mode(rate):
+        return dict(width=1920, height=1080, refresh_rate=rate, is_preferred=rate==59940)
+    def output(name):
+        layout = dict(x=200 if name=="eDP-8" else -1720, y=0, width=1536, height=864, scale=1.25, transform="Normal")
+        return dict(name=name, make="Fake", model="Fixture", modes=[mode(59940),mode(165003)], current_mode=0, is_custom_mode=False, logical=layout, vrr_supported=True, vrr_enabled=False)
+    panel = output("eDP-8")
+    outputs = {"eDP-8":panel,"DP-2":output("DP-2")}
+    while True:
+        client, _ = listener.accept()
+        with client, client.makefile('r') as f:
+            for line in f:
+                req = json.loads(line)
+                if req == "Outputs":
+                    reply = dict(Outputs=outputs)
+                else:
+                    assert req["Output"]["output"] == "eDP-8"
+                    a = req["Output"]["action"]
+                    if "Mode" in a:
+                        m = a["Mode"]["mode"]["Specific"]
+                        assert m["width"] == 1920 and m["height"] == 1080
+                        panel["current_mode"] = [59.94,165.003].index(m["refresh"])
+                        time.sleep(0.65)
+                    else:
+                        v = a["Vrr"]["vrr"]
+                        assert v["on_demand"] is False
+                        panel["vrr_enabled"] = v["vrr"]
+                    with (root / "commands").open("a") as log:
+                        print(line.strip(), file=log)
+                    reply = dict(OutputConfigChanged="Applied")
+                client.sendall((json.dumps(dict(Ok=reply))+"\n").encode())
+  '';
+in pkgs.testers.runNixOSTest {
+  name = "tuf-session";
+  nodes.machine = { ... }: {
+    imports = [ ./module.nix ];
+    users.users.operator = { isNormalUser = true; uid = 1100; linger = true; };
+    services.tuf-control = { enable = true; inherit package; mode = "managed"; niriSession = true; users = [ "operator" ]; };
+    systemd.tmpfiles.rules = [
+      "d /run/fixture/power/ACAD 0755 root root -"
+      "f /run/fixture/power/ACAD/online 0644 root root - 1"
+      "f /run/fixture/cpuinfo 0644 root root - model name: AMD Ryzen 9 8945H"
+      "d /run/fixture/dmi 0755 root root -"
+      "f /run/fixture/dmi/product_name 0644 root root - FA507UI"
+      "f /run/fixture/dmi/board_name 0644 root root - FA507UI"
+    ];
+    systemd.services.tuf-controld.serviceConfig.BindReadOnlyPaths = [
+      "/run/fixture/dmi:/sys/class/dmi/id"
+      "/run/fixture/cpuinfo:/proc/cpuinfo"
+      "/run/fixture/power:/sys/class/power_supply"
+    ];
+    systemd.user.services.fake-niri.serviceConfig.ExecStart = "${pkgs.python3}/bin/python ${compositor}";
+    virtualisation.memorySize = 1024;
+  };
+  testScript = ''
+    import json
+    machine.start()
+    machine.wait_for_unit("tuf-controld.service")
+    machine.wait_for_unit("user@1100.service")
+    def user(cmd):
+        return "su -s /bin/sh operator -c 'export XDG_RUNTIME_DIR=/run/user/1100; " + cmd + "'"
+    def op(args):
+        return user("tufctl display " + args + " --json")
+    def display(args):
+        return json.loads(machine.succeed(op(args)))
+    machine.fail("tuf-session")
+    machine.fail(op("status"))
+    machine.succeed(user("systemctl --user set-environment NIRI_SOCKET=/run/user/1100/niri.test.sock; systemctl --user start tuf-session"))
+    machine.wait_until_succeeds("test -S /run/user/1100/tuf-session.sock", timeout=10)
+    machine.fail(op("refresh 165.003 --apply"))
+    machine.succeed(user("systemctl --user start fake-niri"))
+    machine.wait_until_succeeds(op("status"), timeout=20)
+    status = display("status")
+    assert status["panel"] == "eDP-8" and status["writable"], status
+    before = status["desktop"]
+    machine.fail(op("refresh 165 --apply"))
+    assert display("refresh 165.003")["target"]["current_mode"] == 1
+    assert not display("refresh 59.940 --apply")["changed"]
+    machine.succeed("test ! -e /run/user/1100/commands")
+    trial = display("refresh 165.003 --apply")
+    assert trial["verified"] and not trial["kept"]
+    machine.fail(op("vrr on --apply"))
+    machine.fail(op("keep invalid"))
+    active = display("status")
+    assert not active["writable"] and active["pending"]["matches"] and active["desktop"]["outputs"]["eDP-8"]["current_mode"] == 1
+    assert display("revert " + trial["pending_id"])["restored"]
+    assert display("status")["desktop"] == before
+    trial = display("vrr on --apply")
+    assert display("keep " + trial["pending_id"])["kept"]
+    assert display("status")["desktop"]["outputs"]["eDP-8"]["vrr_enabled"]
+    trial = display("vrr off --apply")
+    machine.wait_until_succeeds("test ! -e /run/user/1100/tuf-display-pending.json", timeout=21)
+    assert display("status")["desktop"]["outputs"]["eDP-8"]["vrr_enabled"]
+    machine.fail(op("keep " + trial["pending_id"]))
+    display("refresh 165.003 --apply")
+    machine.succeed(user("systemctl --user restart tuf-session"))
+    machine.wait_until_succeeds(op("status"), timeout=10)
+    interrupted = display("status")
+    assert not interrupted["writable"] and "interrupted" in interrupted["error"]
+    machine.fail(op("refresh 59.940 --apply"))
+    machine.succeed("test $(wc -l </run/user/1100/commands) = 6")
+  '';
+}

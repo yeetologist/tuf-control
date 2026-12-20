@@ -1,5 +1,13 @@
+pub mod accessory;
 pub mod charging;
+pub mod cooling;
+pub mod cpu;
+pub mod display;
+pub mod graphics;
 pub mod policy;
+pub mod powerd;
+pub mod render;
+pub mod vf;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]

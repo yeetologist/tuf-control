@@ -1,12 +1,49 @@
-{ config, lib, ... }:
+{ config, lib, pkgs, ... }:
 let
   cfg = config.services.tuf-control;
   managed = cfg.mode == "managed";
+  private = managed && cfg.privateLactAudit;
+  render = managed && cfg.renderTrial;
+  launcher = import ./render.nix { inherit pkgs; };
+  trial = managed && cfg.dynamicBoostTrial;
+  nvml = managed && cfg.nvmlProbe;
+  accessories = managed && cfg.nativeAccessories;
+  cpu = managed && cfg.managedCpu;
+  thermal = managed && cfg.nativeCooling;
+  writers = [ "asusd.service" "asus-shutdown.service" "tlp.service" "lactd.service" "power-profiles-daemon.service" "auto-cpufreq.service" "tuned.service" "tuf-restore.service" "tuf-initialize.service" ];
+  legacyUnits = [ "tuf-controld.socket" "tuf-controld@.service" ];
   baseline = cfg.mode == "baseline";
   isolated = managed || baseline;
 in {
   config = lib.mkIf (cfg.enable && cfg.mode != "legacy" && cfg.mode != "recovery") {
+    boot.extraModulePackages = lib.optional cpu config.boot.kernelPackages.ryzen-smu;
+    boot.kernelModules = lib.optional cpu "ryzen_smu";
+    environment.etc."tuf-control/render" = lib.mkIf render { source = launcher; };
     assertions = [
+      {
+        assertion = !private || (cfg.lactCurve && nvml && config.services.lact.enable && config.services.lact.package.version == "0.10.1" && !config.hardware.nvidia.dynamicBoost.enable);
+        message = "Private LACT audit requires explicitly enabled LACT 0.10.1, lactCurve, nvmlProbe and no NVIDIA Dynamic Boost service.";
+      }
+      {
+        assertion = !(managed && cfg.lactCurve && thermal);
+        message = "LACT V/F inspection is incompatible with nativeCooling isolation.";
+      }
+      {
+        assertion = !render || (trial && pkgs.furmark.version == "2.10.2");
+        message = "renderTrial requires dynamicBoostTrial and separately licensed FurMark 2.10.2.";
+      }
+      {
+        assertion = !trial || (nvml && thermal && !cpu && !config.hardware.nvidia.dynamicBoost.enable);
+        message = "Dynamic Boost trials require nativeCooling, nvmlProbe, no managedCpu and the stock hardware.nvidia.dynamicBoost service disabled.";
+      }
+      {
+        assertion = !accessories || thermal;
+        message = "ASUS accessory control requires isolated nativeCooling deployment.";
+      }
+      {
+        assertion = !cpu || (thermal && config.powerManagement.cpuFreqGovernor == null);
+        message = "Managed CPU control requires nativeCooling and no NixOS CPU governor writer.";
+      }
       {
         assertion = !cfg.takeOwnership;
         message = "takeOwnership is legacy-only. Central modes never edit ASUS configuration.";
@@ -16,8 +53,8 @@ in {
         message = "Disable asusd and TLP before using an isolated TUF battery backend.";
       }
       {
-        assertion = !baseline || (!config.services.lact.enable && !config.services.power-profiles-daemon.enable && !config.services.auto-cpufreq.enable && !config.programs.gamemode.enable);
-        message = "TUF baseline requires LACT, power-profiles-daemon, auto-cpufreq and GameMode disabled.";
+        assertion = !(baseline || thermal) || (!config.services.tuned.enable && !config.services.lact.enable && !config.services.power-profiles-daemon.enable && !config.services.auto-cpufreq.enable && !config.programs.gamemode.enable);
+        message = "TUF baseline and native cooling require competing tuning and profile services disabled.";
       }
     ];
     services.udev.extraRules = ''
@@ -26,12 +63,118 @@ in {
     environment.systemPackages = [ cfg.package ];
     users.groups.tuf-control = {};
     users.users = lib.genAttrs cfg.users (_: { extraGroups = [ "tuf-control" ]; });
+    services.dbus.packages = lib.optional trial (lib.getBin config.hardware.nvidia.package);
+    systemd.services."tuf-powerd@" = lib.mkIf trial {
+      description = "Bounded TUF NVIDIA Dynamic Boost trial";
+      path = [ pkgs.util-linux ];
+      restartIfChanged = false;
+      unitConfig = {
+        StopPropagatedFrom = "tuf-controld.service";
+        CollectMode = "inactive-or-failed";
+        JobTimeoutSec = 5;
+      };
+      after = [ "tuf-controld.service" ];
+      conflicts = [ "sleep.target" ];
+      before = [ "sleep.target" ];
+      serviceConfig = {
+        Type = "dbus";
+        BusName = "nvidia.powerd.server";
+        ExecStart = "${lib.getBin config.hardware.nvidia.package}/bin/nvidia-powerd";
+        Restart = "no";
+        TimeoutStartSec = 4;
+        TimeoutStopSec = 4;
+        RuntimeMaxSec = 16;
+        NoNewPrivileges = true;
+        ProtectHome = true;
+        PrivateTmp = true;
+      };
+    };
+    systemd.units = lib.mkIf thermal
+      ((lib.genAttrs writers (_: { enable = lib.mkForce false; }))
+        // (lib.genAttrs (legacyUnits ++ lib.optional trial "nvidia-powerd.service") (_: { enable = lib.mkForce false; })));
+    systemd.user.services.tuf-session = lib.mkIf cfg.niriSession {
+      description = "TUF Control Niri session";
+      wantedBy = [ "graphical-session.target" ];
+      partOf = [ "graphical-session.target" ];
+      after = [ "niri.service" ];
+      unitConfig.ConditionEnvironment = "NIRI_SOCKET";
+      serviceConfig = {
+        ExecStart = "${cfg.package}/bin/tuf-session";
+        UMask = "0077";
+        Restart = "on-failure";
+        RestartSec = 2;
+        NoNewPrivileges = true;
+        RestrictAddressFamilies = [ "AF_UNIX" ];
+      };
+    };
+    systemd.sockets.tuf-nvml = lib.mkIf nvml {
+      wantedBy = [ "sockets.target" ];
+      socketConfig = {
+        ListenStream = "/run/tuf-nvml.sock";
+        Accept = true;
+        SocketMode = "0600";
+        MaxConnections = 1;
+        RemoveOnStop = true;
+      };
+    };
+    systemd.services."tuf-nvml@" = lib.mkIf nvml {
+      description = "Single active NVIDIA telemetry sample";
+      serviceConfig = {
+        ExecStart = "${cfg.package}/bin/tuf-controld nvml-sample";
+        StandardInput = "socket";
+        StandardOutput = "socket";
+        StandardError = "journal";
+        DynamicUser = true;
+        User = "tuf-nvml";
+        SupplementaryGroups = [ "video" ];
+        NoNewPrivileges = true;
+        CapabilityBoundingSet = "";
+        PrivateDevices = true;
+        BindPaths = [ "-/dev/nvidiactl" "-/dev/nvidia0" ];
+        DevicePolicy = "closed";
+        DeviceAllow = [ "/dev/nvidiactl rw" "/dev/nvidia0 rw" ];
+        PrivateNetwork = true;
+        PrivateTmp = true;
+        ProtectHome = true;
+        ProtectSystem = "strict";
+        ProtectKernelModules = true;
+        ProtectKernelTunables = true;
+        RestrictAddressFamilies = [ "AF_UNIX" ];
+        RuntimeMaxSec = 5;
+        TimeoutStopSec = 1;
+      };
+    };
+    systemd.services.lactd = lib.mkIf private {
+      environment.LACT_DAEMON_SOCKET_PATH = "/run/tuf-lact/lactd.sock";
+      serviceConfig = {
+        RuntimeDirectory = "tuf-lact";
+        RuntimeDirectoryMode = "0700";
+        PrivateNetwork = true;
+        RestrictAddressFamilies = [ "AF_UNIX" "AF_NETLINK" ];
+        NoNewPrivileges = true;
+      };
+    };
+    systemd.services.tuf-resample = {
+      description = "Refresh passive TUF observations after sleep";
+      wantedBy = [ "suspend.target" "hibernate.target" "hybrid-sleep.target" "suspend-then-hibernate.target" ];
+      after = [ "systemd-suspend.service" "systemd-hibernate.service" "systemd-hybrid-sleep.service" "systemd-suspend-then-hibernate.service" ];
+      serviceConfig = { Type = "oneshot"; ExecStart = "${cfg.package}/bin/tuf-controld power-event"; };
+    };
     systemd.services.tuf-controld = {
       description = "TUF Control persistent controller (${cfg.mode})";
       wantedBy = [ "multi-user.target" ];
-      environment = lib.optionalAttrs config.services.upower.enable { TUF_UPOWER_EXPECTED = "1"; };
-      conflicts = lib.optionals isolated [ "asusd.service" "tlp.service" ];
-      after = lib.optionals isolated [ "asusd.service" "tlp.service" ];
+      environment = lib.optionalAttrs config.services.upower.enable { TUF_UPOWER_EXPECTED = "1"; }
+        // lib.optionalAttrs render { TUF_RENDER = "${launcher}"; }
+        // lib.optionalAttrs trial { TUF_POWERD_TRIAL = "1"; }
+        // lib.optionalAttrs private { TUF_LACT_PRIVATE = "1"; }
+        // lib.optionalAttrs (managed && cfg.lactCurve) { TUF_LACT_CURVE = "1"; }
+        // lib.optionalAttrs nvml { TUF_NVML = "1"; }
+        // lib.optionalAttrs accessories { TUF_ACCESSORIES = "1"; }
+        // lib.optionalAttrs cfg.niriSession { TUF_NIRI = "1"; }
+        // lib.optionalAttrs cpu { TUF_RYZENADJ = "${pkgs.ryzenadj}/bin/ryzenadj"; }
+        // lib.optionalAttrs thermal { TUF_NATIVE_COOLING = "1"; };
+      conflicts = if thermal then writers else lib.optionals isolated [ "asusd.service" "tlp.service" ];
+      after = if thermal then writers else lib.optionals isolated [ "asusd.service" "tlp.service" ];
       unitConfig = {
         StartLimitIntervalSec = 60;
         StartLimitBurst = 3;

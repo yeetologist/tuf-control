@@ -308,6 +308,23 @@ impl Panel {
                     .child(platform(data)),
             )
             .child(self.charge_card(snapshot, cx))
+            .child(self.thermal_card(snapshot, cx))
+            .child(self.cpu_card(snapshot, cx))
+            .when(data["graphics_available"] == true, |v| {
+                v.child(self.graphics_card(cx))
+            })
+            .when(data["powerd"]["enabled"] == true, |v| {
+                v.child(self.powerd_card(snapshot, cx))
+            })
+            .when(data["powerd"]["render_enabled"] == true, |v| {
+                v.child(self.render_card(snapshot, cx))
+            })
+            .when(data["display_session"] == true, |v| {
+                v.child(self.display_card(snapshot, cx))
+            })
+            .when(data["accessories"].is_object(), |v| {
+                v.child(self.accessory_card(snapshot, cx))
+            })
             .when(!self.msg.is_empty(), |v| {
                 v.child(div().text_color(rgb(GOLD)).child(self.msg.clone()))
             })

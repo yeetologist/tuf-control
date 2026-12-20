@@ -6,7 +6,7 @@ use std::{
 use tuf_core::{Fan, Limits, Profile};
 const BOOST: &str = "/sys/devices/system/cpu/cpufreq/boost";
 
-const KEYS: [&str; 4] = ["stapm-limit", "slow-limit", "fast-limit", "tctl-temp"];
+pub(super) const KEYS: [&str; 4] = ["stapm-limit", "slow-limit", "fast-limit", "tctl-temp"];
 fn ryzen(args: &[String]) -> Result<String> {
     let o = Command::new("/run/current-system/sw/bin/timeout")
         .args(["3", "/run/current-system/sw/bin/ryzenadj"])
@@ -34,24 +34,30 @@ fn exact_limit_readback() {
         assert_eq!(whole_limit(value), None);
     }
 }
+pub(super) fn parse_limits(info: &str) -> Result<[i32; 4]> {
+    let mut values = [0; 4];
+    for (i, key) in KEYS.iter().enumerate() {
+        let mut matches = info.lines().filter_map(|line| {
+            let mut fields = line.split('|').map(str::trim);
+            let value = fields.nth(2)?;
+            (fields.next()? == *key).then_some(value)
+        });
+        let raw = matches
+            .next()
+            .ok_or_else(|| Error::other(format!("Missing RyzenAdj field: {key}")))?;
+        if matches.next().is_some() {
+            return Err(Error::other(format!("Duplicate RyzenAdj field: {key}")));
+        }
+        values[i] = whole_limit(raw)
+            .ok_or_else(|| Error::other(format!("Invalid or fractional {key} readback: {raw}")))?;
+    }
+    Ok(values)
+}
 #[doc = include_str!("../docs/limits.md")]
 pub fn current() -> Result<Limits> {
     let info = ryzen(&["--info".into()])?;
     let mut a = [0; 6];
-    for (i, k) in KEYS.iter().enumerate() {
-        let raw = info
-            .lines()
-            .find_map(|l| {
-                let fields = l.split('|').map(str::trim).collect::<Vec<_>>();
-                if fields.get(3) != Some(k) {
-                    return None;
-                }
-                fields.get(2).copied()
-            })
-            .ok_or_else(|| Error::other(format!("Missing RyzenAdj field: {k}")))?;
-        a[i] = whole_limit(raw)
-            .ok_or_else(|| Error::other(format!("Invalid or fractional {k} readback: {raw}")))?;
-    }
+    a[..4].copy_from_slice(&parse_limits(&info)?);
     a[5] = fs::read_to_string(BOOST)?
         .trim()
         .parse()

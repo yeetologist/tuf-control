@@ -1,0 +1,49 @@
+{ pkgs }:
+let
+  python = pkgs.python3.withPackages (p: [ p.python-xlib ]);
+  close = pkgs.writeText "close-window.py" ''
+    import sys
+    from Xlib import X, display, protocol
+    d = display.Display()
+    w = d.create_resource_object('window', int(sys.argv[1]))
+    w.send_event(protocol.event.ClientMessage(
+        window=w, client_type=d.intern_atom('WM_PROTOCOLS'),
+        data=(32, [d.intern_atom('WM_DELETE_WINDOW'), X.CurrentTime, 0, 0, 0])))
+    d.sync()
+  '';
+in pkgs.writeShellScript "test-offline-curve" ''
+  set -euo pipefail
+  [[ $EUID != 0 ]]
+  export DISPLAY=:9 XDG_RUNTIME_DIR=$(mktemp -d) LP_NUM_THREADS=2
+  export VK_DRIVER_FILES=${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.x86_64.json
+  export PATH=${pkgs.lib.makeBinPath [ pkgs.xdotool pkgs.xclip pkgs.jq ]}:$PATH
+  ${pkgs.xvfb}/bin/Xvfb :9 -screen 0 1280x900x24 -nolisten tcp -noreset -ac &
+  server=$!
+  trap 'kill "$server"' EXIT
+  for i in {1..50}; do [[ -S /tmp/.X11-unix/X9 ]] && break; sleep .1; done
+  tuf-control --vf-draft /tmp/draft.json &
+  editor=$!
+  window=$(timeout 12 xdotool search --sync --onlyvisible --name 'Offline V/F draft')
+  xdotool windowfocus "$window"
+  sleep .6
+  xdotool key --delay 150 v shift+Right shift+Up ctrl+c
+  sleep .5
+  timeout 3 xclip -o -sel clipboard | jq -e '.changes == [] and .writable == false and .evidence.graphics_p0.min_mhz == -10'
+  xdotool key --delay 150 ctrl+z ctrl+c
+  sleep .5
+  timeout 3 xclip -o -sel clipboard | jq -e --slurpfile input /tmp/draft.json '. == $input[0]'
+  xdotool key --delay 150 ctrl+shift+z ctrl+c
+  sleep .5
+  timeout 3 xclip -o -sel clipboard | jq -e '.changes == []'
+  request_close() {
+    ${python}/bin/python3 ${close} "$window"
+    sleep .5
+  }
+  request_close
+  kill -0 "$editor"
+  xdotool key Escape
+  request_close
+  kill -0 "$editor"
+  request_close
+  wait "$editor"
+''

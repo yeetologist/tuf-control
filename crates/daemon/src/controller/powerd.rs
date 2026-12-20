@@ -1,0 +1,445 @@
+mod render;
+mod system;
+use super::{Controller, Paths, boot_id, graphics};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{Error, Result},
+    thread,
+    time::Duration,
+};
+use tuf_core::{
+    policy::PowerSource,
+    powerd::{self, Preview, Reading, SECONDS},
+};
+use tuf_protocol::Request;
+use zbus::blocking::Connection;
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum Stage {
+    Starting,
+    Running,
+    Stopping,
+    Restored,
+    Unverified,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Record {
+    id: String,
+    preview: Preview,
+    before: Reading,
+    invocation: Vec<u8>,
+    observed: Option<Reading>,
+    after: Option<Reading>,
+    stage: Stage,
+    deadline: u64,
+    reason: Option<String>,
+    render: Option<render::Session>,
+}
+impl Record {
+    fn valid(&self) -> bool {
+        self.preview.valid()
+            && self
+                .render
+                .as_ref()
+                .is_none_or(|s| s.valid() && self.preview.workload.is_none())
+            && self.before.baseline()
+            && self.deadline >= SECONDS
+            && self.preview.sequence > 0
+            && system::unit(&self.id).is_ok()
+            && (self.invocation.is_empty()
+                || (self.invocation.len() == 16 && self.invocation.iter().any(|&b| b != 0)))
+            && (self.stage != Stage::Running || self.after.is_none())
+            && (self.stage != Stage::Running
+                || (self.invocation.len() == 16 && self.observed.is_some_and(Reading::safe)))
+            && (self.stage != Stage::Restored
+                || (self.invocation.len() == 16 && self.after.is_some_and(Reading::restored)))
+    }
+    fn save(&self, paths: &Paths) -> Result<()> {
+        crate::write(paths.trial_file()?, &serde_json::to_vec(self)?)
+    }
+    fn result(&self, now: u64) -> Value {
+        json!({"id":self.id,"stage":self.stage,"sequence":self.preview.sequence,"workload":self.preview.workload,
+            "render":self.render.as_ref().map(|s|&s.data),"before":self.before,"observed":self.observed,"after":self.after,"reason":self.reason,
+            "remaining_seconds":if self.stage==Stage::Running{self.deadline.saturating_sub(now)}else{0},
+            "raised_ceiling_observed":self.observed.is_some_and(|r|r.enforced_limit_mw>self.before.enforced_limit_mw),
+            "restoration_verified":self.stage==Stage::Restored,"workload_applied":false})
+    }
+    fn unverified(&mut self, paths: &Paths, e: &Error) {
+        self.stage = Stage::Unverified;
+        self.reason = Some(e.to_string());
+        if let Err(err) = self.save(paths) {
+            eprintln!("powerd journal unavailable: {err}");
+        }
+    }
+    fn recheck(&self, paths: &Paths, c: &Connection) -> Result<()> {
+        if (paths.now)() >= self.deadline {
+            return Err(Error::other("trial expired"));
+        }
+        let p = system::context(
+            paths,
+            c,
+            Some(&self.id),
+            self.preview.sequence,
+            self.preview.workload.clone(),
+        )?;
+        if p != self.preview || system::invocation(c, &self.id)? != self.invocation {
+            return Err(Error::other("powerd context changed"));
+        }
+        paths.workload(&p)?;
+        Ok(())
+    }
+    fn monitor(&mut self, paths: &Paths, c: &Connection) -> Result<()> {
+        self.recheck(paths, c)?;
+        let r = system::observe(paths, &self.preview)?;
+        if !r.safe() {
+            return Err(Error::other("unsafe or unavailable NVIDIA allocation"));
+        }
+        self.recheck(paths, c)?;
+        self.observed = Some(r);
+        Ok(())
+    }
+    fn check_started(&mut self, paths: &Paths, c: &Connection) -> Result<()> {
+        let mut consecutive = 0;
+        for _ in 0..8 {
+            thread::sleep(Duration::from_millis(350));
+            self.monitor(paths, c)?;
+            if self
+                .observed
+                .is_some_and(|r| r.enforced_limit_mw > self.before.enforced_limit_mw)
+            {
+                consecutive += 1;
+            } else {
+                consecutive = 0;
+            }
+            if consecutive == 2 {
+                self.stage = Stage::Running;
+                self.arm_render(paths)?;
+                return self.save(paths);
+            }
+        }
+        Err(Error::other("raised NVIDIA ceiling not verified"))
+    }
+    fn restore(&mut self, paths: &Paths, c: &Connection, reason: String) -> Result<()> {
+        if boot_id(&paths.boot)? != self.preview.boot {
+            return Err(Error::other("powerd trial from another boot"));
+        }
+        self.after = None;
+        self.stage = Stage::Stopping;
+        self.reason = Some(reason);
+        let saved = self.save(paths);
+        system::stop(c, &self.id, &self.invocation)?;
+        saved?;
+        if self
+            .render
+            .as_ref()
+            .is_some_and(|s| !s.data.client_completed)
+        {
+            thread::sleep(Duration::from_millis(tuf_core::render::LEASE_MS));
+        }
+        let mut matches = 0;
+        for _ in 0..6 {
+            thread::sleep(Duration::from_millis(250));
+            let r = system::observe(paths, &self.preview)?;
+            if r.restored() {
+                matches += 1;
+            } else {
+                matches = 0;
+            }
+            if matches == 2 {
+                self.after = Some(r);
+                break;
+            }
+        }
+        if self.after.is_none()
+            || !system::inactive(c, &self.id)?
+            || !paths.cpu_restored(&self.preview)?
+        {
+            return Err(Error::other("powerd stopped but baseline not verified"));
+        }
+        self.stage = Stage::Restored;
+        self.save(paths)
+    }
+}
+impl Paths {
+    pub(super) fn trial_pending(&self) -> Result<bool> {
+        Ok(self
+            .trial_record()?
+            .is_some_and(|r| r.stage != Stage::Restored))
+    }
+    fn trial_file(&self) -> Result<&str> {
+        self.powerd
+            .as_deref()
+            .and_then(std::path::Path::to_str)
+            .ok_or_else(|| Error::other("Dynamic Boost trials disabled"))
+    }
+    fn trial_record(&self) -> Result<Option<Record>> {
+        let last = crate::read::<Record>(self.trial_file()?)?;
+        if last.as_ref().is_some_and(|j| !j.valid()) {
+            return Err(Error::other("invalid powerd journal"));
+        }
+        Ok(last)
+    }
+    fn cpu_restored(&self, p: &Preview) -> Result<bool> {
+        Ok(tuf_hardware::cpu::frequency(&self.sys)? == p.frequency
+            && tuf_hardware::cpu::bounds(&self.sys)? == p.bounds_khz)
+    }
+    fn workload(&self, p: &Preview) -> Result<()> {
+        if let Some((id, revision)) = &p.workload {
+            let (store, _) = self.load_policy()?;
+            if store.revision != *revision
+                || !store.workloads.get(id).is_some_and(|w| {
+                    store
+                        .resolve_workload(id, w, PowerSource::Ac, false)
+                        .is_ok_and(|r| powerd::eligible(&r))
+                })
+            {
+                return Err(Error::other("stale or ineligible Dynamic Boost workload"));
+            }
+        }
+        Ok(())
+    }
+    fn trial_preview(&self, c: &Connection, id: Option<&str>) -> Result<Preview> {
+        let sequence = match self.trial_record()? {
+            None => 1,
+            Some(r) if r.stage == Stage::Restored => r
+                .preview
+                .sequence
+                .checked_add(1)
+                .ok_or_else(|| Error::other("powerd sequence exhausted"))?,
+            _ => {
+                return Err(Error::other(
+                    "active or unresolved powerd trial; inspect status",
+                ));
+            }
+        };
+        let workload = match id {
+            Some(id) => Some((id.to_owned(), self.load_policy()?.0.revision)),
+            None => None,
+        };
+        let p = system::context(self, c, None, sequence, workload)?;
+        self.workload(&p)?;
+        Ok(p)
+    }
+}
+
+impl Controller {
+    pub(crate) fn powerd_enabled(&self) -> bool {
+        self.mode == "managed"
+            && self.paths.powerd.is_some()
+            && self.paths.cooling
+            && self.paths.nvml.is_some()
+            && self.paths.ryzen.is_none()
+    }
+    fn trial_info(&self) -> Result<Value> {
+        let mut info = json!({"enabled":true,"render_enabled":self.paths.renderer.is_some(),"renderer":self.paths.renderer,"seconds":SECONDS,"workloads":[],"journal":null});
+        if let Some(r) = self.paths.trial_record()? {
+            info["journal"] = r.result((self.paths.now)());
+        }
+        if let Ok((store, _)) = self.paths.load_policy() {
+            info["workloads"] = json!(
+                store
+                    .workloads
+                    .iter()
+                    .filter_map(|(id, w)| store
+                        .resolve_workload(id, w, PowerSource::Ac, false)
+                        .ok()
+                        .filter(powerd::eligible)
+                        .map(|_| id))
+                    .collect::<Vec<_>>()
+            );
+        }
+        Ok(info)
+    }
+    pub(super) fn powerd_status(&self) -> Value {
+        if self.powerd_enabled() {
+            self.trial_info()
+                .unwrap_or_else(|e| json!({"enabled":true,"error":e.to_string()}))
+        } else {
+            json!({"enabled":false})
+        }
+    }
+    fn restore_trial(&self, r: &mut Record, c: &Connection, reason: String) -> Result<Value> {
+        let _recovery = if self
+            .powerd_lease
+            .lock()
+            .map_err(|_| Error::other("powerd lease unavailable"))?
+            .is_none()
+        {
+            Some(self.paths.lock()?)
+        } else {
+            None
+        };
+        let result = r.restore(&self.paths, c, reason);
+        if let Err(e) = &result {
+            r.unverified(&self.paths, e);
+        }
+        self.powerd_lease
+            .lock()
+            .map_err(|_| Error::other("powerd lease unavailable"))?
+            .take();
+        result?;
+        Ok(r.result((self.paths.now)()))
+    }
+    fn begin_trial(&self, c: &Connection, p: &Preview, render: bool) -> Result<Value> {
+        let paths = &self.paths;
+        if render && (paths.renderer.is_none() || p.workload.is_some()) {
+            return Err(Error::other("requires dedicated Managed render opt-in"));
+        }
+        let lease = paths.lock()?;
+        let id = p.workload.as_ref().map(|(id, _)| id.as_str());
+        if paths.trial_preview(c, id)? != *p {
+            return Err(Error::other("stale Dynamic Boost preview"));
+        }
+        let id_string = fs::read_to_string("/proc/sys/kernel/random/uuid")?
+            .trim()
+            .to_owned();
+        system::trusted_unit(c, &id_string)?;
+        let mut before = None;
+        for _ in 0..2 {
+            let reading = system::observe(paths, p)?;
+            if !reading.baseline() {
+                return Err(Error::other(
+                    "requires idle GPU and verified default 55 W ceiling",
+                ));
+            }
+            before = Some(reading);
+            thread::sleep(Duration::from_millis(150));
+        }
+        if paths.trial_preview(c, id)? != *p {
+            return Err(Error::other("powerd context changed before start"));
+        }
+        let mut r = Record {
+            id: id_string,
+            preview: p.clone(),
+            before: before.ok_or_else(|| Error::other("no baseline"))?,
+            invocation: Vec::new(),
+            observed: None,
+            after: None,
+            stage: Stage::Starting,
+            deadline: (paths.now)().saturating_add(SECONDS),
+            reason: None,
+            render: render.then(render::Session::new).transpose()?,
+        };
+        r.save(paths)?;
+        r.invocation = match system::start(c, &r.id) {
+            Ok(v) => v,
+            Err(e) => {
+                r.unverified(paths, &e);
+                return Err(e);
+            }
+        };
+        *self
+            .powerd_lease
+            .lock()
+            .map_err(|_| Error::other("powerd lease unavailable"))? = Some(lease);
+        if let Err(e) = r.save(paths).and_then(|()| r.check_started(paths, c)) {
+            self.restore_trial(&mut r, c, e.to_string())?;
+            return Err(Error::other(format!("{e}; baseline restored")));
+        }
+        let mut reply = r.result((paths.now)());
+        if let Some(session) = r.render {
+            reply["ticket"] = json!(session.ticket);
+        }
+        Ok(reply)
+    }
+    fn trial_writer(&self) -> Result<std::sync::MutexGuard<'_, ()>> {
+        for _ in 0..30 {
+            if let Ok(guard) = self.writer.try_lock() {
+                return Ok(guard);
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        Err(Error::other("controller busy"))
+    }
+    pub(super) fn powerd_action(&self, request: &Request) -> Result<Value> {
+        if !self.powerd_enabled() {
+            return Err(Error::other(
+                "requires isolated Managed Dynamic Boost deployment",
+            ));
+        }
+        let _writer = self.trial_writer()?;
+        let _gpu = if matches!(
+            request,
+            Request::PowerdRevert { .. }
+                | Request::RenderPulse { .. }
+                | Request::RenderFinish { .. }
+        ) {
+            None
+        } else {
+            Some(
+                self.graphics_lock
+                    .try_lock()
+                    .map_err(|_| Error::other("graphics busy"))?,
+            )
+        };
+        let c = system::connect()?;
+        match request {
+            Request::PowerdPreview { workload } => {
+                let p = self.paths.trial_preview(&c, workload.as_deref())?;
+                Ok(
+                    json!({"preview":p,"seconds":SECONDS,"applied":false,"scope":"NVIDIA service only; explicit apply probes NVML and temporarily starts powerd"}),
+                )
+            }
+            Request::PowerdStart { expected } => self.begin_trial(&c, expected, false),
+            Request::RenderStart { expected } => self.begin_trial(&c, expected, true),
+            Request::RenderPulse { id } => self.render_pulse(&c, id, false),
+            Request::RenderFinish { id } => self.render_pulse(&c, id, true),
+            Request::PowerdRevert { id } => {
+                let mut r = self
+                    .paths
+                    .trial_record()?
+                    .filter(|r| r.stage == Stage::Running && &r.id == id)
+                    .ok_or_else(|| Error::other("stale powerd trial"))?;
+                self.restore_trial(&mut r, &c, "explicit revert".into())
+            }
+            _ => Err(Error::other("not a powerd request")),
+        }
+    }
+    pub(super) fn powerd_tick(&self) {
+        if let Err(e) = self.tick() {
+            eprintln!("Dynamic Boost supervision failed: {e}");
+        }
+    }
+    fn tick(&self) -> Result<()> {
+        let Some(mut r) = self.paths.trial_record()? else {
+            return Ok(());
+        };
+        if !matches!(r.stage, Stage::Starting | Stage::Running | Stage::Stopping) {
+            return Ok(());
+        }
+        if r.stage != Stage::Running || r.preview.boot != boot_id(&self.paths.boot)? {
+            r.unverified(
+                &self.paths,
+                &Error::other("interrupted powerd operation; inspect manually"),
+            );
+            return Ok(());
+        }
+        let owned = self
+            .powerd_lease
+            .lock()
+            .map_err(|_| Error::other("powerd lease unavailable"))?
+            .is_some();
+        let c = system::connect()?;
+        let check = if owned && let Some(session) = &r.render {
+            if session.data.live(tuf_protocol::now_ms()) && (self.paths.now)() < r.deadline {
+                r.recheck(&self.paths, &c)
+            } else {
+                Err(Error::other("render heartbeat expired"))
+            }
+        } else if owned {
+            r.monitor(&self.paths, &c)
+                .and_then(|()| r.save(&self.paths))
+        } else {
+            Err(Error::other("controller restarted"))
+        };
+        if let Err(e) = check {
+            self.restore_trial(&mut r, &c, e.to_string())?;
+        }
+        Ok(())
+    }
+}

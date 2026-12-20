@@ -67,6 +67,7 @@ fn variants_inherit_shallowly_and_clamp_locked_undervolts() {
     gaming.variants.insert(
         PowerSource::Battery,
         Layer {
+            dynamic_boost_trial: None,
             platform: Control::Set(PlatformProfile::Quiet),
             cpu: CpuPolicy::Preset("battery_quiet".to_owned()),
             cooling: CoolingPolicy::Factory,
@@ -208,4 +209,77 @@ fn sanitize_import_always_locks_permissions_and_resets_revision() {
     assert_eq!(report.store.revision, 0);
     assert_eq!(report.store.permissions, Permissions::default());
     assert_eq!(report.warnings.len(), 2);
+}
+
+#[test]
+fn preserve_and_unmanaged_cannot_satisfy_cooling_prerequisites() {
+    let mut store = PolicyStore::default();
+    let owned = Capabilities {
+        supported_hardware: true,
+        platform: Access::Owned,
+        cooling: Access::Owned,
+        cpu: Access::Owned,
+        ..Capabilities::default()
+    };
+    for cooling in [CoolingPolicy::Preserve, CoolingPolicy::Unmanaged] {
+        store.workloads.get_mut("render").unwrap().base.cooling = cooling;
+        let plan = store
+            .plan_workload("render", None, PowerSource::Ac, false, owned)
+            .unwrap();
+        assert!(!plan.executable);
+        assert!(plan.blockers.iter().any(|b| b.starts_with("cooling:")));
+    }
+}
+
+#[test]
+fn powerd_is_manual_opt_in_and_variants_can_decline() {
+    let mut store = PolicyStore::default();
+    let resolve = |s: &PolicyStore, source| {
+        s.resolve_workload("balanced", &s.workloads["balanced"], source, false)
+            .unwrap()
+    };
+    let old = resolve(&store, PowerSource::Ac);
+    assert!(!old.dynamic_boost_trial);
+    store
+        .workloads
+        .get_mut("balanced")
+        .unwrap()
+        .base
+        .dynamic_boost_trial = Some(true);
+    assert!(old.outdated(&store, false));
+    assert!(crate::powerd::eligible(&resolve(&store, PowerSource::Ac)));
+    assert!(!crate::powerd::eligible(&resolve(
+        &store,
+        PowerSource::Battery
+    )));
+    let caps = Capabilities {
+        supported_hardware: true,
+        platform: Access::Owned,
+        cooling: Access::Owned,
+        cpu: Access::Owned,
+        gpu: Access::Owned,
+        display: Access::Owned,
+    };
+    for automatic in [true, false] {
+        let plan = store
+            .plan_workload("balanced", None, PowerSource::Ac, automatic, caps)
+            .unwrap();
+        assert!(
+            !plan.executable
+                && plan
+                    .blockers
+                    .iter()
+                    .any(|b| b.starts_with("dynamic_boost:"))
+        );
+    }
+    let w = store.workloads.get_mut("balanced").unwrap();
+    w.variants
+        .entry(PowerSource::Ac)
+        .or_default()
+        .dynamic_boost_trial = Some(false);
+    assert!(!resolve(&store, PowerSource::Ac).dynamic_boost_trial);
+    let w = store.workloads.get_mut("balanced").unwrap();
+    w.variants.clear();
+    w.base.gpu = GpuPolicy::Stock;
+    assert!(!crate::powerd::eligible(&resolve(&store, PowerSource::Ac)));
 }

@@ -2,6 +2,7 @@ use super::Paths;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
+    fs,
     io::{Error, Result},
     path::PathBuf,
 };
@@ -54,7 +55,7 @@ impl Paths {
         self.journal.with_file_name("policy-v1-backup.json")
     }
 
-    fn load_policy(&self) -> Result<(PolicyStore, bool)> {
+    pub(super) fn load_policy(&self) -> Result<(PolicyStore, bool)> {
         match crate::read::<PolicyStore>(path_str(&self.policy_file())?)? {
             Some(store) if store.valid() => Ok((store, true)),
             Some(_) => Err(Error::other("stored policy failed validation")),
@@ -104,7 +105,7 @@ impl Paths {
         Ok(history.len())
     }
 
-    fn detected_source(&self) -> Result<PowerSource> {
+    pub(super) fn detected_source(&self) -> Result<PowerSource> {
         let power = discovery::power(&self.sys);
         power["source"]
             .as_str()
@@ -114,6 +115,35 @@ impl Paths {
                     "unable to determine current power source; specify ac, usb_c or battery explicitly",
                 )
             })
+    }
+
+    pub(super) fn display_policy(&self, managed: bool) -> Result<Value> {
+        if !self.display
+            || !managed
+            || !discovery::supported(&self.sys, &self.cpuinfo)
+            || fs::read_to_string(self.sys.join("class/dmi/id/board_name"))?.trim() != "FA507UI"
+        {
+            return Err(Error::other(
+                "requires Managed FA507UI with Niri session enabled",
+            ));
+        }
+        let (store, _) = self.load_policy()?;
+        let source = self.detected_source().ok();
+        let mut workloads = std::collections::BTreeMap::new();
+        if let Some(source) = source {
+            for (id, w) in &store.workloads {
+                if let Ok(work) = store.resolve_workload(id, w, source, false)
+                    && let tuf_core::policy::Resolved::Set(hz) = work.display_hz
+                {
+                    workloads.insert(id.clone(), hz);
+                }
+            }
+        }
+        Ok(json!(tuf_core::display::Policy {
+            source,
+            revision: store.revision,
+            workloads
+        }))
     }
 
     pub(super) fn policy_read(&self, request: &Request, writable: bool) -> Result<Value> {
@@ -148,7 +178,7 @@ impl Paths {
                 "workloads": store.shared_preset_users(*domain, id),
             })),
             Request::PolicyPlan { id, draft, source } => {
-                self.policy_plan(&store, id, draft.as_ref(), *source)
+                self.policy_plan(&store, id, draft.as_ref(), *source, writable)
             }
             Request::PolicyMigrate {
                 legacy,
@@ -172,12 +202,23 @@ impl Paths {
         id: &str,
         draft: Option<&Workload>,
         source: Option<PowerSource>,
+        managed: bool,
     ) -> Result<Value> {
         let source = match source {
             Some(s) => s,
             None => self.detected_source()?,
         };
+        let workload = draft
+            .or_else(|| store.workloads.get(id))
+            .ok_or_else(|| Error::other(format!("unknown workload '{id}'")))?;
+        let resolved = store
+            .resolve_workload(id, workload, source, false)
+            .map_err(Error::other)?;
+        let thermal = self.thermal_access(managed, &resolved.platform);
         let caps = Capabilities {
+            cpu: self.cpu_access(managed, &resolved),
+            platform: thermal,
+            cooling: thermal,
             supported_hardware: discovery::supported(&self.sys, &self.cpuinfo),
             ..Capabilities::default()
         };

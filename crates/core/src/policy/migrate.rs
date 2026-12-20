@@ -72,6 +72,7 @@ fn convert_profile(
         name: profile.name.clone(),
         description: String::new(),
         base: Layer {
+            dynamic_boost_trial: None,
             platform: Control::Set(platform),
             cpu: CpuPolicy::Inline(cpu),
             cooling,

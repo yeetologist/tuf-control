@@ -1,3 +1,4 @@
+mod accessories;
 use super::{Controller, Paths, serve};
 use crate::charge::{self, Record, Threshold};
 use serde_json::{Value, json};
@@ -43,6 +44,16 @@ impl Fixture {
     }
     fn paths(&self) -> Paths {
         Paths {
+            cooling: false,
+            display: false,
+            lact: crate::controller::LactAccess::Profiles,
+            nvml: None,
+            renderer: None,
+            powerd: None,
+            accessories: false,
+            ryzen: None,
+            legacy: self.0.join("legacy"),
+            units: self.0.join("units"),
             now: || 100,
             policy: |_| crate::upower::Policy::Absent,
             sys: self.0.join("sys"),
@@ -377,6 +388,25 @@ fn drift_and_interruption_do_not_trigger_automatic_rewrites() -> Result<()> {
 }
 
 #[test]
+fn interrupted_power_wait_resamples_without_socket_failure_backoff() -> Result<()> {
+    use std::io::ErrorKind;
+    for kind in [
+        ErrorKind::Interrupted,
+        ErrorKind::WouldBlock,
+        ErrorKind::TimedOut,
+    ] {
+        super::power_wait_error(Error::from(kind))?;
+    }
+    assert_eq!(
+        super::power_wait_error(Error::from(ErrorKind::PermissionDenied))
+            .unwrap_err()
+            .kind(),
+        ErrorKind::PermissionDenied
+    );
+    Ok(())
+}
+
+#[test]
 fn power_bursts_are_coalesced_and_cannot_supply_a_charge_target() -> Result<()> {
     let f = Fixture::new("events")?;
     let c = full_session(&f)?;
@@ -620,6 +650,475 @@ fn policy_migrate_backs_up_v1_locks_permissions_and_plans_drafts() -> Result<()>
     assert_eq!(
         users["workloads"],
         serde_json::json!(["ai", "gaming", "render"])
+    );
+    Ok(())
+}
+
+fn cooling_fixture(f: &Fixture) -> Result<Paths> {
+    use std::os::unix::fs::symlink;
+    let mut p = f.paths();
+    p.cooling = true;
+    fs::create_dir(&p.units)?;
+    for name in [
+        "asusd",
+        "asus-shutdown",
+        "tlp",
+        "lactd",
+        "power-profiles-daemon",
+        "auto-cpufreq",
+        "tuned",
+        "tuf-restore",
+        "tuf-initialize",
+    ] {
+        symlink("/dev/null", p.units.join(format!("{name}.service")))?;
+    }
+    fs::write(p.sys.join("class/dmi/id/board_name"), "FA507UI")?;
+    let acpi = p.sys.join("firmware/acpi");
+    fs::create_dir_all(&acpi)?;
+    fs::write(acpi.join("platform_profile"), "balanced")?;
+    fs::write(
+        acpi.join("platform_profile_choices"),
+        "quiet balanced performance",
+    )?;
+    let path = p.sys.join("devices/platform/asus-nb-wmi/hwmon/hwmon7");
+    fs::create_dir_all(&path)?;
+    fs::create_dir_all(p.sys.join("class/hwmon"))?;
+    symlink(&path, p.sys.join("class/hwmon/hwmon7"))?;
+    fs::write(path.join("name"), "asus_custom_fan_curve")?;
+    for n in 1..=2 {
+        fs::write(path.join(format!("pwm{n}_enable")), "2")?;
+        for i in 1..=8 {
+            for kind in ["pwm", "temp"] {
+                fs::write(path.join(format!("pwm{n}_auto_point{i}_{kind}")), "0")?;
+            }
+        }
+    }
+    Ok(p)
+}
+
+#[test]
+fn cooling_socket_requires_explicit_isolation_and_fresh_revision() -> Result<()> {
+    let f = Fixture::new("thermal-gate")?;
+    let paths = cooling_fixture(&f)?;
+    let c = Controller::new(paths, "managed");
+    let info = c.handle(&Request::CoolingStatus)?;
+    let target = serde_json::from_value(info["workloads"]["gaming"].clone())?;
+    let request = tuf_protocol::cooling_request(&info, target, Some("gaming"))?;
+    for mode in ["observe", "baseline", "managed"] {
+        assert!(
+            round_trip(&Controller::new(f.paths(), mode), request.clone())?["error"].is_string()
+        );
+    }
+    c.handle(&Request::PolicySave {
+        store: tuf_core::policy::PolicyStore::default(),
+        note: None,
+    })?;
+    assert!(
+        round_trip(&c, request.clone())?["error"]
+            .as_str()
+            .unwrap()
+            .contains("stale")
+    );
+    fs::remove_file(f.paths().units.join("asusd.service"))?;
+    assert!(
+        round_trip(&c, request)?["error"]
+            .as_str()
+            .unwrap()
+            .contains("not masked")
+    );
+    assert!(!f.0.join("cooling.json").exists());
+    assert_eq!(
+        fs::read_to_string(f.0.join("sys/firmware/acpi/platform_profile"))?,
+        "balanced"
+    );
+    Ok(())
+}
+
+#[test]
+fn absent_gpu_and_zero_duty_block_both_fans_before_writing() -> Result<()> {
+    let f = Fixture::new("missing-gpu")?;
+    let c = Controller::new(cooling_fixture(&f)?, "managed");
+    let info = c.handle(&Request::CoolingStatus)?;
+    let target = serde_json::from_value(info["workloads"]["gaming"].clone())?;
+    let req = tuf_protocol::cooling_request(&info, target, None)?;
+    let mut invalid = req.clone();
+    if let Request::CoolingApply { target, .. } = &mut invalid {
+        target.curves.as_mut().unwrap().gpu.duty_percent[0] = 0;
+    }
+    assert!(round_trip(&c, invalid)?["error"].is_string());
+    let hw = f.0.join("sys/class/hwmon/hwmon7");
+    fs::remove_file(hw.join("pwm2_auto_point8_pwm"))?;
+    assert!(round_trip(&c, req)?["error"].is_string());
+    assert_eq!(fs::read_to_string(hw.join("pwm1_enable"))?, "2");
+    assert!(!f.0.join("cooling.json").exists());
+    let status = c.handle(&Request::CoolingStatus)?;
+    assert_eq!(status["writable"], false);
+    assert!(status["gpu"].is_null());
+    Ok(())
+}
+
+fn factory_fixture(f: &Fixture) -> Result<(Controller, Value)> {
+    let c = Controller::new(cooling_fixture(f)?, "managed");
+    let info = c.handle(&Request::CoolingStatus)?;
+    let target = tuf_core::cooling::Target {
+        profile: tuf_core::policy::PlatformProfile::Quiet,
+        curves: None,
+    };
+    let request = tuf_protocol::cooling_request(&info, target, None)?;
+    c.handle(&request)?;
+    let mut record = c.handle(&Request::CoolingStatus)?["journal"].clone();
+    record["identity"][0] = json!(record["identity"][0].as_u64().unwrap() + 1);
+    Ok((c, record))
+}
+
+#[test]
+fn same_boot_remount_preserves_identity_but_replaced_controller_or_parent_blocks() -> Result<()> {
+    let f = Fixture::new("thermal-remount")?;
+    let (c, mut record) = factory_fixture(&f)?;
+    let path = f.0.join("cooling.json");
+    fs::write(&path, serde_json::to_vec(&record)?)?;
+    c.sample()?;
+    assert_eq!(c.handle(&Request::CoolingStatus)?["writable"], true);
+    for key in ["parent_inode", "identity"] {
+        let mut invalid = record.clone();
+        if key == "identity" {
+            invalid[key][1] = json!(0);
+        } else {
+            invalid[key] = json!(0);
+        }
+        fs::write(&path, serde_json::to_vec(&invalid)?)?;
+        c.sample()?;
+        let status = c.handle(&Request::CoolingStatus)?;
+        assert_eq!(status["writable"], false);
+        assert_eq!(status["journal"]["stage"], "drifted");
+        assert!(status["factory_review"].is_null());
+    }
+    record["target"]["profile"] = json!("performance");
+    fs::write(&path, serde_json::to_vec(&record)?)?;
+    c.sample()?;
+    assert_eq!(c.handle(&Request::CoolingStatus)?["writable"], false);
+    Ok(())
+}
+
+#[test]
+fn factory_review_is_explicit_and_cannot_override_interruption_or_mismatch() -> Result<()> {
+    let f = Fixture::new("thermal-review")?;
+    let (c, mut record) = factory_fixture(&f)?;
+    let path = f.0.join("cooling.json");
+    record.as_object_mut().unwrap().remove("parent_inode");
+    fs::write(&path, serde_json::to_vec(&record)?)?;
+    c.sample()?;
+    let status = c.handle(&Request::CoolingStatus)?;
+    assert_eq!(status["writable"], false);
+    assert_eq!(status["factory_review"], record["target"]);
+    let request = Request::CoolingRevalidate {
+        expected: serde_json::from_value(record["target"].clone())?,
+    };
+    let drift = status["journal"].clone();
+    for (field, value) in [
+        ("stage", json!("pending")),
+        ("stage", json!("incomplete")),
+        ("stage", json!("rolling_back")),
+        ("boot", json!("other")),
+        ("source", json!("battery")),
+        ("identity", json!([1, 1])),
+        ("failure", Value::Null),
+    ] {
+        let mut invalid = drift.clone();
+        invalid[field] = value;
+        let bytes = serde_json::to_vec(&invalid)?;
+        fs::write(&path, &bytes)?;
+        assert!(c.handle(&request).is_err());
+        assert_eq!(fs::read(&path)?, bytes);
+    }
+    fs::write(&path, serde_json::to_vec(&drift)?)?;
+    let hw = f.0.join("sys/class/hwmon/hwmon7");
+    let flag = hw.join("pwm1_enable");
+    fs::write(&flag, "1")?;
+    assert!(c.handle(&request).is_err());
+    assert_eq!(fs::read_to_string(&flag)?, "1");
+    fs::write(&flag, "2\n")?;
+    let reply = round_trip(&c, request.clone())?;
+    assert_eq!(reply["result"]["hardware_changed"], false);
+    assert_eq!(fs::read_to_string(&flag)?, "2\n");
+    let reviewed = c.handle(&Request::CoolingStatus)?;
+    assert_eq!(reviewed["journal"]["stage"], "revalidated");
+    assert_eq!(reviewed["journal"]["failure"], drift["failure"]);
+    assert_eq!(reviewed["writable"], true);
+    assert!(c.handle(&request).is_err());
+    Ok(())
+}
+
+fn cpu_fixture(f: &Fixture) -> Result<Paths> {
+    let mut p = cooling_fixture(f)?;
+    let smu = p.sys.join("kernel/ryzen_smu_drv");
+    fs::create_dir_all(&smu)?;
+    for (name, value) in [
+        ("drv_version", "0.1.7"),
+        ("pm_table", ""),
+        ("pm_table_size", ""),
+        ("smn", ""),
+        ("fixture", "not executable"),
+    ] {
+        fs::write(smu.join(name), value)?;
+    }
+    p.ryzen = Some(smu.join("fixture"));
+    let hw = p.sys.join("class/hwmon/hwmon4");
+    fs::create_dir(&hw)?;
+    for (name, value) in [
+        ("name", "asus"),
+        ("fan1_label", "cpu_fan"),
+        ("fan2_label", "gpu_fan"),
+        ("fan1_input", "2700"),
+        ("fan2_input", "2900"),
+    ] {
+        fs::write(hw.join(name), value)?;
+    }
+    let cpu = p.sys.join("devices/system/cpu");
+    fs::create_dir_all(cpu.join("amd_pstate"))?;
+    fs::write(cpu.join("amd_pstate/status"), "active")?;
+    fs::write(cpu.join("online"), "0-15")?;
+    let freq = cpu.join("cpufreq");
+    fs::create_dir(&freq)?;
+    fs::write(freq.join("boost"), "1")?;
+    for i in 0..16 {
+        let root = freq.join(format!("policy{i}"));
+        fs::create_dir(&root)?;
+        fs::write(root.join("affected_cpus"), i.to_string())?;
+        for (name, value) in [
+            ("boost", "1"),
+            ("scaling_driver", "amd-pstate-epp"),
+            ("scaling_governor", "powersave"),
+            ("energy_performance_preference", "power"),
+            (
+                "energy_performance_available_preferences",
+                "power balance_power balance_performance performance",
+            ),
+        ] {
+            fs::write(root.join(name), value)?;
+        }
+    }
+    Ok(p)
+}
+
+#[test]
+fn cpu_policy_preflight_rejects_stale_and_unconfirmed_undervolts_before_smu() -> Result<()> {
+    use tuf_core::policy::{CpuPolicy, CpuSettings, PolicyStore};
+    let f = Fixture::new("cpu-authorization")?;
+    let c = Controller::new(cpu_fixture(&f)?, "managed");
+    let info = c.handle(&Request::CpuStatus)?;
+    let preview = tuf_protocol::cpu_preview(&info, "balanced")?;
+    let mut store = PolicyStore::default();
+    store.workloads.get_mut("balanced").unwrap().base.cpu = CpuPolicy::Inline(CpuSettings {
+        curve_optimizer_steps: -5,
+        ..CpuSettings::default()
+    });
+    c.handle(&Request::PolicySave {
+        store: store.clone(),
+        note: None,
+    })?;
+    assert!(tuf_protocol::cpu_preview(&c.handle(&Request::CpuStatus)?, "balanced").is_err());
+    let reply = round_trip(
+        &c,
+        Request::CpuApply {
+            preview,
+            confirm_co: false,
+        },
+    )?;
+    assert!(
+        reply["error"].as_str().unwrap().contains("stale"),
+        "{reply}"
+    );
+    store.revision = 1;
+    store.permissions.allow_undervolt = true;
+    c.handle(&Request::PolicySave { store, note: None })?;
+    let info = c.handle(&Request::CpuStatus)?;
+    let preview = tuf_protocol::cpu_preview(&info, "balanced")?;
+    assert_eq!(preview.settings.curve_optimizer_steps, -5);
+    assert_eq!(info["automatic_restore"], false);
+    let reply = round_trip(
+        &c,
+        Request::CpuApply {
+            preview,
+            confirm_co: false,
+        },
+    )?;
+    assert!(
+        reply["error"]
+            .as_str()
+            .unwrap()
+            .contains("separate authorization"),
+        "{reply}"
+    );
+    assert!(!f.0.join("cpu.json").exists());
+    Ok(())
+}
+
+#[test]
+fn cpu_previews_require_all_policies_and_unchanged_cooling_and_source() -> Result<()> {
+    let f = Fixture::new("cpu-context")?;
+    let paths = cpu_fixture(&f)?;
+    let sys = paths.sys.clone();
+    let c = Controller::new(paths, "managed");
+    let preview = tuf_protocol::cpu_preview(&c.handle(&Request::CpuStatus)?, "balanced")?;
+    for (name, invalid) in [
+        ("class/power_supply/ACAD/online", "0"),
+        ("firmware/acpi/platform_profile", "quiet"),
+        ("class/hwmon/hwmon4/fan1_input", "0"),
+        ("devices/system/cpu/cpufreq/policy7/boost", "0"),
+        (
+            "devices/system/cpu/cpufreq/policy9/scaling_governor",
+            "performance",
+        ),
+        ("devices/system/cpu/online", "0-12"),
+    ] {
+        let path = sys.join(name);
+        let prior = fs::read(&path)?;
+        fs::write(&path, invalid)?;
+        let reply = round_trip(
+            &c,
+            Request::CpuApply {
+                preview: preview.clone(),
+                confirm_co: false,
+            },
+        )?;
+        assert!(reply["error"].is_string(), "{reply}");
+        assert!(!f.0.join("cpu.json").exists());
+        assert_eq!(fs::read_to_string(&path)?, invalid);
+        fs::write(&path, prior)?;
+    }
+    for mode in ["observe", "baseline", "managed"] {
+        let controller = Controller::new(f.paths(), mode);
+        assert!(controller.handle(&Request::CpuProbe).is_err());
+        assert!(
+            controller
+                .handle(&Request::CpuApply {
+                    preview: preview.clone(),
+                    confirm_co: false
+                })
+                .is_err()
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn session_policy_is_managed_only_and_resolved_for_current_power() -> Result<()> {
+    use tuf_core::policy::{Control, PolicyStore};
+    let f = Fixture::new("display-policy")?;
+    fs::write(f.0.join("sys/class/dmi/id/board_name"), "FA507UI")?;
+    assert!(
+        Controller::new(f.paths(), "managed")
+            .handle(&Request::DisplayPolicy)
+            .is_err()
+    );
+    let mut paths = f.paths();
+    paths.display = true;
+    assert!(
+        Controller::new(paths, "observe")
+            .handle(&Request::DisplayPolicy)
+            .is_err()
+    );
+    let mut paths = f.paths();
+    paths.display = true;
+    let c = Controller::new(paths, "managed");
+    let mut store = PolicyStore::default();
+    store.workloads.get_mut("gaming").unwrap().base.display_hz = Control::Set(165);
+    c.handle(&Request::PolicySave { store, note: None })?;
+    let r = round_trip(&c, Request::DisplayPolicy)?;
+    assert_eq!(
+        r["result"],
+        json!({"revision":1,"source":"ac","workloads":{"gaming":165}})
+    );
+    fs::write(f.0.join("sys/class/power_supply/ACAD/online"), "?")?;
+    assert_eq!(c.handle(&Request::DisplayPolicy)?["workloads"], json!({}));
+    Ok(())
+}
+
+#[test]
+fn gpu_probe_is_disabled_without_managed_opt_in() -> Result<()> {
+    let f = Fixture::new("probe-disabled")?;
+    for mode in ["managed", "baseline", "observe"] {
+        let mut paths = f.paths();
+        if mode != "managed" {
+            paths.nvml = Some(f.0.join("unexpected"));
+            paths.lact = crate::controller::LactAccess::Private;
+        }
+        let c = Controller::new(paths, mode);
+        assert_eq!(
+            round_trip(&c, Request::GpuAudit {})?["error"],
+            "private LACT audit disabled"
+        );
+        assert_eq!(
+            round_trip(&c, Request::GpuCurve {})?["error"],
+            "LACT V/F inspection disabled"
+        );
+        assert_eq!(
+            round_trip(&c, Request::GpuProbe {})?["error"],
+            "NVML inspection disabled"
+        );
+        assert!(
+            round_trip(&c, Request::Status)?["result"]
+                .get("nvml")
+                .is_none()
+        );
+    }
+    assert!(!f.paths().journal.exists());
+    Ok(())
+}
+
+#[test]
+fn powerd_refuses_non_managed_or_missing_opt_in_and_corrupt_recovery() -> Result<()> {
+    let f = Fixture::new("powerd-disabled")?;
+    let file = f.0.join("powerd.json");
+    for mode in ["observe", "baseline", "managed"] {
+        let mut paths = f.paths();
+        paths.cooling = true;
+        paths.nvml = Some(f.0.join("unexpected"));
+        paths.powerd = (mode != "managed").then(|| file.clone());
+        let c = Controller::new(paths, mode);
+        assert_eq!(
+            round_trip(&c, Request::PowerdStatus {})?["result"]["enabled"],
+            false
+        );
+        assert!(round_trip(&c, Request::RenderPulse { id: "x".into() })?["error"].is_string());
+        assert!(round_trip(&c, Request::RenderFinish { id: "x".into() })?["error"].is_string());
+        assert!(round_trip(&c, Request::PowerdPreview { workload: None })?["error"].is_string());
+        assert!(round_trip(&c, Request::PowerdRevert { id: "x".into() })?["error"].is_string());
+    }
+    assert!(!file.exists());
+    let mut paths = f.paths();
+    paths.cooling = true;
+    paths.nvml = Some(f.0.join("unexpected"));
+    paths.powerd = Some(file.clone());
+    fs::write(&file, "{}")?;
+    let c = Controller::new(paths, "managed");
+    assert!(round_trip(&c, Request::PowerdStatus {})?["result"]["error"].is_string());
+    assert!(round_trip(&c, Request::Charge { percent: 80 })?["error"].is_string());
+    assert_eq!(fs::read_to_string(file)?, "{}");
+    Ok(())
+}
+
+#[test]
+fn audit_rejects_shared_access_and_transaction_contention() -> Result<()> {
+    let f = Fixture::new("audit-disabled")?;
+    let mut paths = f.paths();
+    paths.nvml = Some(f.0.join("unused"));
+    paths.lact = crate::controller::LactAccess::Curve;
+    let shared = Controller::new(paths, "managed");
+    assert_eq!(
+        round_trip(&shared, Request::GpuAudit {})?["error"],
+        "private LACT audit disabled"
+    );
+    let mut paths = f.paths();
+    paths.nvml = Some(f.0.join("unused"));
+    paths.lact = crate::controller::LactAccess::Private;
+    let lock = fs::File::create(&paths.lock)?;
+    lock.try_lock().map_err(Error::other)?;
+    let private = Controller::new(paths, "managed");
+    assert_eq!(
+        round_trip(&private, Request::GpuAudit {})?["error"],
+        "busy: transaction or benchmark in progress"
     );
     Ok(())
 }

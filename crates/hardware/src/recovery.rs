@@ -19,7 +19,7 @@ fn boost(sys: &Path) -> Result<()> {
     }
 }
 
-fn controller(sys: &Path) -> Result<PathBuf> {
+pub(super) fn controller(sys: &Path) -> Result<PathBuf> {
     let path = discovery::curve_controller(sys)
         .ok_or_else(|| Error::other("no unique custom curve controller"))?;
     if !path.starts_with(

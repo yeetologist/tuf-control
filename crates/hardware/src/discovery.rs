@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs, path::Path};
 
-fn attribute(path: &Path) -> Option<String> {
+pub(super) fn attribute(path: &Path) -> Option<String> {
     let mut value = fs::read_to_string(path).ok()?;
     if value.ends_with('\n') {
         value.pop();
@@ -106,6 +106,10 @@ fn fan_enabled(path: &Path) -> Option<bool> {
 }
 
 pub(super) fn curve_controller(sys: &Path) -> Option<std::path::PathBuf> {
+    platform_hwmon(sys, "asus_custom_fan_curve")
+}
+
+pub(super) fn platform_hwmon(sys: &Path, name: &str) -> Option<std::path::PathBuf> {
     let mut controller = None;
     let sys = sys.canonicalize().ok()?;
     let class = sys.join("class/hwmon");
@@ -115,7 +119,7 @@ pub(super) fn curve_controller(sys: &Path) -> Option<std::path::PathBuf> {
         if !path.starts_with(&platform) && path.parent() != Some(&class) {
             continue;
         }
-        if attribute(&path.join("name")).as_deref() == Some("asus_custom_fan_curve") {
+        if attribute(&path.join("name")).as_deref() == Some(name) {
             if controller.is_some() {
                 return None;
             }

@@ -55,6 +55,15 @@ pub enum PlatformProfile {
 
 impl PlatformProfile {
     #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Quiet => "quiet",
+            Self::Balanced => "balanced",
+            Self::Performance => "performance",
+        }
+    }
+
+    #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         match value {
             "quiet" => Some(Self::Quiet),
@@ -266,6 +275,8 @@ pub struct Layer {
     pub cooling: CoolingPolicy,
     #[serde(default)]
     pub gpu: GpuPolicy,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dynamic_boost_trial: Option<bool>,
     #[serde(default)]
     pub display_hz: Control<u16>,
 }
@@ -286,6 +297,8 @@ pub struct Workload {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct Presets {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub lighting: BTreeMap<String, crate::accessory::Lighting>,
     #[serde(default)]
     pub cpu: BTreeMap<String, CpuSettings>,
     #[serde(default)]
@@ -422,6 +435,7 @@ fn template_workload(
         name: name.to_owned(),
         description: description.to_owned(),
         base: Layer {
+            dynamic_boost_trial: None,
             platform: Control::Set(platform),
             cpu: CpuPolicy::Inline(cpu),
             cooling,
@@ -512,6 +526,8 @@ impl PolicyStore {
         self.version == POLICY_VERSION
             && self.permissions.valid()
             && self.workloads.len() <= MAX_WORKLOADS
+            && self.presets.lighting.len() <= MAX_PRESETS
+            && self.presets.lighting.keys().all(|id| valid_preset_id(id))
             && self.presets.cpu.len() <= MAX_PRESETS
             && self.presets.cooling.len() <= MAX_PRESETS
             && self.presets.gpu.len() <= MAX_PRESETS
@@ -592,6 +608,7 @@ impl Default for PolicyStore {
             revision: 0,
             workloads: Self::templates(),
             presets: Presets {
+                lighting: BTreeMap::new(),
                 cpu: BTreeMap::new(),
                 cooling: BTreeMap::from([("turbo_rust".to_owned(), CoolingPreset::default())]),
                 gpu: BTreeMap::new(),

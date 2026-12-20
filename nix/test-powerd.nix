@@ -1,0 +1,248 @@
+{ pkgs, python }:
+let
+  daemon = pkgs.writeText "powerd.py" ''
+    import asyncio, signal
+    from pathlib import Path
+    from dbus_next.aio import MessageBus
+    from dbus_next import BusType
+    async def main():
+        if Path('/run/fixture/fail').exists():
+            Path('/run/fixture/refused').touch()
+            raise SystemExit(1)
+        bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
+        done = asyncio.Event()
+        asyncio.get_running_loop().add_signal_handler(signal.SIGTERM,done.set)
+        marker = Path('/run/fixture/active')
+        with open('/run/fixture/starts','a') as log:
+            print('start',file=log)
+        marker.touch()
+        await bus.request_name('nvidia.powerd.server')
+        await done.wait()
+        marker.unlink()
+    asyncio.run(main())
+  '';
+in {
+  driver = pkgs.writeShellScriptBin "nvidia-powerd" ''exec ${python}/bin/python ${daemon}'';
+  sensors = ''
+    cd /run/fixture/sys
+    hw=devices/platform/asus-nb-wmi/hwmon/hwmon5
+    cpu=devices/system/cpu
+    mkdir -p class/hwmon/{hwmon2,hwmon4} class/power_supply/ACAD firmware/acpi $hw $cpu/{amd_pstate,cpufreq}
+    echo 1 >class/power_supply/ACAD/online
+    echo balanced >firmware/acpi/platform_profile
+    echo quiet balanced performance >firmware/acpi/platform_profile_choices
+    ln -s ../../$hw class/hwmon/hwmon5
+    echo asus_custom_fan_curve >$hw/name
+    echo k10temp >class/hwmon/hwmon2/name
+    echo Tctl >class/hwmon/hwmon2/temp1_label
+    echo 53000 >class/hwmon/hwmon2/temp1_input
+    sensors=class/hwmon/hwmon4
+    echo asus >$sensors/name
+    echo cpu_fan >$sensors/fan1_label
+    echo gpu_fan >$sensors/fan2_label
+    for n in 1 2; do
+      echo 2800 >$sensors/fan''${n}_input
+      echo 2 >$hw/pwm''${n}_enable
+      for i in {1..8}; do
+        echo 0 >$hw/pwm''${n}_auto_point''${i}_temp
+        echo 0 >$hw/pwm''${n}_auto_point''${i}_pwm
+      done
+    done
+    echo active >$cpu/amd_pstate/status
+    echo 0-15 >$cpu/online
+    echo 1 >$cpu/cpufreq/boost
+    for i in {0..15}; do
+      p=$cpu/cpufreq/policy$i
+      mkdir -p $p
+      echo "$i" >$p/affected_cpus
+      echo amd-pstate-epp >$p/scaling_driver
+      echo powersave >$p/scaling_governor
+      echo 'power balance_power balance_performance performance' >$p/energy_performance_available_preferences
+      echo balance_performance >$p/energy_performance_preference
+      echo 1 >$p/boost
+      echo 400000 >$p/scaling_min_freq
+      echo 5200000 >$p/scaling_max_freq
+    done
+  '';
+  telemetry = ''
+    extern int access(const char *, int);
+    int nvmlDeviceGetTemperature(void *d,unsigned type,unsigned *v){ *v=50;return 0; }
+    int nvmlDeviceGetCurrentClocksThrottleReasons(void *d,unsigned long long *v){
+      if (!access("/run/fixture/active",0)) {
+        if (!access("/run/fixture/no-events",0)) return 3;
+        if (!access("/run/fixture/unknown-events",0)) { *v=1ULL<<40; return 0; }
+        if (!access("/run/fixture/throttle",0)) { *v=8; return 0; }
+      }
+      *v=1;
+      return 0;
+    }
+    int nvmlDeviceGetUtilizationRates(void *d, unsigned *v){ v[0]=loaded()?99:25;v[1]=8;return 0; }
+    int nvmlDeviceGetEnforcedPowerLimit(void *d,unsigned *v){
+      *v=access("/run/fixture/active",0) || !access("/run/fixture/no-raise",0) ? 55000 : 90567;
+      return 0;
+    }
+  '';
+  script = ''
+    def trial(args):
+        return run('powerd '+args)
+    journal='/var/lib/tuf-control-central/powerd.json'
+    ac='/run/fixture/sys/class/power_supply/ACAD/online'
+    temp='/run/fixture/sys/class/hwmon/hwmon2/temp1_input'
+    def restored():
+        machine.wait_until_succeeds('grep -q restored '+journal, timeout=25)
+        j=trial('status')['journal']
+        assert j['restoration_verified'] and j['after']['enforced_limit_mw']==55000,j
+        machine.succeed('test ! -e /run/fixture/active && flock -n /run/tuf-control.lock true')
+        return j
+    machine.fail('systemctl start nvidia-powerd')
+    machine.succeed('systemctl start supergfxd')
+    machine.fail(op('powerd trial --apply'))
+    machine.succeed('echo active >/run/fixture/sys/bus/pci/devices/0000:02:00.0/power/runtime_status')
+    machine.fail(op('powerd trial --apply'))
+    machine.succeed('echo mux >/run/fixture/state')
+    machine.fail(op('powerd workload balanced --apply'))
+    machine.succeed('echo 0 >'+ac)
+    machine.fail(op('powerd trial --apply'))
+    machine.succeed('echo 1 >'+ac)
+    machine.succeed('systemctl start tuf-powerd@other.service')
+    machine.fail(op('powerd trial --apply'))
+    machine.succeed('systemctl is-active tuf-powerd@other.service && systemctl stop tuf-powerd@other.service')
+    assert not trial('trial')['applied'] and accepted()==0
+    machine.fail('flock /run/tuf-control.lock '+op('powerd trial --apply'))
+    machine.succeed('mkdir -p /run/systemd/system/tuf-powerd@.service.d; echo -e "[Service]\\nRestart=always" >/run/systemd/system/tuf-powerd@.service.d/test.conf; systemctl daemon-reload')
+    machine.fail(op('powerd trial --apply'))
+    machine.succeed('rm /run/systemd/system/tuf-powerd@.service.d/test.conf; systemctl daemon-reload')
+    assert accepted()==0
+    machine.succeed('test ! -e '+journal)
+    store=json.loads(machine.succeed('tufctl policy status --json'))['store']
+    store['workloads']['balanced']['base']['dynamic_boost_trial']=True
+    machine.succeed(f"echo '{json.dumps(store)}' >/run/policy; tufctl policy save /run/policy")
+    assert trial('status')['workloads']==['balanced']
+    started=trial('workload balanced --apply')
+    assert started['stage']=='running' and started['workload']==['balanced',1] and started['observed']['enforced_limit_mw']==90567,started
+    machine.fail('flock -n /run/tuf-control.lock true')
+    machine.fail(op('powerd trial --apply'))
+    machine.fail(op('powerd revert wrong'))
+    machine.fail(op('probe'))
+    assert trial('revert '+started['id'])['restoration_verified']
+    restored()
+    trial('trial --apply')
+    machine.succeed('systemd-run --unit=tuf-clean-shutdown --remain-after-exit --service-type=oneshot /run/current-system/sw/bin/true; tuf-controld power-event')
+    assert restored()['reason']=='competing power service'
+    machine.succeed('systemctl is-active tuf-clean-shutdown && systemctl stop tuf-clean-shutdown')
+    for file,value,reset in [(ac,0,1),(temp,86000,53000)]:
+        trial('trial --apply')
+        machine.succeed(f'echo {value} >{file}; tuf-controld power-event')
+        assert 'thermal headroom' in restored()['reason']
+        machine.succeed(f'echo {reset} >{file}')
+    machine.succeed('touch /run/fixture/throttle')
+    machine.fail(op('powerd trial --apply'))
+    assert 'hardware throttling' in restored()['reason']
+    machine.succeed('rm /run/fixture/throttle; touch /run/fixture/no-raise')
+    machine.fail(op('powerd trial --apply'))
+    assert not restored()['raised_ceiling_observed']
+    machine.succeed('rm /run/fixture/no-raise')
+    trial('trial --apply')
+    assert restored()['reason']=='trial expired'
+    trial('trial --apply')
+    starts=machine.succeed('wc -l </run/fixture/starts')
+    machine.succeed('systemctl restart tuf-controld')
+    assert restored()['reason']=='controller restarted'
+    assert starts==machine.succeed('wc -l </run/fixture/starts')
+    trial('trial --apply')
+    starts=machine.succeed('wc -l </run/fixture/starts')
+    machine.succeed('systemctl kill --kill-whom=main --signal=KILL tuf-controld.service')
+    assert restored()['reason']=='controller restarted'
+    assert starts==machine.succeed('wc -l </run/fixture/starts')
+    machine.succeed('touch /run/fixture/fail')
+    machine.fail(op('powerd trial --apply'))
+    machine.succeed('test -f /run/fixture/refused && test ! -e /run/fixture/active')
+    failed=trial('status')['journal']
+    assert failed['stage']=='unverified' and not failed['restoration_verified'],failed
+    machine.fail(op('powerd trial --apply'))
+    machine.succeed('test ! -e /run/fixture/unexpected')
+  '';
+  enter = ''
+    stock = 'nvidia-powerd.service'
+    original = '/run/booted-system'
+    candidate = original + '/specialisation/tuf-managed'
+    guard = '/run/systemd/system/nvidia-powerd.service.d/90-tuf-handoff.conf'
+    def change(path):
+        machine.succeed(path + '/bin/switch-to-configuration test >&2')
+        machine.succeed(f'test "$(realpath /run/current-system)" = "$(realpath {path})"')
+        machine.wait_for_unit('tuf-controld.service')
+        machine.wait_until_succeeds(op('status'),timeout=15)
+    def starts():
+        return int(machine.succeed('wc -l </run/fixture/starts'))
+    def untouched():
+        machine.succeed('test ! -e /run/fixture/active && test ! -e /run/fixture/unexpected')
+        machine.succeed('test "$(systemctl show -P MainPID nvidia-powerd)" = 0')
+        assert gfx==machine.succeed('systemctl show -P InvocationID supergfxd')
+    machine.wait_for_unit('multi-user.target')
+    machine.wait_for_unit(stock)
+    gfx=machine.succeed('systemctl show -P InvocationID supergfxd')
+    machine.succeed('systemctl stop '+stock)
+    machine.succeed('systemctl is-enabled '+stock)
+    machine.succeed('echo active >/run/fixture/sys/bus/pci/devices/0000:02:00.0/power/runtime_status; echo mux >/run/fixture/state')
+    assert not run('powerd status')['enabled'] and starts()==1
+    untouched()
+    change(candidate)
+    machine.succeed('test "$(systemctl show -P LoadState nvidia-powerd)" = masked')
+    untouched()
+    change(original)
+    machine.wait_for_unit(stock)
+    assert starts()==2
+    machine.succeed('systemctl stop '+stock)
+    untouched()
+    machine.succeed(f'mkdir $(dirname {guard}) && printf "[Unit]\\nConditionPathExists=!/run/current-system\\n" >{guard} && systemctl daemon-reload')
+    machine.succeed('systemctl start '+stock)
+    untouched()
+    assert starts()==2
+    change(candidate)
+    machine.succeed('test "$(systemctl show -P LoadState nvidia-powerd)" = masked')
+    machine.fail('systemctl start '+stock)
+    untouched()
+  '';
+  leave = ''
+    assert run('powerd status')['enabled'] and starts()==2 and accepted()==0
+    assert run('probe')['nvml']['enforced_limit_mw']==55000
+    assert not run('powerd trial')['applied'] and accepted()==1
+    trial=run('powerd trial --apply')
+    assert trial['stage']=='running' and starts()==3,trial
+    assert trial['observed']['enforced_limit_mw']==90567
+    machine.wait_until_succeeds('grep -q restored /var/lib/tuf-control-central/powerd.json',timeout=23)
+    journal=run('powerd status')['journal']
+    assert journal['restoration_verified'] and journal['reason']=='trial expired',journal
+    assert run('probe')['nvml']['enforced_limit_mw']==55000
+    untouched()
+    machine.succeed('sha256sum /var/lib/tuf-control-central/powerd.json >/run/checkpoint')
+    change(original)
+    untouched()
+    machine.succeed(f'test -e {guard} && test "$(systemctl show -P ConditionResult nvidia-powerd)" = no')
+    machine.succeed(f'rm {guard} && rmdir $(dirname {guard}) && systemctl daemon-reload')
+    machine.succeed('systemctl is-enabled '+stock)
+    machine.succeed('test "$(systemctl show -P ActiveState nvidia-powerd)" = inactive && test -z "$(systemctl show -P DropInPaths nvidia-powerd)"')
+    machine.succeed('test ! -e /run/tuf-nvml.sock && sha256sum -c /run/checkpoint')
+    assert not run('powerd status')['enabled'] and starts()==3
+    untouched()
+  '';
+  replacement = ''
+    machine.succeed('systemctl start supergfxd; echo active >/run/fixture/sys/bus/pci/devices/0000:02:00.0/power/runtime_status; echo mux >/run/fixture/state')
+    journal='/var/lib/tuf-control-central/powerd.json'
+    started=run('powerd trial --apply')
+    machine.succeed('systemctl kill --kill-whom=main --signal=STOP tuf-controld.service')
+    machine.wait_until_succeeds('test ! -e /run/fixture/active',timeout=22)
+    machine.succeed('systemctl kill --kill-whom=main --signal=CONT tuf-controld.service')
+    machine.wait_until_succeeds('grep -q restored '+journal,timeout=8)
+    assert run('powerd status')['journal']['restoration_verified']
+    started=run('powerd trial --apply')
+    unit='tuf-powerd@'+started['id']+'.service'
+    machine.succeed('systemctl restart '+unit)
+    machine.wait_until_succeeds('grep -q unverified '+journal,timeout=8)
+    machine.succeed('systemctl is-active '+unit)
+    machine.fail(op('powerd trial --apply'))
+    machine.fail(op('powerd revert '+started['id']))
+    machine.succeed('systemctl stop '+unit)
+    machine.succeed('test ! -e /run/fixture/unexpected')
+  '';
+}

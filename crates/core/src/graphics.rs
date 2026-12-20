@@ -1,0 +1,281 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Mode {
+    Hybrid,
+    Integrated,
+    NvidiaNoModeset,
+    Vfio,
+    AsusEgpu,
+    AsusMuxDgpu,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Action {
+    Logout,
+    Reboot,
+    SwitchToIntegrated,
+    AsusEgpuDisable,
+    Nothing,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Switching {
+    pub reported: Mode,
+    pub configured: Mode,
+    pub supported: Vec<Mode>,
+    pub pending: Option<Mode>,
+    pub required: Action,
+    pub always_reboot: bool,
+    pub no_logind: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Preview {
+    pub target: Mode,
+    pub action: Option<Action>,
+    pub blockers: Vec<&'static str>,
+    pub warnings: Vec<&'static str>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Progress {
+    Pending,
+    BackendUnavailable,
+    ObservationInterrupted,
+    ConflictingReports,
+    TargetReported,
+    ClearedWithoutTarget,
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct Transition {
+    pub target: Mode,
+    pub action: Action,
+    pub progress: Progress,
+}
+
+#[derive(Default)]
+pub struct Tracker {
+    tracked: Option<(String, Transition)>,
+}
+
+impl Tracker {
+    pub fn observe(&mut self, backend: Option<(&str, &Switching)>) -> Option<Transition> {
+        if let Some((owner, s)) = backend
+            && let Some(target) = s.pending
+        {
+            self.tracked = Some((
+                owner.to_owned(),
+                Transition {
+                    target,
+                    action: s.required,
+                    progress: Progress::Pending,
+                },
+            ));
+        }
+        let (previous, t) = self.tracked.as_mut()?;
+        t.progress = match backend {
+            None => Progress::BackendUnavailable,
+            Some((owner, _))
+                if previous != owner
+                    || matches!(
+                        t.progress,
+                        Progress::BackendUnavailable | Progress::ObservationInterrupted
+                    ) =>
+            {
+                Progress::ObservationInterrupted
+            }
+            Some((_, s)) if s.pending.is_some() => Progress::Pending,
+            Some((_, s)) if !s.idle() => Progress::ConflictingReports,
+            Some((_, s)) if s.reported == t.target => Progress::TargetReported,
+            Some(_) => Progress::ClearedWithoutTarget,
+        };
+        Some(*t)
+    }
+}
+
+impl Switching {
+    #[must_use]
+    pub fn idle(&self) -> bool {
+        self.pending.is_none()
+            && self.required == Action::Nothing
+            && self.reported == self.configured
+    }
+
+    #[must_use]
+    pub fn preview(&self, target: Mode, sessions: Option<usize>) -> Preview {
+        use Mode::{AsusMuxDgpu, Hybrid, Integrated};
+        let mut blockers = vec![];
+        let mut warnings = vec![];
+        if self.pending.is_some() || self.required != Action::Nothing {
+            blockers.push("A backend transition or user action is pending");
+        }
+        if self.reported != self.configured {
+            blockers.push("Reported and configured modes disagree");
+        }
+        if !self.supported.contains(&target) {
+            blockers.push("Target not advertised in the current mode");
+        }
+        if self.reported != target {
+            match sessions {
+                None => blockers.push("Graphical session state unavailable"),
+                Some(0) => (),
+                Some(_) => {
+                    blockers.push("Graphical sessions open; save work before any transition");
+                }
+            }
+        }
+        let action = match (self.reported, target) {
+            (a, b) if a == b => Some(Action::Nothing),
+            (Hybrid | Integrated, AsusMuxDgpu) | (AsusMuxDgpu, Hybrid | Integrated) => {
+                warnings.push("MUX change; verify display routing after reboot");
+                if self.reported == AsusMuxDgpu {
+                    warnings.push("Leaving dedicated initially changes only the MUX");
+                }
+                Some(Action::Reboot)
+            }
+            (Hybrid, Integrated) | (Integrated, Hybrid) => {
+                if self.no_logind || self.always_reboot {
+                    blockers.push("Backend may skip waiting for logout");
+                }
+                if target == Integrated {
+                    blockers.push(
+                        "Backend can kill GPU clients, unload drivers and remove PCI devices",
+                    );
+                }
+                warnings.push("Display manager and NVIDIA power service may be interrupted");
+                Some(if self.always_reboot {
+                    Action::Reboot
+                } else {
+                    Action::Logout
+                })
+            }
+            _ => {
+                blockers.push("Unreviewed transition");
+                None
+            }
+        };
+        Preview {
+            target,
+            action,
+            blockers,
+            warnings,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Mode::{AsusMuxDgpu, Hybrid, Integrated};
+
+    #[test]
+    fn pending_is_not_completion_and_preview_never_schedules_work() {
+        let mut s = Switching {
+            reported: Hybrid,
+            configured: Hybrid,
+            supported: vec![Hybrid, Integrated, AsusMuxDgpu],
+            pending: Some(Integrated),
+            required: Action::Logout,
+            always_reboot: false,
+            no_logind: false,
+        };
+        let p = s.preview(Integrated, Some(0));
+        assert_eq!(p.action, Some(Action::Logout));
+        assert_eq!(p.blockers.len(), 2);
+        assert!(!s.idle());
+        s.pending = None;
+        assert!(!s.idle());
+        s.required = Action::Nothing;
+        assert!(s.idle());
+        assert_eq!(s.preview(Integrated, Some(0)).blockers.len(), 1);
+        assert_eq!(s.preview(Hybrid, Some(0)).action, Some(Action::Nothing));
+        s.always_reboot = true;
+        assert_eq!(s.preview(Integrated, Some(0)).action, Some(Action::Reboot));
+        assert_eq!(s.preview(Integrated, Some(0)).blockers.len(), 2);
+        assert_eq!(s.preview(Integrated, Some(1)).blockers.len(), 3);
+        assert_eq!(s.preview(Integrated, None).blockers.len(), 3);
+        assert_eq!(s.reported, Hybrid);
+    }
+
+    #[test]
+    fn mux_only_supported_list_is_not_a_switch_authorization() {
+        let mut s = Switching {
+            reported: AsusMuxDgpu,
+            configured: Hybrid,
+            supported: vec![AsusMuxDgpu],
+            pending: None,
+            required: Action::Nothing,
+            always_reboot: false,
+            no_logind: false,
+        };
+        assert!(!s.idle());
+        assert_eq!(s.preview(Hybrid, Some(0)).blockers.len(), 2);
+        s.configured = AsusMuxDgpu;
+        let p = s.preview(Hybrid, Some(0));
+        assert_eq!(p.action, Some(Action::Reboot));
+        assert_eq!(p.blockers.len(), 1);
+        assert_eq!(p.warnings.len(), 2);
+        s.reported = Mode::Vfio;
+        assert_eq!(s.preview(Hybrid, Some(0)).action, None);
+    }
+    #[test]
+    fn cleared_pending_is_not_a_cancellation_receipt() {
+        let mut t = Tracker::default();
+        let mut s = Switching {
+            reported: Hybrid,
+            configured: Hybrid,
+            supported: vec![Hybrid, Integrated, AsusMuxDgpu],
+            pending: None,
+            required: Action::Nothing,
+            always_reboot: false,
+            no_logind: false,
+        };
+        assert!(t.observe(Some(("a", &s))).is_none());
+        s.pending = Some(Integrated);
+        s.required = Action::Logout;
+        assert_eq!(
+            t.observe(Some(("a", &s))).unwrap().progress,
+            Progress::Pending
+        );
+        s.pending = None;
+        assert_eq!(
+            t.observe(Some(("a", &s))).unwrap().progress,
+            Progress::ConflictingReports
+        );
+        s.required = Action::Nothing;
+        let cleared = t.observe(Some(("a", &s))).unwrap();
+        assert_eq!(cleared.progress, Progress::ClearedWithoutTarget);
+        assert_eq!(cleared.target, Integrated);
+        assert_eq!(cleared.action, Action::Logout);
+        s.pending = Some(AsusMuxDgpu);
+        s.required = Action::Reboot;
+        assert_eq!(t.observe(Some(("a", &s))).unwrap().target, AsusMuxDgpu);
+        s.pending = None;
+        s.required = Action::Nothing;
+        s.configured = AsusMuxDgpu;
+        assert_eq!(
+            t.observe(Some(("a", &s))).unwrap().progress,
+            Progress::ConflictingReports
+        );
+        s.reported = AsusMuxDgpu;
+        assert_eq!(
+            t.observe(Some(("a", &s))).unwrap().progress,
+            Progress::TargetReported
+        );
+        assert_eq!(
+            t.observe(Some(("b", &s))).unwrap().progress,
+            Progress::ObservationInterrupted
+        );
+        assert_eq!(
+            t.observe(None).unwrap().progress,
+            Progress::BackendUnavailable
+        );
+        assert_eq!(
+            t.observe(Some(("a", &s))).unwrap().progress,
+            Progress::ObservationInterrupted
+        );
+    }
+}

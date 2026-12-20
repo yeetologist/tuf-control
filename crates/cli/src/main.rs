@@ -1,4 +1,10 @@
+mod accessories;
+mod cooling;
+mod cpu;
+mod display;
+mod draft;
 mod policy;
+mod powerd;
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -17,6 +23,15 @@ use tuf_protocol::{
 };
 const HELP: &str = "tufctl COMMAND [--json]
 status | capabilities | inspect | export | import FILE | defaults
+accessories status | accessories brightness 0..3|restore [--apply] | accessories overdrive on|off|restore [--apply]
+accessories rgb preset ID | static '#RRGGBB' | breathe|pulse '#RRGGBB' SPEED | rainbow-cycle|rainbow-wave SPEED
+  SPEED: slow|medium|fast · preview only; append --apply to send temporary RGB (no readback)
+display status | display refresh HZ | display vrr on|off | display workload ID (preview; append --apply for 15 s trial)
+display keep TRIAL_ID | display revert TRIAL_ID
+cpu status | cpu probe | cpu workload ID [--apply [--confirm-co]] | cpu restore [--apply] | cpu reduce [--keep-snapshot] [--apply]
+cooling status | cooling factory [PROFILE] [--apply] | cooling custom PROFILE FILE [--apply]
+cooling revalidate [--apply] (review legacy factory identity only; no hardware writes)
+cooling workload ID [--apply] (platform and cooling only; default is preview)
 battery status | battery save PERCENT (preference only) | battery set PERCENT | battery restore
 battery full-once [MINUTES] (default 240, range 1..1440) | battery cancel
 charge PERCENT (alias for battery set; 40..100)
@@ -24,7 +39,13 @@ policy status | plan ID [SOURCE] [--draft FILE] | save FILE [--note TEXT]
 policy history | restore REV | migrate FILE [--apply] | import FILE | export ID | preset-users DOMAIN ID
 profile list | show ID | apply ID [--pin] | duplicate ID NEW | rename ID NAME | delete ID | put ID FILE
 fan list | put ID FILE | delete ID | verify ID
-gpu list | mode Hybrid|AsusMuxDgpu|Integrated | screen 60|165
+gpu status | gpu probe | gpu curve (explicit NVIDIA or LACT V/F inspection; may affect runtime power)
+gpu audit (private LACT + direct NVML recovery checks; may affect runtime power)
+gpu review FILE (offline LACT curve limits and rollback warnings)
+gpu draft FILE [FIRST LAST shift MHZ|flatten ANCHOR|restore] (offline JSON only)
+gpu render [--apply --confirm-stress] (5 s FurMark Vulkan + Dynamic Boost; no sudo)
+gpu powerd status | trial [--apply] | workload ID [--apply] | revert TRIAL_ID (15 s service trial only)
+Legacy only: gpu list | gpu mode Hybrid|AsusMuxDgpu|Integrated | screen 60|165
 automation enable|disable|map BATTERY USB_C AC
 undervolt lock|allow-experimental|restore-experimental|reset
 recover safe|restore | benchmark [tuf-bench args]";
@@ -49,6 +70,38 @@ fn run(a: &[&str], interactive: bool) -> Result<()> {
     if a.is_empty() || a == ["--help"] {
         return output(HELP);
     }
+    if let ["display", rest @ ..] = a {
+        return show(&display::run(rest)?);
+    }
+    if let ["accessories", rest @ ..] = a {
+        return show(&accessories::run(rest)?);
+    }
+    if let ["gpu", "review", rest @ ..] = a {
+        let [file] = rest else {
+            return Err(Error::other("gpu review FILE · offline only"));
+        };
+        let draft = tuf_protocol::curve::load(file.as_ref())
+            .ok_or_else(|| Error::other("expected a GPU curve or offline draft JSON"))?;
+        if interactive {
+            return output(&tuf_protocol::curve::review::lines(&draft).join("\n"));
+        }
+        return show(&tuf_protocol::curve::review::report(&draft));
+    }
+    if let ["gpu", "draft", rest @ ..] = a {
+        return show(&draft::run(rest)?);
+    }
+    if let ["gpu", "render", rest @ ..] = a {
+        return show(&powerd::render(rest)?);
+    }
+    if let ["gpu", "powerd", rest @ ..] = a {
+        return show(&powerd::run(rest)?);
+    }
+    if let ["cpu", rest @ ..] = a {
+        return show(&cpu::run(rest)?);
+    }
+    if let ["cooling", rest @ ..] = a {
+        return show(&cooling::run(rest)?);
+    }
     if let Some(request) = controller_request(a)? {
         return output(&controller_output(&call(request)?, interactive)?);
     }
@@ -69,6 +122,10 @@ fn controller_request(a: &[&str]) -> Result<Option<Request>> {
     }
     Ok(Some(match a {
         ["status"] => Status,
+        ["gpu", "status"] => Request::GpuStatus {},
+        ["gpu", "probe"] => Request::GpuProbe {},
+        ["gpu", "curve"] => Request::GpuCurve {},
+        ["gpu", "audit"] => Request::GpuAudit {},
         ["capabilities"] => Request::Capabilities,
         ["battery", "status"] => Request::BatteryStatus,
         ["battery", "restore"] => Request::RestoreCharge,
@@ -89,7 +146,8 @@ fn controller_request(a: &[&str]) -> Result<Option<Request>> {
         ["battery", "set", value] | ["charge", value] => Request::Charge {
             percent: charge_limit(value)?,
         },
-        ["status" | "capabilities" | "battery" | "charge", ..] => return Err(Error::other(HELP)),
+        ["gpu", "status" | "probe" | "curve" | "audit", ..]
+        | ["status" | "capabilities" | "battery" | "charge", ..] => return Err(Error::other(HELP)),
         _ => return Ok(None),
     }))
 }
@@ -234,6 +292,11 @@ fn output(text: &str) -> Result<()> {
 }
 
 fn controller_output(value: &Value, interactive: bool) -> Result<String> {
+    if interactive && value["devices"].is_array() && value["nvml_enabled"].is_boolean() {
+        let mut rows = tuf_protocol::graphics::rows(value);
+        rows.extend(tuf_protocol::graphics::curve_rows(value));
+        return Ok(rows.join("\n"));
+    }
     if interactive && let Some(text) = policy::format(value) {
         return Ok(text);
     }
@@ -348,6 +411,14 @@ mod tests {
     fn controller_commands() -> Result<()> {
         assert!(matches!(controller_request(&["status"])?, Some(Status)));
         assert!(matches!(
+            controller_request(&["gpu", "status"])?,
+            Some(Request::GpuStatus {})
+        ));
+        assert!(matches!(
+            controller_request(&["gpu", "probe"])?,
+            Some(Request::GpuProbe {})
+        ));
+        assert!(matches!(
             controller_request(&["capabilities"])?,
             Some(Request::Capabilities)
         ));
@@ -404,6 +475,12 @@ mod tests {
         for command in [
             &["battery"][..],
             &["charge"],
+            &["gpu", "audit", "--apply"],
+            &["gpu", "audit", "id"],
+            &["gpu", "probe", "--apply"],
+            &["gpu", "curve", "--apply"],
+            &["gpu", "curve", "id"],
+            &["gpu", "status", "on"],
             &["charge", "39"],
             &["charge", "80", "90"],
             &["battery", "set"],

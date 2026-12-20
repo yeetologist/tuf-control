@@ -136,6 +136,10 @@ pub fn execute(a: Action) -> Result<String, String> {
 }
 pub mod power;
 
+pub mod accessory;
 pub mod battery;
+pub mod cooling;
+pub mod cpu;
 pub mod discovery;
+pub mod graphics;
 pub mod recovery;
