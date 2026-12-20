@@ -7,6 +7,8 @@
 - When present, `../tuf-control-sources/` contains read-only upstream references. Its `README.md` records revisions; `audit/` contains observations, not a live inventory. Check each source's license and attribution requirements before reuse. Keep original TUF Control code MIT.
 - Keep changes in this repository unless explicitly asked to modify the host or another project. Commit each completed small, coherent change promptly with a separate Conventional Commit; do not accumulate unrelated work into one large commit. Never force-push or merge automatically.
 - After pushing a branch, do not wait or poll for GitHub Actions/CI to finish. Report the push and continue with the task; the user will report a CI failure or other problem when one needs attention. Do not repeatedly rerun or investigate CI failures unless the user asks or provides the failure.
+- Proceed autonomously with all offline implementation, documentation, local verification, commits, pushes and CI configuration. Do not ask the user to run commands, inspect files, approve ordinary code changes or participate in non-physical work. A final status report is informational, not a request for user action; continue to the next task instead of waiting for a response.
+- Prompt the user only when the next step is a live physical operation requiring fresh authorization or hands-on participation, such as hardware writes, physical readback that may wake or alter hardware, service/boot activation, reboot, live tuning, rollback, MUX switching or stress testing. State the exact operation and why authorization or participation is required. Do not prompt for offline design or synthetic/VM verification.
 
 ## Choosing work
 
