@@ -267,10 +267,11 @@ impl Session {
             return Err(Error::other("requires LACT 0.10.1"));
         }
         let stable = |socket: &mut UnixStream| -> Result<()> {
-            if metadata(socket)? != self.metadata
-                || !self.endpoint.stable(c)
-                || lact_identity(sys)? != identity
-            {
+            if metadata(socket)? != self.metadata || !self.endpoint.stable(c) {
+                return Err(Error::other("LACT profile, endpoint or adapter changed"));
+            }
+            recheck()?;
+            if lact_identity(sys)? != identity {
                 return Err(Error::other("LACT profile, endpoint or adapter changed"));
             }
             Ok(())
@@ -279,7 +280,6 @@ impl Session {
         let before = ask(socket, &config)?;
         let read_clocks = |socket: &mut UnixStream| -> Result<Value> {
             stable(socket)?;
-            recheck()?;
             ask(
                 socket,
                 &json!({"command":"device_clocks_info","args":{"id":identity.0}}),
@@ -297,7 +297,6 @@ impl Session {
             if !valid_offsets(&before, table) {
                 return Err(Error::other("invalid LACT P-state offsets"));
             }
-            recheck()?;
             let data = super::graphics::audit_sample(path, address)?;
             if data["lact_target"] != identity.0 {
                 return Err(Error::other("NVML audit target differs from LACT"));

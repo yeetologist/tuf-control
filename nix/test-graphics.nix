@@ -47,6 +47,8 @@ let
                     Path('/run/fixture/inspected').touch()
                     info = dict(version='0.10.1' if fault!='old' else '0.9.0')
                 elif request == {'command':'get_gpu_config','args':target}:
+                    if not sampled and fault=='sleep-during-mode-check':
+                        Path('/run/fixture/suspend-on-version').touch()
                     offset = 65 if sampled and fault == 'config' else 60
                     info = dict(nvidia_gpu_vf_curve={'7':dict(voltage=865,clockspeed_offset=offset),'9':dict(clockspeed_offset=-50)},private='private-setting',mem_clock_offsets={'0':777},power_mizer_mode='Auto')
                     if fault=='invalid-scalars': info.update(power_mizer_mode='private-mode',nvidia_thermal_options=None,power_cap=1e30)
@@ -107,6 +109,10 @@ let
     class Graphics(ServiceInterface):
         @method()
         def Version(self) -> 's':
+            suspend = Path('/run/fixture/suspend-on-version')
+            if suspend.exists():
+                suspend.unlink()
+                Path('/run/fixture/sys/bus/pci/devices/0000:02:00.0/power/runtime_status').write_text('suspended')
             return '5.2.7' if state() != 'old' else '5.0.0'
         @method()
         def Mode(self) -> 'u':

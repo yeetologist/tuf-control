@@ -101,6 +101,14 @@ in {
         machine.succeed('test ! -e /run/fixture/clocks && flock -n /run/tuf-control.lock true')
         machine.succeed('rm /run/fixture/lact-case && systemctl stop nvidia-powerd writer-gate')
         assert run()['can_audit']
+    for operation in ['curve','audit']:
+        machine.succeed('rm -f /run/fixture/clocks; echo sleep-during-mode-check >/run/fixture/lact-case')
+        machine.fail(op(operation))
+        machine.succeed('grep -qx suspended '+gpu+'/power/runtime_status')
+        machine.succeed('test ! -e /run/fixture/clocks && flock -n /run/tuf-control.lock true')
+        assert accepted()==0
+        machine.succeed('echo active >'+gpu+'/power/runtime_status; rm /run/fixture/lact-case')
+        assert run()['can_audit']
     for fault in ['bad-state','null-offset','partial-p0']:
         machine.succeed('echo '+fault+' >/run/fixture/lact-case')
         assert 'invalid LACT P-state offsets' in machine.fail(op('audit')+' 2>&1')
