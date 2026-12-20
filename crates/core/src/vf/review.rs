@@ -45,6 +45,32 @@ pub struct Evidence {
     pub exposures: BTreeSet<Exposure>,
 }
 
+impl Evidence {
+    #[must_use]
+    pub fn config_present(&self) -> bool {
+        !self.exposures.contains(&Exposure::NoGpuConfig)
+    }
+
+    pub(super) fn consistent(&self, rows: &[Row]) -> bool {
+        if self.graphics_p0.is_some_and(|range| !range.valid()) {
+            return false;
+        }
+        self.config_present()
+            || (rows.iter().all(|row| row.configured.is_none())
+                && self.exposures.iter().all(|item| {
+                    matches!(
+                        item,
+                        Exposure::NoGpuConfig
+                            | Exposure::AutomaticProfiles
+                            | Exposure::ProfileHooks
+                            | Exposure::NvidiaPowerd
+                            | Exposure::AsusServices
+                            | Exposure::TrialService
+                    )
+                }))
+    }
+}
+
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub enum Finding {

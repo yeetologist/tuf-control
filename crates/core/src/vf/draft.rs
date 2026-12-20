@@ -79,7 +79,7 @@ impl Draft {
 
     #[must_use]
     pub fn with_evidence(mut self, evidence: Evidence) -> Option<Self> {
-        if evidence.graphics_p0.is_some_and(|range| !range.valid()) {
+        if !evidence.consistent(&self.rows) {
             return None;
         }
         self.evidence = Some(evidence);

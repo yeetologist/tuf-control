@@ -40,6 +40,16 @@ pub fn decode(value: &Value) -> Option<Draft> {
     if let Some(data) = source.get("evidence") {
         draft = draft.with_evidence(serde_json::from_value(data.clone()).ok()?)?;
     }
+    if let Some(present) = source.get("config_present") {
+        let present = present.as_bool()?;
+        if draft
+            .evidence()
+            .is_some_and(|e| e.config_present() != present)
+            || (!present && draft.rows().iter().any(|row| row.configured.is_some()))
+        {
+            return None;
+        }
+    }
     if value.get("format").is_some() {
         (export(&draft) == *value).then_some(draft)
     } else {
@@ -139,4 +149,33 @@ fn limits_survive_draft_edits_but_never_grant_ownership() {
     saved["evidence"]["graphics_p0"] = Value::Null;
     saved["evidence"]["secret"] = json!("private");
     assert!(decode(&saved).is_none());
+}
+
+#[test]
+fn absent_config_allows_service_evidence_but_not_configured_settings() {
+    let point = json!({"index":8,"voltage_mv":890,"frequency_mhz":1980,"base_voltage_mv":885,"base_frequency_mhz":1930,"offset_mhz":65});
+    let mut sample = json!({"writable":false,"vf_curve":{
+        "source":"LACT 0.10.1","writable":false,"config_present":false,
+        "points":[{"index":8,"reported":point,"configured":null,"comparison":"no_setting"}],
+        "evidence":{"graphics_p0":null,"exposures":["no_gpu_config","profile_hooks"]}
+    }});
+    let mut saved = export(&decode(&sample).unwrap());
+    assert!(decode(&saved).is_some());
+    for presence in [json!(true), json!("false"), Value::Null] {
+        sample["vf_curve"]["config_present"] = presence;
+        assert!(decode(&sample).is_none());
+    }
+    sample["vf_curve"]["config_present"] = json!(false);
+    for source in ["LACT 0.10.0", "LACT 0.10.2", "LACT 0.10.1-dev"] {
+        sample["vf_curve"]["source"] = json!(source);
+        assert!(decode(&sample).is_none());
+    }
+    saved["evidence"]["exposures"] = json!(["no_gpu_config", "power_cap"]);
+    assert!(decode(&saved).is_none());
+    saved["evidence"]["exposures"] = json!(["no_gpu_config"]);
+    saved["points"][0]["configured"] = json!({"voltage_mv":890,"offset_mhz":65});
+    saved["points"][0]["comparison"] = json!("matches");
+    assert!(decode(&saved).is_none());
+    saved["evidence"]["exposures"] = json!([]);
+    assert!(decode(&saved).is_some());
 }
