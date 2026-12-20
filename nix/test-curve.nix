@@ -31,6 +31,13 @@ in pkgs.writeShellScript "test-offline-curve" ''
           path.write_text(bad)
           reject(path)
           assert path.read_text() == bad
+      snapshot = json.loads(Path('/tmp/sample.json').read_text())
+      evidence = snapshot['vf_curve']['evidence']
+      exposures = evidence['exposures']
+      for bad in [[[-10,65],exposures],dict(evidence,graphics_p0=[-10,65]),dict(evidence,exposures=exposures*2),dict(exposures=exposures)]:
+          snapshot['vf_curve']['evidence'] = bad
+          path.write_text(json.dumps(snapshot))
+          reject(path)
       path.unlink()
       path.symlink_to('/tmp/draft.json')
       reject(path)
