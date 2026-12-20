@@ -6,6 +6,7 @@ use std::{
         fs::{FileTypeExt, MetadataExt},
         net::UnixStream,
     },
+    path::Path,
     time::Duration,
 };
 use zbus::{
@@ -27,6 +28,8 @@ pub(super) struct Endpoint {
     inode: u64,
     mode: u32,
     group: u32,
+    active_state: String,
+    sub_state: String,
 }
 
 fn private_directory(props: &Proxy<'_>) -> Option<u64> {
@@ -45,7 +48,9 @@ fn private_directory(props: &Proxy<'_>) -> Option<u64> {
     };
     let (allow, families) =
         <(bool, Vec<String>)>::try_from(property("RestrictAddressFamilies")?).ok()?;
-    if !allow
+    let no_new_privileges = bool::try_from(property("NoNewPrivileges")?).ok()?;
+    if !no_new_privileges
+        || !allow
         || !families.iter().any(|s| s == "AF_UNIX")
         || families
             .iter()
@@ -78,6 +83,30 @@ impl Endpoint {
             return None;
         }
         let pid = u32::try_from(property("org.freedesktop.systemd1.Service", "MainPID")?).ok()?;
+        let active_state =
+            String::try_from(property("org.freedesktop.systemd1.Unit", "ActiveState")?).ok()?;
+        let sub_state =
+            String::try_from(property("org.freedesktop.systemd1.Unit", "SubState")?).ok()?;
+        let fragment: String =
+            String::try_from(property("org.freedesktop.systemd1.Unit", "FragmentPath")?).ok()?;
+        let drop_ins: Vec<String> =
+            Vec::try_from(property("org.freedesktop.systemd1.Unit", "DropInPaths")?).ok()?;
+        let reload = bool::try_from(property(
+            "org.freedesktop.systemd1.Unit",
+            "NeedDaemonReload",
+        )?)
+        .ok()?;
+        if active_state != "active"
+            || sub_state != "running"
+            || !Path::new(&fragment)
+                .canonicalize()
+                .ok()?
+                .starts_with(Path::new("/nix/store"))
+            || !drop_ins.is_empty()
+            || reload
+        {
+            return None;
+        }
         let invocation: [u8; 16] =
             Vec::<u8>::try_from(property("org.freedesktop.systemd1.Unit", "InvocationID")?)
                 .ok()?
@@ -95,6 +124,8 @@ impl Endpoint {
             inode: meta.ino(),
             mode: meta.mode(),
             group: meta.gid(),
+            active_state,
+            sub_state,
         })
     }
 
