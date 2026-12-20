@@ -135,10 +135,10 @@ let
             return [5] if state() == 'mux' else [0,1,5]
         @method()
         def PendingMode(self) -> 'u':
-            return {'busy':1,'reboot':5,'invalid':7}.get(state(),6)
+            return {'busy':1,'reboot':5,'action-only':6,'invalid':7}.get(state(),6)
         @method()
         def PendingUserAction(self) -> 'u':
-            return {'busy':0,'reboot':1,'action':1}.get(state(),4)
+            return {'busy':0,'reboot':1,'action':1,'action-only':1}.get(state(),4)
         @method()
         def SetMode(self, mode: 'u') -> 'u':
             Path('/run/fixture/unexpected').touch()
@@ -472,7 +472,7 @@ in pkgs.testers.runNixOSTest {
     machine.succeed('test ! -e /run/fixture/unexpected')
     machine.succeed('systemctl restart tuf-controld')
     machine.wait_until_succeeds(op('status'), timeout=20)
-    machine.succeed('echo action >/run/fixture/state')
+    machine.succeed('echo action-only >/run/fixture/state')
     action = run()
     assert action['last_transition'] == dict(target=None, action='Reboot', progress='action_pending'), action
     machine.succeed('echo hybrid >/run/fixture/state')
