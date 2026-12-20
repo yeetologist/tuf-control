@@ -147,28 +147,23 @@ pub struct Tracker {
 impl Tracker {
     pub fn observe(&mut self, backend: Option<(&str, &Switching)>) -> Option<Transition> {
         if let Some((owner, s)) = backend {
-            let transition = s.pending.map(|target| Transition {
-                target: Some(target),
-                action: s.required,
-                progress: Progress::Pending,
+            let unresolved_target = self.tracked.as_ref().is_some_and(|(previous, t)| {
+                previous == owner
+                    && t.target.is_some()
+                    && matches!(t.progress, Progress::Pending | Progress::ConflictingReports)
             });
-            let action_only = s.required != Action::Nothing && s.pending.is_none();
-            if let Some(transition) = transition {
-                self.tracked = Some((owner.to_owned(), transition));
-            } else if action_only
-                && !self
-                    .tracked
-                    .as_ref()
-                    .is_some_and(|(_, t)| t.progress == Progress::Pending)
-            {
-                self.tracked = Some((
-                    owner.to_owned(),
-                    Transition {
-                        target: None,
-                        action: s.required,
-                        progress: Progress::ActionPending,
+            if s.pending.is_some() || (s.required != Action::Nothing && !unresolved_target) {
+                let transition = Transition {
+                    target: s.pending,
+                    action: s.required,
+                    progress: if s.pending.is_some() {
+                        Progress::Pending
+                    } else {
+                        Progress::ActionPending
                     },
-                ));
+                };
+                self.tracked = Some((owner.to_owned(), transition));
+                return Some(transition);
             }
         }
         let (previous, t) = self.tracked.as_mut()?;
@@ -182,10 +177,6 @@ impl Tracker {
                     ) =>
             {
                 Progress::ObservationInterrupted
-            }
-            Some((_, s)) if s.pending.is_some() => Progress::Pending,
-            Some((_, s)) if t.target.is_none() && s.required != Action::Nothing => {
-                Progress::ActionPending
             }
             Some((_, s)) if !s.idle() => Progress::ConflictingReports,
             Some((_, s)) if t.target == Some(s.reported) => Progress::TargetReported,
@@ -488,7 +479,7 @@ mod tests {
     #[test]
     fn action_without_target_is_retained_as_unresolved_evidence() {
         let mut t = Tracker::default();
-        let s = Switching {
+        let mut s = Switching {
             reported: Hybrid,
             configured: Hybrid,
             supported: vec![Hybrid, Integrated, AsusMuxDgpu],
@@ -503,12 +494,19 @@ mod tests {
         assert_eq!(observed.action, Action::Logout);
         assert_eq!(observed.progress, Progress::ActionPending);
 
+        s.pending = Some(Integrated);
+        t.observe(Some(("a", &s)));
+        s.pending = None;
+        let replaced = t.observe(Some(("b", &s))).unwrap();
+        assert_eq!(replaced.target, None);
+        assert_eq!(replaced.progress, Progress::ActionPending);
+
         let idle = Switching {
             required: Action::Nothing,
             ..s
         };
         assert_eq!(
-            t.observe(Some(("a", &idle)))
+            t.observe(Some(("b", &idle)))
                 .expect("history is retained")
                 .progress,
             Progress::ClearedWithoutTarget
@@ -552,6 +550,11 @@ mod tests {
             Some(AsusMuxDgpu)
         );
         s.pending = None;
+        for _ in 0..2 {
+            let conflict = t.observe(Some(("a", &s))).unwrap();
+            assert_eq!(conflict.target, Some(AsusMuxDgpu));
+            assert_eq!(conflict.progress, Progress::ConflictingReports);
+        }
         s.required = Action::Nothing;
         s.configured = AsusMuxDgpu;
         assert_eq!(
