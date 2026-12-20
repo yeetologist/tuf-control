@@ -235,6 +235,10 @@ impl Switching {
                     blockers.push(
                         "Backend can kill GPU clients, unload drivers and remove PCI devices",
                     );
+                } else {
+                    blockers.push(
+                        "If Hybrid fails, fallback to Integrated can kill GPU clients, unload drivers and remove PCI devices",
+                    );
                 }
                 warnings.push("Display manager and NVIDIA power service may be interrupted");
                 Some(if self.always_reboot {
@@ -295,6 +299,43 @@ mod tests {
         assert_eq!(s.preview(Integrated, Some(1)).blockers.len(), 3);
         assert_eq!(s.preview(Integrated, None).blockers.len(), 3);
         assert_eq!(s.reported, Hybrid);
+    }
+
+    #[test]
+    fn hybrid_preview_blocks_destructive_fallback_even_without_sessions() {
+        for (no_logind, always_reboot) in [(false, false), (true, false), (false, true)] {
+            let s = Switching {
+                reported: Integrated,
+                configured: Integrated,
+                supported: vec![Hybrid, Integrated, AsusMuxDgpu],
+                pending: None,
+                required: Action::Nothing,
+                always_reboot,
+                no_logind,
+                hotplug_type: Hotplug::None,
+            };
+            let p = s.preview(Hybrid, Some(0));
+            assert_eq!(
+                p.action,
+                Some(if always_reboot {
+                    Action::Reboot
+                } else {
+                    Action::Logout
+                })
+            );
+            assert!(
+                p.blockers
+                    .iter()
+                    .any(|b| b.contains("fallback") && b.contains("kill GPU clients"))
+            );
+            assert_eq!(
+                p.blockers.contains(&"Backend may skip waiting for logout"),
+                no_logind || always_reboot
+            );
+            for target in [Integrated, AsusMuxDgpu] {
+                assert_eq!(s.preview(target, Some(0)).blockers, Vec::<&str>::new());
+            }
+        }
     }
 
     #[test]

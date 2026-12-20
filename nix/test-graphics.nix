@@ -378,7 +378,14 @@ in pkgs.testers.runNixOSTest {
     assert s['previews'][1]['action'] == 'Logout' and s['previews'][1]['blockers'], s
     for source in ['hybrid','integrated']:
         machine.succeed('echo '+source+' >/run/fixture/state')
-        preview=run()['previews'][2]
+        previews=run()['previews']
+        hybrid=previews[0]
+        if source=='integrated':
+            assert hybrid['action']=='Logout' and any('fallback to Integrated can kill GPU clients' in b for b in hybrid['blockers']),hybrid
+        else:
+            assert hybrid['action']=='Nothing' and not hybrid['blockers'],hybrid
+            assert any('Backend can kill GPU clients' in b for b in previews[1]['blockers']),previews
+        preview=previews[2]
         assert preview['target']=='AsusMuxDgpu' and preview['action']=='Reboot',preview
         notes=' '.join(preview['warnings'])
         assert 'before reboot without waiting for logout' in notes and 'nvidia-powerd' in notes,notes
@@ -387,6 +394,7 @@ in pkgs.testers.runNixOSTest {
     output=machine.succeed(terminal)
     assert 'restore the NVIDIA Vulkan ICD and start nvidia-powerd' in output and 'modprobe' in output,output
     assert 'Configured dGPU hotplug · None' in output and 're-enable the dGPU' not in output,output
+    assert 'Blocked: If Hybrid fails, fallback to Integrated can kill GPU clients' in output,output
     for code,policy,label in [(0,'Std','PCI slot power'),(1,'Asus','ASUS firmware')]:
         machine.succeed('echo '+str(code)+' >/run/fixture/hotplug')
         status=run()
