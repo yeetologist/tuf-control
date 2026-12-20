@@ -23,9 +23,10 @@ pub fn export(draft: &Draft) -> Value {
 
 #[must_use]
 pub fn decode(value: &Value) -> Option<Draft> {
-    let (points, changes) = if value.get("format").is_some() {
+    let saved = value.get("format").is_some();
+    let (source, changes) = if saved {
         let changes: Vec<Change> = serde_json::from_value(value.get("changes")?.clone()).ok()?;
-        (value.get("points")?, changes)
+        (value, changes)
     } else {
         let curve = value.get("vf_curve")?;
         if value["writable"] != false
@@ -34,17 +35,13 @@ pub fn decode(value: &Value) -> Option<Draft> {
         {
             return None;
         }
-        (curve.get("points")?, vec![])
+        (curve, vec![])
     };
+    let points = source.get("points")?;
     if points.as_array()?.len() > 256 {
         return None;
     }
     let mut draft = Draft::new(serde_json::from_value(points.clone()).ok()?, &changes)?;
-    let source = if value.get("format").is_some() {
-        value
-    } else {
-        &value["vf_curve"]
-    };
     if let Some(data) = source.get("evidence") {
         draft = draft.with_evidence(serde_json::from_value(data.clone()).ok()?)?;
     }
@@ -58,10 +55,14 @@ pub fn decode(value: &Value) -> Option<Draft> {
             return None;
         }
     }
-    if value.get("format").is_some() {
+    if saved {
         (export(&draft) == *value).then_some(draft)
     } else {
-        (json!(draft.rows()) == *points).then_some(draft)
+        (json!(draft.rows()) == *points
+            && source
+                .get("evidence")
+                .is_none_or(|data| json!(draft.evidence()) == *data))
+        .then_some(draft)
     }
 }
 
@@ -250,4 +251,32 @@ fn review_pairs_offsets_with_their_own_voltage_anchors() {
         assert!(text.contains(label), "{text}");
     }
     assert_eq!(export(&draft), sample);
+}
+
+#[test]
+fn snapshots_and_drafts_require_the_same_evidence_shape() {
+    let point = json!({"index":8,"voltage_mv":890,"frequency_mhz":1980,"base_voltage_mv":885,"base_frequency_mhz":1930,"offset_mhz":65});
+    let mut sample = json!({"writable":false,"vf_curve":{
+        "source":"LACT 0.10.1","writable":false,
+        "points":[{"index":8,"reported":point,"configured":null,"comparison":"no_setting"}]
+    }});
+    assert_eq!(
+        export(&decode(&sample).unwrap())["format"],
+        "tuf-vf-draft-v1"
+    );
+    sample["vf_curve"]["evidence"] = json!({"graphics_p0":null,"exposures":["power_cap"]});
+    let mut saved = export(&decode(&sample).unwrap());
+    assert_eq!(saved["format"], "tuf-vf-draft-v2");
+    assert_eq!(saved["evidence"], sample["vf_curve"]["evidence"]);
+    for bad in [
+        json!([[-50, 70], ["power_cap"]]),
+        json!({"graphics_p0":[-50,70],"exposures":["power_cap"]}),
+        json!({"graphics_p0":null,"exposures":["power_cap","power_cap"]}),
+        json!({"exposures":["power_cap"]}),
+    ] {
+        sample["vf_curve"]["evidence"] = bad.clone();
+        saved["evidence"] = bad;
+        assert!(decode(&sample).is_none(), "{sample}");
+        assert!(decode(&saved).is_none(), "{saved}");
+    }
 }
