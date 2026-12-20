@@ -1,7 +1,9 @@
 pub mod review;
+mod unique;
 use serde_json::{Value, json};
 use std::{fs::File, io::Read, path::Path};
 use tuf_core::vf::draft::{Change, Draft};
+pub use unique::UniqueValue;
 
 #[must_use]
 pub fn export(draft: &Draft) -> Value {
@@ -73,7 +75,8 @@ pub fn load(path: &Path) -> Option<Draft> {
     if data.len() as u64 > super::MAX {
         return None;
     }
-    decode(&serde_json::from_slice(&data).ok()?)
+    let UniqueValue(value) = serde_json::from_slice(&data).ok()?;
+    decode(&value)
 }
 
 #[test]
