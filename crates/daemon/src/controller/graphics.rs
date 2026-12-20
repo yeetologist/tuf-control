@@ -448,9 +448,7 @@ impl Controller {
             json!(tracker.observe(observation.as_ref().map(|(owner, s)| (owner.as_str(), s))));
         let backend_state = observation.as_ref().map(|(_, state)| state);
         v["supergfxd"] = json!(backend_state);
-        v["previews"] = json!(backend_state.map(|s| {
-            [Mode::Hybrid, Mode::Integrated, Mode::AsusMuxDgpu].map(|m| s.preview(m, open))
-        }));
+        v["previews"] = json!(backend_state.map(|s| s.previews(open, &v["services"], pending)));
         let eligible = self.eligible_gpu(&v, backend_state);
         let can_probe = enabled && eligible;
         let can_curve = vf && eligible && pending == Some(false) && v["lact"].is_object();

@@ -68,6 +68,17 @@ in {
     machine.succeed('echo 0x1043 >'+gpu+'/subsystem_vendor; echo 0xabcd >'+gpu+'/subsystem_device; echo active >'+gpu+'/power/runtime_status')
     status=run()
     assert status['private_lact'] and status['can_audit'] and status['can_read_curve'],status
+    def blocked_switches(status,reason):
+        assert status['supergfxd']['reported']=='Hybrid'
+        for preview in status['previews']:
+            assert (reason in preview['blockers'])==(preview['target']!='Hybrid'),preview
+        assert status['writable'] is False
+    blocked_switches(status,'LACT may reset clocks and reapply settings on GPU rediscovery')
+    asus_block='ASUS services may apply deferred GPU settings at shutdown'
+    machine.succeed('systemctl start asus-shutdown')
+    blocked_switches(run(),asus_block)
+    machine.succeed('systemctl is-active asus-shutdown && systemctl stop asus-shutdown')
+    assert asus_block not in run()['previews'][2]['blockers']
     machine.succeed('systemctl start --no-block writer-gate nvidia-powerd')
     machine.wait_until_succeeds('systemctl list-jobs --no-legend | grep "nvidia-powerd.service .*start .*waiting"',timeout=5)
     queued=run()
@@ -75,6 +86,8 @@ in {
     assert queued['graphics_service_job_pending'] is True and status['graphics_service_job_pending'] is False
     terminal = "su -s /bin/sh operator -c '${pkgs.util-linux}/bin/script -qec \"tufctl gpu status\" /dev/null'"
     output=machine.succeed(terminal)
+    blocked_switches(queued,'Graphics service job pending')
+    assert 'Blocked: Graphics service job pending' in output,output
     assert 'LACT V/F unavailable · Graphics service job pending' in output,output
     assert 'Recovery audit unavailable · Graphics service job pending' in output,output
     assert not queued['can_read_curve'] and not queued['can_audit'], 'inspection advertised during queued start'
@@ -200,6 +213,7 @@ in {
     machine.succeed('rm /run/fixture/lact-case; systemctl is-active nvidia-powerd; flock -n /run/tuf-control.lock true')
     fresh=run('curve')
     assert fresh['services']['nvidia-powerd.service']=='active' and owner not in json.dumps(fresh)
+    blocked_switches(fresh,'NVIDIA power service not confirmed idle')
     assert 'nvidia_powerd' in fresh['vf_curve']['evidence']['exposures']
     invocation=machine.succeed('systemctl show -P InvocationID nvidia-powerd').strip()
     for operation in ['curve','audit']:

@@ -186,6 +186,34 @@ impl Tracker {
     }
 }
 
+fn switch_blockers(services: &Value, job_pending: Option<bool>) -> Vec<&'static str> {
+    let (Some(units), Some(pending)) = (services.as_object(), job_pending) else {
+        return vec!["Graphics service state unavailable"];
+    };
+    let mut blockers = Vec::new();
+    if pending {
+        blockers.push("Graphics service job pending");
+    }
+    let quiet = |state: &Value| matches!(state.as_str(), Some("inactive" | "not_loaded"));
+    if services["supergfxd.service"] != "active" {
+        blockers.push("supergfxd service not confirmed active");
+    }
+    if !quiet(&services["asusd.service"]) || !quiet(&services["asus-shutdown.service"]) {
+        blockers.push("ASUS services may apply deferred GPU settings at shutdown");
+    }
+    if !quiet(&services["lactd.service"]) {
+        blockers.push("LACT may reset clocks and reapply settings on GPU rediscovery");
+    }
+    if !quiet(&services["nvidia-powerd.service"])
+        || units
+            .iter()
+            .any(|(name, state)| name.starts_with("tuf-powerd@") && !quiet(state))
+    {
+        blockers.push("NVIDIA power service not confirmed idle");
+    }
+    blockers
+}
+
 impl Switching {
     #[must_use]
     pub fn idle(&self) -> bool {
@@ -195,7 +223,23 @@ impl Switching {
     }
 
     #[must_use]
-    pub fn preview(&self, target: Mode, sessions: Option<usize>) -> Preview {
+    pub fn previews(
+        &self,
+        sessions: Option<usize>,
+        services: &Value,
+        job_pending: Option<bool>,
+    ) -> [Preview; 3] {
+        let blockers = switch_blockers(services, job_pending);
+        [Mode::Hybrid, Mode::Integrated, Mode::AsusMuxDgpu].map(|target| {
+            let mut preview = self.preview(target, sessions);
+            if self.reported != target || self.configured != target {
+                preview.blockers.extend_from_slice(&blockers);
+            }
+            preview
+        })
+    }
+
+    fn preview(&self, target: Mode, sessions: Option<usize>) -> Preview {
         use Mode::{AsusMuxDgpu, Hybrid, Integrated};
         let mut blockers = vec![];
         let mut warnings = vec![];
@@ -278,6 +322,59 @@ impl Switching {
 mod tests {
     use super::*;
     use Mode::{AsusMuxDgpu, Hybrid, Integrated};
+
+    #[test]
+    fn switch_previews_require_quiet_writers_but_keep_backend_actions() {
+        let mut s = Switching {
+            reported: Hybrid,
+            configured: Hybrid,
+            supported: vec![Hybrid, Integrated, AsusMuxDgpu],
+            pending: None,
+            required: Action::Nothing,
+            always_reboot: false,
+            no_logind: false,
+            hotplug_type: Hotplug::None,
+        };
+        let mut units = serde_json::json!({
+            "supergfxd.service":"active", "asusd.service":"inactive",
+            "asus-shutdown.service":"not_loaded", "lactd.service":"inactive",
+            "nvidia-powerd.service":"inactive"
+        });
+        let clean = s.previews(Some(0), &units, Some(false));
+        assert_eq!(clean[2].blockers, Vec::<&str>::new());
+        for (name, state, label) in [
+            ("supergfxd.service", "deactivating", "supergfxd"),
+            ("asusd.service", "active", "ASUS"),
+            ("asus-shutdown.service", "activating", "ASUS"),
+            ("lactd.service", "active", "LACT"),
+            ("nvidia-powerd.service", "active", "NVIDIA"),
+            ("tuf-powerd@other.service", "active", "NVIDIA"),
+        ] {
+            let mut busy = units.clone();
+            busy[name] = serde_json::json!(state);
+            let previews = s.previews(Some(0), &busy, Some(false));
+            assert_eq!(previews[0].blockers, Vec::<&str>::new());
+            for (p, baseline) in previews.iter().zip(&clean).skip(1) {
+                assert_eq!(p.action, baseline.action);
+                assert_eq!(p.warnings, baseline.warnings);
+                assert!(p.blockers.iter().any(|b| b.starts_with(label)));
+            }
+        }
+        assert!(
+            s.previews(Some(0), &Value::Null, None)[2]
+                .blockers
+                .contains(&"Graphics service state unavailable")
+        );
+        units["asusd.service"] = serde_json::json!("active");
+        s.reported = AsusMuxDgpu;
+        s.configured = AsusMuxDgpu;
+        let out = s.previews(Some(0), &units, Some(true));
+        assert_eq!(out[2].blockers, Vec::<&str>::new());
+        for p in &out[..2] {
+            assert!(p.blockers.contains(&"Graphics service job pending"));
+            assert!(p.blockers.iter().any(|b| b.starts_with("ASUS")));
+        }
+    }
 
     #[test]
     fn pending_is_not_completion_and_preview_never_schedules_work() {

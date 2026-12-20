@@ -123,6 +123,8 @@ in {
     machine.succeed('test ! -e '+journal+' && test ! -e /run/fixture/starts')
     release_writer()
     machine.succeed('systemctl start tuf-powerd@other.service')
+    for preview in run()['previews']:
+        assert ('NVIDIA power service not confirmed idle' in preview['blockers'])==(preview['target']!='AsusMuxDgpu'),preview
     machine.fail(op('powerd trial --apply'))
     machine.succeed('systemctl is-active tuf-powerd@other.service && systemctl stop tuf-powerd@other.service')
     assert not trial('trial')['applied'] and accepted()==0
