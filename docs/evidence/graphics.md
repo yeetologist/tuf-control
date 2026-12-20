@@ -413,6 +413,14 @@ Reference: `config.rs::GfxConfigDbus`, `pci_device.rs::HotplugType`, `actions.rs
 
 Rust tests cover the three policies and nine source/target pairs, plus conflicting reports. `nix/test-graphics.nix` checks JSON and packaged terminal output, unknown policy refusal and no unexpected mode request or probe. `nix/test-lact.nix` changes `None` to `Asus` with stable reported/configured modes. Both inspections fail before a LACT clock request or helper connection, release the lock and regain eligibility after cleanup. No new D-Bus call or physical operation. This detects observed drift only, not an exclusive reservation or a guarantee that a backend action would succeed.
 
+### Hybrid switch fallback
+
+`core::graphics::Switching::preview` previously showed no blocker for Integrated → Hybrid with no graphical sessions and default logout handling. The forward route does not kill GPU clients, but the failure path can. In supergfxctl 5.2.7 `controller.rs::set_gfx_mode`, a failed staged switch clears the pending fields and can attempt the reverse route. `actions.rs::action_list_for_switch` for Hybrid → Integrated can stop the display manager and NVIDIA power service, invoke `KillNvidia`, unload drivers and remove PCI devices. `lib.rs::kill_nvidia_lsof` can forcibly terminate clients of `/dev/nvidia0` when its prerequisites are present. A logind session count is not a client inventory.
+
+The preview now names this conditional fallback as a blocker, separate from the direct Hybrid → Integrated blocker. It retains the predicted logout or reboot action. The reference `wait_logout` uses a local 30-second threshold rather than `Config.logout_timeout_s`; an error can lead to fallback, not a cancellation receipt. Neither the timeout nor a second request is a safe cancellation mechanism.
+
+Rust regressions cover zero sessions with default, `no_logind` and `always_reboot` behavior, the unchanged same-mode preview and the distinct MUX route. The graphics VM checks both directions in packaged JSON and the fallback blocker in the terminal. No switch, fallback or client termination was executed.
+
 ### Cached internal display evidence
 
 Linux 7.3.5 `drivers/gpu/drm/drm_sysfs.c` (GPL-2.0), `drm_sysfs_connector_add`, `status_show`, `enabled_show`: `cardN-<connector>` belongs to the primary DRM device. Reads expose the cached connector status and whether an encoder is attached. `hardware::graphics::panels` enumerates only `drm/cardN/cardN-eDP-M` directories below the corresponding PCI function for active `nvidia` or `amdgpu` adapters. It checks matching card numbers, skips symlink entries, bounds discovery, sorts and compares two observations within the existing PCI inventory checks. No EDID, connector detect write, firmware access, PCI configuration read or new NVML operation. Runtime state and routing can still race observation.
