@@ -364,18 +364,25 @@ The graphics VM ran the packaged `tufctl gpu probe` as an unprivileged operator 
 
 Reference: supergfxctl 5.2.7 `a86383e` (MPL-2.0), `src/{controller.rs,config.rs,actions.rs,zbus_iface.rs,daemon.rs}`. Independent implementation; no upstream code incorporated. `CtrlGraphics::set_gfx_mode` records a pending mode and action, then runs staged work asynchronously. The worker clears both fields before either persisting a new configured mode or attempting fallback. Some direct user-action returns do not run that worker. `GfxConfig` skips both pending fields when serializing. Startup reconciles configuration and hardware; resume can reassert the ASUS dGPU-disable setting. A disappearing request is therefore **not** evidence of cancellation, rollback or success. `wait_logout` also stops waiting when its loop flag changes; submitting another `SetMode` is not a safe cancel operation. No supported cancel method was found in the reviewed D-Bus interface. Do not use `SetConfig`, another mode request or a service restart as a substitute.
 
-`core::graphics::Tracker::observe` uses the existing graphics observation lock in `Controller::graphics`. A coherent pending report records `{target, action, progress}` in `last_transition`. It replaces the previous observation; the record is global to the controller, not a per-user transaction. Before any pending observation the field is null. It compares current reports with that last target, not with an authenticated request ID or a recorded history of actions.
+`core::graphics::Tracker::observe` uses the existing graphics observation lock in `Controller::graphics`. A pending mode or required action records `{target, action, progress}` in `last_transition`. It replaces the previous observation; the record is global to the controller, not a per-user transaction. Before any pending observation the field is null. It compares current reports with that last target, not with an authenticated request ID or a recorded history of actions.
 
 | `progress` | Meaning |
 |---|---|
 | `pending` | The backend still reports a pending mode. Do not replay it. |
-| `conflicting_reports` | Pending mode absent, but modes disagree or user action remains. |
-| `cleared_without_target` | Pending cleared and the current reported/configured mode differs from that target. Cancellation, fallback and intervening changes cannot be distinguished. |
+| `action_pending` | A required action was observed without a known pending target. `target` is null, not the reported or configured mode. |
+| `conflicting_reports` | Pending mode absent, but modes disagree or an action remains for an unresolved comparison. |
+| `cleared_without_target` | Pending cleared with no known target or with a different reported/configured mode. Cancellation, fallback and intervening changes cannot be distinguished. |
 | `target_reported` | Reported and configured modes match the last target, without pending work. Neither physical routing nor persistence is verified. |
 | `backend_unavailable` | No compatible coherent reading. No preview from stale data. |
 | `observation_interrupted` | Owner changed or a previous read lost the backend. Do not infer completion from a later idle report. A fresh pending observation begins a new comparison. |
 
 Observations can miss transitions between calls. A controller restart or reboot discards the comparison. Always recheck the actual mode, outputs, configuration and service ownership after reboot; never replay a remembered target. The central UI does not offer a cancel button for an external transition it cannot safely cancel.
+
+### Actions without a pending target
+
+The reference worker sets and clears the pair together, but `zbus_iface.rs` exposes `PendingMode` and `PendingUserAction` through separate calls. The daemon requires two matching snapshots under the same owner. The inconsistent pair here is a synthetic input, not an observed hardware transition. If a target was already pending under that owner, repeated action-only reads retain the last target and action as conflicting evidence. They do not associate a new action with a guessed mode. A different owner cannot inherit that unresolved target.
+
+The regression reproduced a second read replacing `AsusMuxDgpu` with null. In `nix/test-graphics.nix` a refused probe also re-observes the conflict. The packaged CLI checks that the target survives until both modes agree, and that after controller restart the same action by itself produces `target: null`, `action: Reboot`, `progress: action_pending` and a target-unavailable warning. A later idle read cannot prove cancellation.
 
 ### Transition history after inspection refusal
 
