@@ -148,6 +148,8 @@ In central modes, **Graphics → Read status** or `tufctl gpu status --json` req
 
 [Switch tracking and panel evidence](docs/evidence/graphics.md#pending-transitions-and-panel-evidence): repeat **Read status** to compare the last pending target observed by this controller with current supergfxd reports. `last_transition` is in memory only. If supergfxd reports an [action without a known target](docs/evidence/graphics.md#actions-without-a-pending-target), it shows `action_pending` with `target: null`. A cleared request is not proof of cancellation or rollback. Do not resend it or request the opposite mode to cancel. `devices[].edp` shows cached internal connector and encoder state for active adapters, not verified screen routing. No central mode or cancellation writes.
 
+[Switch previews](docs/evidence/graphics.md#switch-ownership-checks) flag potential conflicts with ASUS shutdown settings, LACT reapplication, NVIDIA power services and pending systemd jobs. A clear preview is not permission to switch or proof of a safe return route.
+
 Even with zero graphical sessions, an [Integrated → Hybrid failure](docs/evidence/graphics.md#hybrid-switch-fallback) can make supergfxd attempt the reverse switch and forcibly terminate GPU clients. The preview flags this as a blocker. TUF Control does not request the switch.
 
 [Configured dGPU hotplug](docs/evidence/graphics.md#configured-dgpu-hotplug-policy) is supergfxd’s policy, not the GPU’s power state. Previews distinguish PCI slot power (`Std`), ASUS firmware (`Asus`) and no hotplug step (`None`). `None` does not rule out driver changes or PCI removal.

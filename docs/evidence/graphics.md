@@ -406,6 +406,16 @@ Supergfxctl 5.2.7 `zbus_iface.rs::mode` can report the dedicated MUX state while
 
 `nix/test-graphics.nix` checks all three packaged JSON predictions and `Preview only · AsusMuxDgpu → Unavailable` with the disagreement blocker in terminal output. The coherent dedicated fixture still produces the blocked reboot preview for Hybrid. The VM does not verify physical MUX state.
 
+### Switch ownership checks
+
+A synthetic active/exited `asus-shutdown.service` appeared in `services`, but no preview mentioned its potential to change GPU settings. The VM first reproduced this on Hybrid → Integrated. For Q13, `core::graphics::Switching::previews` now attaches service blockers to every proposed change, not to an agreed current mode. This is independent of the backend’s predicted action. Missing service observations, queued jobs and an unconfirmed active supergfxd also block changes.
+
+- ASUS 6.5.0 `asusd/src/asus_armoury.rs::set_current_value` can queue GPU attributes rather than applying them immediately. `asus-shutdown/src/main.rs` listens for logind shutdown, fetches that queue and can apply MUX and dGPU changes. Either service outside `inactive`/`not_loaded` is a potential conflict. The VM uses a harmless oneshot to test the systemd state, not an actual shutdown handler. No ASUS queue read or claim of a queued firmware write.
+- LACT 0.10.1 `lact-daemon/src/server/handler.rs::reload_gpus` can reset clocks and reapply configuration on rediscovery. Disabling automatic profiles does not exclude this path. A running LACT can still be inspected separately.
+- supergfxctl 5.2.7 `actions.rs` can change stock NVIDIA power service state. A non-idle stock service or `tuf-powerd@` instance requires coordination before switching. No allocation is inferred from a service state.
+
+`Controller::graphics` reuses the same systemd snapshot for the JSON and shared CLI/GPUI rows. `nix/test-lact.nix` checks active ASUS, LACT and NVIDIA services, a waiting start, the unchanged current mode and terminal output. `nix/test-powerd.nix` checks an unrelated trial instance in dedicated mode. No writer is stopped by the controller. A clear list is not evidence of masks, exclusive access or an available return path. Central switching remains disabled.
+
 ### MUX actions before reboot
 
 `Reboot` is the user action reported for a MUX transition, not a promise that supergfxd defers changes until reboot. In supergfxctl 5.2.7 `controller.rs::set_gfx_mode` stages work asynchronously. `actions.rs::action_list_for_switch` includes no `WaitLogout` for either direction. On the NVIDIA paths, `StagedAction::perform`, `config.rs::{check_vulkan_icd,create_modprobe_conf}` and `lib.rs::toggle_nvidia_powerd` show these differences:
