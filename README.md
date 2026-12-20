@@ -166,7 +166,7 @@ nix run .#tuf-control -- --vf-draft docs/examples/synthetic-vf.json
 
 Or choose **Edit offline copy** after an explicit curve read. The editor opens in a separate window. Click a blue draft point or table row to set the anchor; Shift-click a second point to extend the selection. Use **All** for a whole-curve shift. Adjust by 1 or 15 MHz, flatten to the anchor, or restore selected points to the reported snapshot. Ctrl+Z undoes, Ctrl+Shift+Z redoes. **Copy JSON** exports the draft to the clipboard; paste it into a file before closing. Open it later with `tuf-control --vf-draft FILE`.
 
-The CLI accepts an existing `gpu curve --json` file or a draft. Both clients [reject duplicate JSON keys](docs/evidence/graphics.md#ambiguous-json-and-invalid-audit-settings) rather than choosing one of the values. The CLI prints a new draft to stdout. Use distinct output files; shell redirection to the input file would truncate it.
+The CLI accepts an existing `gpu curve --json` file or a draft. Use a [regular file of at most 256 KiB](docs/evidence/graphics.md#draft-file-identity-and-size), not a symlink or pipe. Both clients [reject duplicate JSON keys](docs/evidence/graphics.md#ambiguous-json-and-invalid-audit-settings) rather than choosing one of the values. The CLI prints a new draft to stdout. Use distinct output files; shell redirection to the input file would truncate it.
 
 ```sh
 tufctl gpu draft docs/examples/synthetic-vf.json 4 12 shift 15 > shifted.json
