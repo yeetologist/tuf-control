@@ -92,13 +92,15 @@ in {
     assert 'graphics mode changed during inspection' in machine.fail(op('audit')+' 2>&1')
     machine.succeed('echo hybrid >/run/fixture/state; rm /run/fixture/lact-case; flock -n /run/tuf-control.lock true')
     assert accepted()==0, 'NVML reached after graphics mode changed'
-    machine.succeed('echo queue-before-probe >/run/fixture/lact-case')
-    assert 'graphics service state changed during inspection' in machine.fail(op('audit')+' 2>&1')
-    queued=run()
-    assert queued['graphics_service_job_pending'] and queued['services']['nvidia-powerd.service']=='inactive',queued
-    assert accepted()==0, 'NVML reached after a writer was queued'
-    machine.succeed('flock -n /run/tuf-control.lock true && rm /run/fixture/lact-case && systemctl stop nvidia-powerd writer-gate')
-    assert run()['can_audit']
+    for operation in ['curve','audit']:
+        machine.succeed('rm -f /run/fixture/clocks; echo queue-before-probe >/run/fixture/lact-case')
+        assert 'graphics service state changed during inspection' in machine.fail(op(operation)+' 2>&1')
+        queued=run()
+        assert queued['graphics_service_job_pending'] and queued['services']['nvidia-powerd.service']=='inactive',queued
+        assert accepted()==0, 'NVML reached after a writer was queued'
+        machine.succeed('test ! -e /run/fixture/clocks && flock -n /run/tuf-control.lock true')
+        machine.succeed('rm /run/fixture/lact-case && systemctl stop nvidia-powerd writer-gate')
+        assert run()['can_audit']
     for fault in ['bad-state','null-offset','partial-p0']:
         machine.succeed('echo '+fault+' >/run/fixture/lact-case')
         assert 'invalid LACT P-state offsets' in machine.fail(op('audit')+' 2>&1')
@@ -210,10 +212,17 @@ in {
         assert after['services']==before['services'] and after['graphics_service_job_pending'] is True,after
         machine.succeed('flock -n /run/tuf-control.lock true && rm /run/fixture/lact-case && systemctl stop nvidia-powerd writer-gate')
     assert run()['can_audit']
+    assert accepted()==13
+    machine.succeed('test -e /run/fixture/repeated-clocks && rm /run/fixture/repeated-clocks && echo switch-after-probe >/run/fixture/lact-case')
+    assert 'graphics mode changed during inspection' in machine.fail(op('audit')+' 2>&1')
+    assert accepted()==14
+    machine.succeed('test ! -e /run/fixture/repeated-clocks && flock -n /run/tuf-control.lock true')
+    machine.succeed('echo hybrid >/run/fixture/state; rm /run/fixture/lact-case')
+    assert run()['can_audit']
     machine.succeed('systemctl stop lactd')
     assert not run()['can_audit']
     machine.fail(op('audit'))
     machine.fail('systemctl is-active lactd')
-    assert accepted()==13
+    assert accepted()==14
   '';
 }

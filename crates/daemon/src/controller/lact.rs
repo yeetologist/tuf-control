@@ -256,7 +256,7 @@ impl Session {
         address: &str,
         services: &Value,
         audit: Option<&Path>,
-        recheck: impl FnOnce() -> Result<()>,
+        recheck: impl Fn() -> Result<()>,
     ) -> Result<Value> {
         let identity = lact_identity(sys)?;
         if !identity.0.ends_with(&format!("-{address}")) {
@@ -277,9 +277,15 @@ impl Session {
         };
         let config = json!({"command":"get_gpu_config","args":{"id":identity.0}});
         let before = ask(socket, &config)?;
-        stable(socket)?;
-        let request = json!({"command":"device_clocks_info","args":{"id":identity.0}});
-        let clocks = ask(socket, &request)?;
+        let read_clocks = |socket: &mut UnixStream| -> Result<Value> {
+            stable(socket)?;
+            recheck()?;
+            ask(
+                socket,
+                &json!({"command":"device_clocks_info","args":{"id":identity.0}}),
+            )
+        };
+        let clocks = read_clocks(socket)?;
         let mut result = compare(&before, &clocks)?;
         let table = &clocks["table"]["value"];
         result["evidence"] = json!(evidence(&before, table, &self.profiles, services));
@@ -296,8 +302,7 @@ impl Session {
             if data["lact_target"] != identity.0 {
                 return Err(Error::other("NVML audit target differs from LACT"));
             }
-            stable(socket)?;
-            if ask(socket, &request)?["table"] != clocks["table"] {
+            if read_clocks(socket)?["table"] != clocks["table"] {
                 return Err(Error::other("LACT clocks changed during audit"));
             }
             result["audit"] = tuf_core::vf::audit::coverage(&before, table, &data["settings"]);

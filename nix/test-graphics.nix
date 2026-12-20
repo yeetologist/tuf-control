@@ -24,12 +24,16 @@ let
         conn, _ = server.accept()
         with conn, conn.makefile('r') as stream:
             sampled = False
+            checks_after_clock = 0
             for line in stream:
                 request = json.loads(line)
                 case = Path('/run/fixture/lact-case')
                 fault = case.read_text().strip() if case.exists() else 'normal'
                 target = {'id':'10DE:2860-1043:ABCD-0000:02:00.0'}
                 if request == {'command':'list_profiles','args':{'include_state':False}}:
+                    if sampled and fault=='switch-after-probe':
+                        checks_after_clock += 1
+                        if checks_after_clock == 2: Path('/run/fixture/state').write_text('busy')
                     selected = 'Desk' if sampled and fault == 'profile' else None
                     info = dict(profiles={'Desk':{'filter':'private-rule'}}, profile_hooks={'Desk':{'activated':'private-command'}}, current_profile=selected, auto_switch=False, watcher_state=None)
                     if fault=='priority':
@@ -63,6 +67,7 @@ let
                 elif request == {'command':'device_clocks_info','args':target}:
                     Path('/run/fixture/clocks').touch()
                     repeat = sampled
+                    if repeat: Path('/run/fixture/repeated-clocks').touch()
                     sampled = True
                     points = [dict(index=7,freq=1850,voltage=865,base_voltage=862,base_freq=1780,freq_offset=60),dict(index=12,freq=1920,voltage=900,base_voltage=900,base_freq=1920,freq_offset=0)]
                     if fault=='empty': points=[]
