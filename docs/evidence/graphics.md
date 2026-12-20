@@ -491,6 +491,12 @@ Missing or invalid direct observations give `unavailable`, even when the LACT fi
 
 The graphics VM ran the three packaged commands against both conflicting drafts as an unprivileged operator, checked for nonzero exits, empty stdout and unchanged input, then exercised the valid editor under Xvfb (22.80 s for the suite). The private audit VM checked malformed settings and a matching 95 W, Adaptive, 85 °C fixture (16.43 s). Both cases kept writes, ownership and rollback verification false. These were synthetic readings only.
 
+### NVML reply separation
+
+`controller::graphics::read_sample` checks replies from the one-shot `nvml-sample` helper. Previously a synthetic private reply with the expected PCI address passed the public probe reader, and a later duplicate JSON key could replace a slowdown flag or offset. The reader now rejects duplicate keys at any depth, mixed success and error objects, and public probe replies containing `settings` or `lact_target`. An audit requires the address, target string and settings object without extra top-level fields. `Session::curve` still checks the target against LACT. A standalone helper error remains an error, and individual readings may still be unavailable.
+
+Socket-pair tests use synthetic malformed messages, not a live driver. The same probe reader feeds Dynamic Boost supervision. No eligibility check, threshold or restoration requirement changed. The packaged graphics (22.90 s), private audit (16.01 s) and Dynamic Boost (57.04 s) VMs passed, including the simulated hardware-throttling stop. This is not a physical benchmark or a recovery receipt.
+
 ### Exclusive session and recovery requirements (design only)
 
 The inspection compares observations, not an atomic generation. A change followed by a return to the same values between observations can be missed. LACT 0.10.1 has no suitable lease. In `handler.rs`, `hold_profile` changes automatic switching, selects a profile and stacks holds. Disconnect can trigger `release_profile`, reselect another profile or restore and save the snapshot. Neither operation excludes other writers. `edit_gpu_config` uses `unwrap_or_default` for an absent entry; `wait_config_confirm` reopens the **then-current** GPU map and inserts the saved object on timeout or revert. Even a successful revert can therefore populate a different profile or create an entry that was previously absent. Do not use holds or shared confirmation as a substitute for a transaction.
