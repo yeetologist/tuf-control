@@ -203,6 +203,8 @@ tufctl gpu powerd revert TRIAL_ID
 
 In GPUI use **Dynamic Boost → Preview trial → Confirm 15 s trial** and **Revert now**. Confirmation probes NVML, may raise GPU power, and starts a time-limited instance of NVIDIA's daemon only after checking the baseline. No benchmark, manual cap, CPU policy, MUX or LACT operation. The trial ends automatically; check `journal.stage` and `restoration_verified`, not just the countdown. If a reply is lost, inspect status instead of resending.
 
+A [pending systemd job](docs/evidence/graphics.md#queued-writers-during-dynamic-boost-trials) on a tracked service can block a trial or end it early, even when that service still shows `inactive`. The controller does not cancel the other job. Recheck ownership before starting a new trial.
+
 A workload can set `dynamic_boost_trial: true` in its base or AC variant. An omitted variant inherits; `false` opts out. `workload ID --apply` runs only the trial, not the rest of the workload. Built-ins, migration and automatic execution never start it. See [trial guards and recovery](docs/evidence/graphics.md#managed-dynamic-boost-trial).
 
 **After reboot:** rediscover the actual running controller, socket, boot masks and service state. A legacy socket or shutdown hook is a competing owner, even if automatic restore is disabled. Do not activate Managed while a legacy request, interruption or undervolt marker remains unresolved. [Legacy handoff rehearsal](docs/evidence/graphics.md#legacy-boot-and-render-handoff) explains the additional checks and rollback limits.
