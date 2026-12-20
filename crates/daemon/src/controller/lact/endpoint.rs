@@ -41,23 +41,28 @@ fn private_directory(props: &Proxy<'_>) -> Option<u64> {
     {
         return None;
     }
-    let property = |name: &str| {
+    let service = |name: &str| {
         props
             .call::<_, _, OwnedValue>("Get", &("org.freedesktop.systemd1.Service", name))
             .ok()
     };
+    let unit = |name: &str| {
+        props
+            .call::<_, _, OwnedValue>("Get", &("org.freedesktop.systemd1.Unit", name))
+            .ok()
+    };
     let (allow, families) =
-        <(bool, Vec<String>)>::try_from(property("RestrictAddressFamilies")?).ok()?;
-    let no_new_privileges = bool::try_from(property("NoNewPrivileges")?).ok()?;
-    let fragment: String = String::try_from(property("FragmentPath")?).ok()?;
-    let drop_ins: Vec<String> = Vec::try_from(property("DropInPaths")?).ok()?;
-    let reload = bool::try_from(property("NeedDaemonReload")?).ok()?;
+        <(bool, Vec<String>)>::try_from(service("RestrictAddressFamilies")?).ok()?;
+    let no_new_privileges = bool::try_from(service("NoNewPrivileges")?).ok()?;
+    let fragment: String = String::try_from(unit("FragmentPath")?).ok()?;
+    let drop_ins: Vec<String> = Vec::try_from(unit("DropInPaths")?).ok()?;
+    let reload = bool::try_from(unit("NeedDaemonReload")?).ok()?;
     if !no_new_privileges
-        || !fragment.is_empty()
-            && !Path::new(&fragment)
-                .canonicalize()
-                .ok()?
-                .starts_with(Path::new("/nix/store"))
+        || fragment.is_empty()
+        || !Path::new(&fragment)
+            .canonicalize()
+            .ok()?
+            .starts_with(Path::new("/nix/store"))
         || !drop_ins.is_empty()
         || reload
         || !allow
@@ -65,7 +70,7 @@ fn private_directory(props: &Proxy<'_>) -> Option<u64> {
         || families
             .iter()
             .any(|s| !matches!(s.as_str(), "AF_UNIX" | "AF_NETLINK"))
-        || !bool::try_from(property("PrivateNetwork")?).ok()?
+        || !bool::try_from(service("PrivateNetwork")?).ok()?
     {
         return None;
     }
