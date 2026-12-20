@@ -203,10 +203,21 @@ fn list_units(c: &Connection, names: &[&str]) -> Option<Vec<Unit>> {
         .ok()
 }
 
-pub(super) fn unit_states(c: &Connection, names: &[&str]) -> Option<Value> {
-    let mut data = json!({});
+pub(super) struct UnitState {
+    pub(super) active_state: String,
+    pub(super) job_pending: bool,
+}
+
+pub(super) fn unit_states(c: &Connection, names: &[&str]) -> Option<HashMap<String, UnitState>> {
+    let mut data = HashMap::new();
     for u in list_units(c, names)? {
-        data[u.0] = json!(u.3);
+        data.insert(
+            u.0,
+            UnitState {
+                active_state: u.3,
+                job_pending: u.7 != 0,
+            },
+        );
     }
     Some(data)
 }

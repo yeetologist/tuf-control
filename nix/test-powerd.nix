@@ -104,6 +104,24 @@ in {
     machine.succeed('echo 0 >'+ac)
     machine.fail(op('powerd trial --apply'))
     machine.succeed('echo 1 >'+ac)
+    def queue_writer():
+        machine.succeed('systemd-run --collect --unit=writer-gate --service-type=oneshot --no-block /run/current-system/sw/bin/sleep infinity')
+        machine.succeed('systemd-run --unit=tuf-clean-shutdown --property=After=writer-gate.service --remain-after-exit --service-type=oneshot --no-block /run/current-system/sw/bin/true')
+        machine.wait_until_succeeds('systemctl list-jobs --no-legend | grep "tuf-clean-shutdown.service .*start .*waiting"',timeout=5)
+        machine.succeed('test "$(systemctl show -P ActiveState tuf-clean-shutdown)" = inactive')
+    def release_writer():
+        machine.succeed('systemctl list-jobs --no-legend | grep "tuf-clean-shutdown.service .*start .*waiting"')
+        machine.succeed('systemctl stop tuf-clean-shutdown writer-gate')
+    preview=trial('trial')['preview']
+    queue_writer()
+    for args in ['powerd trial','powerd trial --apply']:
+        assert 'power service job pending' in machine.fail(op(args)+' 2>&1')
+    request=json.dumps(dict(version=1,request=dict(op='powerd_start',expected=preview)))
+    reply=machine.succeed(f"echo '{request}' | su -s /bin/sh operator -c '${pkgs.socat}/bin/socat - UNIX-CONNECT:/run/tuf-control/control.sock'")
+    assert json.loads(reply)==dict(error='power service job pending'),reply
+    assert accepted()==0
+    machine.succeed('test ! -e '+journal+' && test ! -e /run/fixture/starts')
+    release_writer()
     machine.succeed('systemctl start tuf-powerd@other.service')
     machine.fail(op('powerd trial --apply'))
     machine.succeed('systemctl is-active tuf-powerd@other.service && systemctl stop tuf-powerd@other.service')
@@ -126,6 +144,11 @@ in {
     machine.fail(op('probe'))
     assert trial('revert '+started['id'])['restoration_verified']
     restored()
+    trial('trial --apply')
+    queue_writer()
+    machine.succeed('tuf-controld power-event')
+    assert restored()['reason']=='power service job pending'
+    release_writer()
     trial('trial --apply')
     machine.succeed('systemd-run --unit=tuf-clean-shutdown --remain-after-exit --service-type=oneshot /run/current-system/sw/bin/true; tuf-controld power-event')
     assert restored()['reason']=='competing power service'

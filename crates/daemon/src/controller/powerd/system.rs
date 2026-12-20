@@ -69,17 +69,16 @@ pub(super) fn unit(id: &str) -> Result<String> {
     }
     Ok(format!("tuf-powerd@{id}.service"))
 }
-fn state(c: &Connection, id: &str) -> Result<String> {
+fn state(c: &Connection, id: &str) -> Result<Option<graphics::UnitState>> {
     let name = unit(id)?;
-    let states = graphics::unit_states(c, &[&name])
+    let mut states = graphics::unit_states(c, &[&name])
         .ok_or_else(|| Error::other("cannot inspect trial unit"))?;
-    Ok(states[&name].as_str().unwrap_or("not_loaded").to_owned())
+    Ok(states.remove(&name))
 }
 pub(super) fn inactive(c: &Connection, id: &str) -> Result<bool> {
-    Ok(
-        matches!(state(c, id)?.as_str(), "not_loaded" | "inactive" | "failed")
-            && owner(c)?.is_none(),
-    )
+    let released = state(c, id)?
+        .is_none_or(|s| !s.job_pending && matches!(s.active_state.as_str(), "inactive" | "failed"));
+    Ok(released && owner(c)?.is_none())
 }
 pub(super) fn invocation(c: &Connection, id: &str) -> Result<Vec<u8>> {
     let path: OwnedObjectPath = manager(c)?
@@ -99,7 +98,7 @@ pub(super) fn invocation(c: &Connection, id: &str) -> Result<Vec<u8>> {
         || bytes.len() != 16
         || bytes.iter().all(|&n| n == 0)
         || owner(c)? != Some(pid)
-        || state(c, id)? != "active"
+        || state(c, id)?.is_none_or(|s| s.active_state != "active")
     {
         return Err(Error::other("trial identity unavailable"));
     }
@@ -166,9 +165,12 @@ pub(super) fn start(c: &Connection, id: &str) -> Result<Vec<u8>> {
     let started = std::time::Instant::now();
     while started.elapsed() < Duration::from_secs(4) {
         thread::sleep(Duration::from_millis(120));
-        match state(c, id)?.as_str() {
+        let Some(s) = state(c, id)? else {
+            break;
+        };
+        match s.active_state.as_str() {
+            "active" if !s.job_pending => return invocation(c, id),
             "activating" => (),
-            "active" => return invocation(c, id),
             _ => break,
         }
     }
@@ -228,13 +230,18 @@ pub(super) fn isolated(paths: &Paths, c: &Connection, trial: Option<&str>) -> Re
         "tuf-controld@*.service".into(),
         "tuf-clean-shutdown.service".into(),
         "tuf-power.timer".into(),
+        "supergfxd.service".into(),
     ]);
     let expected = trial.map(unit).transpose()?;
     let states = graphics::unit_states(c, &names.iter().map(String::as_str).collect::<Vec<_>>())
         .ok_or_else(|| Error::other("unknown power service owners"))?;
-    if !states.as_object().is_some_and(|m| {
-        m.iter()
-            .all(|(k, v)| Some(k) == expected.as_ref() || v == "inactive" || v == "failed")
+    if states.values().any(|s| s.job_pending) {
+        return Err(Error::other("power service job pending"));
+    }
+    if states.iter().any(|(name, s)| {
+        Some(name) != expected.as_ref()
+            && name != "supergfxd.service"
+            && !matches!(s.active_state.as_str(), "inactive" | "failed")
     }) || (trial.is_none() && owner(c)?.is_some())
     {
         return Err(Error::other("competing power service"));
