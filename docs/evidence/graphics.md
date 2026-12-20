@@ -545,6 +545,12 @@ The adapter activity check used to precede the systemd and supergfxd queries. Th
 
 `nix/test-lact.nix` verifies that both explicit requests fail with the synthetic device suspended, no clock marker, no helper connections and the transaction lock free. Eligibility returns after the fixture restores the active state. This narrows an observation window; it cannot prevent suspension immediately after a check, establish exclusive ownership or verify physical no-wake behavior.
 
+### NVML PCI field consistency
+
+The synthetic driver returned `00000000:02:00.0` but set the numeric domain to 1. The old private audit accepted this stable contradiction. `nvml-wrapper` 0.13.0 `Device::pci_info` returns `PciInfo` with numeric domain, bus and device (slot) fields distinct from `bus_id`, combined device/vendor ID and subsystem ID. `hardware::graphics::nvidia::matches_pci` now checks all three numeric fields against the sysfs slot as well as matching the text address including function, allowing case differences and the zero-extended domain. The probe now compares complete NVML PCI records before and after telemetry, as the audit already did. Only the private audit also binds the subsystem to the LACT target.
+
+`nix/test-lact.nix` changes domain, bus and slot independently, keeping the text address and device ID fixed. Both `gpu probe` and `gpu audit` reject all three. Changing just the subsystem on the second PCI query also invalidates a probe. Both paths work again on consistent synthetic data. The Dynamic Boost and render VMs exercised the same helper. These changes do not add NVML calls, change telemetry thresholds, authenticate a physical board or establish tuning safety.
+
 ### Baseline and offset validation
 
 The example at index 0 reports 1480 MHz with a 1425 MHz base and a +60 MHz offset. The configured +60 MHz matches the reported offset, but the frequency difference is only 55 MHz. Previously `gpu review` showed no warning until an edit. Both clients now show `base_discrepancy` before editing, retain it across edits and undo, and display the reported offset separately. A zero base gives `missing_base` rather than a computed discrepancy. No offset is inferred or rewritten.
