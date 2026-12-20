@@ -377,6 +377,16 @@ Reference: supergfxctl 5.2.7 `a86383e` (MPL-2.0), `src/{controller.rs,config.rs,
 
 Observations can miss transitions between calls. A controller restart or reboot discards the comparison. Always recheck the actual mode, outputs, configuration and service ownership after reboot; never replay a remembered target. The central UI does not offer a cancel button for an external transition it cannot safely cancel.
 
+### MUX actions before reboot
+
+`Reboot` is the user action reported for a MUX transition, not a promise that supergfxd defers changes until reboot. In supergfxctl 5.2.7 `controller.rs::set_gfx_mode` stages work asynchronously. `actions.rs::action_list_for_switch` includes no `WaitLogout` for either direction. On the NVIDIA paths, `StagedAction::perform`, `config.rs::{check_vulkan_icd,create_modprobe_conf}` and `lib.rs::toggle_nvidia_powerd` show these differences:
+
+- Hybrid → dedicated: supergfxd can restore an inactive NVIDIA Vulkan ICD file and request `nvidia-powerd.service` start before setting the MUX.
+- Integrated → dedicated: it can also truncate its modprobe configuration and, depending on hotplug policy, re-enable the dGPU. Service masks, missing paths and other local conditions can prevent actions from succeeding.
+- Dedicated → Hybrid or Integrated: only the MUX change is staged initially. Check actual display routing and service state after reboot. A same-mode preview does not imply any of these actions.
+
+`core::graphics::Switching::preview` supplies these warnings through the existing JSON, CLI and GPUI rows. `nix/test-graphics.nix` checks both entry previews, including the Integrated-only note, and packaged terminal output. The VM saw no `SetMode` or helper access from these status reads. This does not simulate successful switching, verify the physical panel or provide a cancellation API.
+
 ### Cached internal display evidence
 
 Linux 7.3.5 `drivers/gpu/drm/drm_sysfs.c` (GPL-2.0), `drm_sysfs_connector_add`, `status_show`, `enabled_show`: `cardN-<connector>` belongs to the primary DRM device. Reads expose the cached connector status and whether an encoder is attached. `hardware::graphics::panels` enumerates only `drm/cardN/cardN-eDP-M` directories below the corresponding PCI function for active `nvidia` or `amdgpu` adapters. It checks matching card numbers, skips symlink entries, bounds discovery, sorts and compares two observations within the existing PCI inventory checks. No EDID, connector detect write, firmware access, PCI configuration read or new NVML operation. Runtime state and routing can still race observation.
