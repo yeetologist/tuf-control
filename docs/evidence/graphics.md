@@ -525,7 +525,7 @@ A writer can still be `inactive` while systemd has a start job waiting on anothe
 
 A known pending job blocks both explicit LACT reads before opening the inspection session. A job still pending at the second service snapshot invalidates the result. The CLI and GPUI explain the unavailable inspection using shared graphics rows. This does not start or cancel jobs, add polling, or turn status into a probe. It cannot detect every transition completed between observations or establish exclusive ownership.
 
-`nix/test-lact.nix` queues the synthetic `nvidia-powerd` behind a waiting oneshot in the VM. It checks status JSON and terminal messages, both refusal paths, no LACT system/clock reads or NVML connections, lock release and renewed eligibility after the VM cancels the job.
+`nix/test-lact.nix` queues the synthetic `nvidia-powerd` behind a waiting oneshot in the VM. It checks status JSON and terminal messages, both refusal paths, no LACT system/clock reads or NVML connections, lock release and renewed eligibility after the VM cancels the job. A separate fault queues the start on LACT’s final configuration read, after sampling. The VM fixture’s ordering dependency keeps the inactive writer loaded, so the service state maps are identical before and after. Both curve and audit requests reject the result with `graphics service state changed during inspection`. The lock is released and a fresh status permits inspection again after cancellation.
 
 ### Baseline and offset validation
 
