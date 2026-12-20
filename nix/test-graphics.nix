@@ -5,7 +5,7 @@ let
   reboot = handoff && render;
   transition = import ./test-render-handoff.nix { inherit pkgs workload; };
   powerd = import ./test-powerd.nix { inherit pkgs python; };
-  audit = import ./test-lact.nix { inherit pkgs python; };
+  audit = import ./test-lact.nix { inherit pkgs python profiles; };
   editor = import ./test-curve.nix { inherit pkgs; };
   profiles = pkgs.writeText "lact-fixture.py" ''
     import json, os, socket
@@ -189,7 +189,7 @@ in pkgs.testers.runNixOSTest {
     services.lact = lib.mkIf private { enable = true; package = audit.package; };
     systemd.services.lactd = lib.mkIf (!trial) {
       wantedBy = lib.mkIf private (lib.mkForce []);
-      serviceConfig.ExecStart = "${python}/bin/python ${profiles}";
+      serviceConfig.ExecStart = lib.mkIf (!private) "${python}/bin/python ${profiles}";
     };
     systemd.services.supergfxd = {
       wantedBy = lib.optional handoff "multi-user.target";

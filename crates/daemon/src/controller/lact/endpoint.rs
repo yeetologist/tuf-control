@@ -28,8 +28,16 @@ pub(super) struct Endpoint {
     inode: u64,
     mode: u32,
     group: u32,
-    active_state: String,
-    sub_state: String,
+}
+
+fn matches_deployment(actual: &str, variable: &str) -> Option<bool> {
+    let expected = std::env::var_os(variable)?;
+    let expected = Path::new(&expected).canonicalize().ok()?;
+    Some(
+        expected.starts_with("/nix/store")
+            && expected.is_file()
+            && Path::new(actual).canonicalize().ok()? == expected,
+    )
 }
 
 fn private_directory(props: &Proxy<'_>) -> Option<u64> {
@@ -57,13 +65,12 @@ fn private_directory(props: &Proxy<'_>) -> Option<u64> {
     let fragment: String = String::try_from(unit("FragmentPath")?).ok()?;
     let drop_ins: Vec<String> = Vec::try_from(unit("DropInPaths")?).ok()?;
     let reload = bool::try_from(unit("NeedDaemonReload")?).ok()?;
+    let [overrides] = drop_ins.as_slice() else {
+        return None;
+    };
     if !no_new_privileges
-        || fragment.is_empty()
-        || !Path::new(&fragment)
-            .canonicalize()
-            .ok()?
-            .starts_with(Path::new("/nix/store"))
-        || !drop_ins.is_empty()
+        || !matches_deployment(&fragment, "TUF_LACT_FRAGMENT")?
+        || !matches_deployment(overrides, "TUF_LACT_OVERRIDE")?
         || reload
         || !allow
         || !families.iter().any(|s| s == "AF_UNIX")
@@ -122,8 +129,6 @@ impl Endpoint {
             inode: meta.ino(),
             mode: meta.mode(),
             group: meta.gid(),
-            active_state,
-            sub_state,
         })
     }
 

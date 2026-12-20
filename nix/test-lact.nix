@@ -1,4 +1,4 @@
-{ pkgs, python }:
+{ pkgs, python, profiles }:
 let
   checkAccess = pkgs.writeText "check-private-access.py" ''
     import socket
@@ -10,7 +10,15 @@ let
         raise RuntimeError('operator reached private LACT socket')
   '';
 in {
-  package = pkgs.runCommand "lact-audit-fixture" { version = "0.10.1"; } "mkdir -p $out";
+  package = pkgs.runCommand "lact-audit-fixture" { version = "0.10.1"; } ''
+    mkdir -p $out/lib/systemd/system
+    cat >$out/lib/systemd/system/lactd.service <<'EOF'
+    [Unit]
+    Description=LACT audit fixture
+    [Service]
+    ExecStart=${python}/bin/python ${profiles}
+    EOF
+  '';
   driver = ''
     int nvmlDeviceGetSupportedPerformanceStates(void *d, unsigned *v, unsigned bytes) {
       if (bytes < 12) return 2;
@@ -39,6 +47,7 @@ in {
     machine.succeed('test ! -e /run/lactd.sock && test $(stat -c %a /run/tuf-lact) = 700')
     machine.succeed('test -e /run/fixture/tcp-denied')
     machine.succeed('su -s /bin/sh operator -c "${python}/bin/python ${checkAccess}"')
+    assert machine.succeed('systemctl show -P DropInPaths lactd').strip().endswith('/lactd.service.d/overrides.conf')
     machine.fail(op('audit --apply'))
     machine.fail(op('audit'))
     assert not run()['can_audit'] and accepted()==0
@@ -47,7 +56,13 @@ in {
     status=run()
     assert status['private_lact'] and status['can_audit'] and status['can_read_curve'],status
     assert 'audit' not in run('curve')['vf_curve'] and accepted()==0
-    for fault in ['rule','hook','sleep','permissions']:
+    extra='/run/systemd/system/lactd.service.d/extra.conf'
+    machine.succeed('mkdir -p $(dirname '+extra+'); echo "[Service]" >'+extra+'; systemctl daemon-reload')
+    assert not run()['can_audit']
+    machine.fail(op('audit'))
+    machine.succeed('rm '+extra+'; systemctl daemon-reload')
+    assert run()['can_audit'] and accepted()==0
+    for fault in ['profile','rule','hook','sleep','permissions']:
         machine.succeed('echo '+fault+' >/run/fixture/lact-case')
         machine.fail(op('audit'))
         machine.succeed('chmod 700 /run/tuf-lact; echo active >'+gpu+'/power/runtime_status; rm /run/fixture/lact-case')

@@ -166,7 +166,11 @@ in {
       environment = lib.optionalAttrs config.services.upower.enable { TUF_UPOWER_EXPECTED = "1"; }
         // lib.optionalAttrs render { TUF_RENDER = "${launcher}"; }
         // lib.optionalAttrs trial { TUF_POWERD_TRIAL = "1"; }
-        // lib.optionalAttrs private { TUF_LACT_PRIVATE = "1"; }
+        // lib.optionalAttrs private {
+          TUF_LACT_PRIVATE = "1";
+          TUF_LACT_FRAGMENT = "${config.services.lact.package}/lib/systemd/system/lactd.service";
+          TUF_LACT_OVERRIDE = "${config.systemd.units."lactd.service".unit}/lactd.service";
+        }
         // lib.optionalAttrs (managed && cfg.lactCurve) { TUF_LACT_CURVE = "1"; }
         // lib.optionalAttrs nvml { TUF_NVML = "1"; }
         // lib.optionalAttrs accessories { TUF_ACCESSORIES = "1"; }
