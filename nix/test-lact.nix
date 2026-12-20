@@ -65,6 +65,22 @@ in {
     machine.succeed('echo 0x1043 >'+gpu+'/subsystem_vendor; echo 0xabcd >'+gpu+'/subsystem_device; echo active >'+gpu+'/power/runtime_status')
     status=run()
     assert status['private_lact'] and status['can_audit'] and status['can_read_curve'],status
+    machine.succeed('systemctl start --no-block writer-gate nvidia-powerd')
+    machine.wait_until_succeeds('systemctl list-jobs --no-legend | grep "nvidia-powerd.service .*start .*waiting"',timeout=5)
+    queued=run()
+    assert queued['services']['nvidia-powerd.service']=='inactive',queued
+    assert queued['graphics_service_job_pending'] is True and status['graphics_service_job_pending'] is False
+    terminal = "su -s /bin/sh operator -c '${pkgs.util-linux}/bin/script -qec \"tufctl gpu status\" /dev/null'"
+    output=machine.succeed(terminal)
+    assert 'LACT V/F unavailable · Graphics service job pending' in output,output
+    assert 'Recovery audit unavailable · Graphics service job pending' in output,output
+    assert not queued['can_read_curve'] and not queued['can_audit'], 'inspection advertised during queued start'
+    for operation in ['curve','audit']:
+        assert 'graphics service job pending' in machine.fail(op(operation)+' 2>&1')
+    assert accepted()==0
+    machine.succeed('test ! -e /run/fixture/inspected && test ! -e /run/fixture/clocks && flock -n /run/tuf-control.lock true')
+    machine.succeed('systemctl stop nvidia-powerd writer-gate')
+    assert run()['can_audit']
     assert 'audit' not in run('curve')['vf_curve'] and accepted()==0
     extra='/run/systemd/system/lactd.service.d/extra.conf'
     machine.succeed('mkdir -p $(dirname '+extra+'); echo "[Service]" >'+extra+'; systemctl daemon-reload')

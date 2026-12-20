@@ -178,7 +178,11 @@ in pkgs.testers.runNixOSTest {
     systemd.services.asus-shutdown = lib.mkIf private {
       serviceConfig = { Type = "oneshot"; RemainAfterExit = true; ExecStart = "${pkgs.coreutils}/bin/true"; };
     };
+    systemd.services.writer-gate = lib.mkIf private {
+      serviceConfig = { Type = "oneshot"; ExecStart = "${pkgs.coreutils}/bin/sleep infinity"; };
+    };
     systemd.services.nvidia-powerd = if private then {
+      after = [ "writer-gate.service" ];
       serviceConfig.ExecStart = "${pkgs.coreutils}/bin/sleep infinity";
       serviceConfig.NotifyAccess = "all";
       serviceConfig.ExecReload = pkgs.writeShellScript "handoff-writer" ''

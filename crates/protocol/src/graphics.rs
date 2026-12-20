@@ -137,7 +137,9 @@ fn transitions(v: &Value) -> Vec<String> {
 fn audit_rows(v: &Value) -> Vec<String> {
     let audit = &v["vf_curve"]["audit"];
     if !audit.is_object() {
-        return if v["can_audit"] == true {
+        return if v["private_lact"] == true && v["graphics_service_job_pending"] == true {
+            vec!["Recovery audit unavailable · Graphics service job pending".into()]
+        } else if v["can_audit"] == true {
             vec!["Private LACT + NVML · Recovery audit available · May affect GPU power".into()]
         } else if v["private_lact"] == true {
             vec!["Private LACT required · Recovery audit unavailable".into()]
@@ -196,7 +198,9 @@ fn audit_rows(v: &Value) -> Vec<String> {
 fn curve_summary(v: &Value) -> Option<String> {
     let Some(points) = v["vf_curve"]["points"].as_array() else {
         return (v["lact_curve_enabled"] == true).then(|| {
-            if v["can_read_curve"] == true {
+            if v["graphics_service_job_pending"] == true {
+                "LACT V/F unavailable · Graphics service job pending"
+            } else if v["can_read_curve"] == true {
                 "LACT V/F · Explicit inspection available · May affect GPU power"
             } else {
                 "LACT V/F · Requires trusted running LACT and active NVIDIA in a stable mode"

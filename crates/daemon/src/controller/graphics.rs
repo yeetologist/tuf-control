@@ -127,6 +127,7 @@ struct ServiceIdentity {
 struct Services {
     states: Value,
     identities: HashMap<String, ServiceIdentity>,
+    job_pending: bool,
 }
 
 fn services(c: &Connection, pin: bool) -> Option<Services> {
@@ -134,7 +135,9 @@ fn services(c: &Connection, pin: bool) -> Option<Services> {
     names.push("tuf-powerd@*.service");
     let mut states = json!({});
     let mut identities = HashMap::new();
+    let mut job_pending = false;
     for unit in list_units(c, &names)? {
+        job_pending |= unit.7 != 0;
         if pin && unit.3 == "active" {
             let props = Proxy::new(
                 c,
@@ -175,7 +178,11 @@ fn services(c: &Connection, pin: bool) -> Option<Services> {
             states[key] = json!("not_loaded");
         }
     }
-    Some(Services { states, identities })
+    Some(Services {
+        states,
+        identities,
+        job_pending,
+    })
 }
 
 fn list_units(c: &Connection, names: &[&str]) -> Option<Vec<Unit>> {
@@ -401,6 +408,11 @@ impl Controller {
         v["graphical_sessions"] = json!(open);
         let observed_services = c.as_ref().and_then(|bus| services(bus, curve || audit));
         v["services"] = json!(observed_services.as_ref().map(|s| &s.states));
+        let pending = observed_services.as_ref().map(|s| s.job_pending);
+        v["graphics_service_job_pending"] = json!(pending);
+        if (curve || audit) && pending == Some(true) {
+            return Err(Error::other("graphics service job pending"));
+        }
         let mut session = None;
         if v["services"]["lactd.service"] == "active" {
             session = c.as_ref().and_then(|bus| Session::open(bus, private));
@@ -416,7 +428,7 @@ impl Controller {
         }));
         let eligible = self.eligible_gpu(&v, backend_state);
         let can_probe = enabled && eligible;
-        let can_curve = vf && eligible && v["lact"].is_object();
+        let can_curve = vf && eligible && pending == Some(false) && v["lact"].is_object();
         v["lact_curve_enabled"] = json!(vf);
         v["can_read_curve"] = json!(can_curve);
         v["nvml_enabled"] = json!(enabled);
