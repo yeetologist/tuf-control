@@ -5,7 +5,8 @@
 - Goal: one Rust control center for the ASUS TUF A15 FA507UI (Ryzen 9 8945H) on x86_64 NixOS. TUF Control owns policy; drivers, firmware and retained backends execute it. Never bypass firmware protections or claim support for untested hardware.
 - Start with `git status`, `HANDOFF.md`, `CONTROL_MAP.md`, `README.md`, the relevant crates and `nix/module.nix`. Check the deployed version before attributing live behavior to this checkout. Preserve user changes. Continue independent work if blocked; don't reopen accepted decisions without new evidence.
 - When present, `../tuf-control-sources/` contains read-only upstream references. Its `README.md` records revisions; `audit/` contains observations, not a live inventory. Check each source's license and attribution requirements before reuse. Keep original TUF Control code MIT.
-- Keep changes in this repository unless explicitly asked to modify the host or another project. When asked to commit, use separate Conventional Commits for completed steps. Never force-push or merge automatically.
+- Keep changes in this repository unless explicitly asked to modify the host or another project. Commit each completed small, coherent change promptly with a separate Conventional Commit; do not accumulate unrelated work into one large commit. Never force-push or merge automatically.
+- After pushing a branch, do not wait or poll for GitHub Actions/CI to finish. Report the push and continue with the task; the user will report a CI failure or other problem when one needs attention. Do not repeatedly rerun or investigate CI failures unless the user asks or provides the failure.
 
 ## Choosing work
 
