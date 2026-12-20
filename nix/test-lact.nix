@@ -104,6 +104,9 @@ in {
     assert report['graphics_offsets']['0']['ranges']=='agrees' and report['graphics_offsets']['0']['lact_report']=='agrees',report
     assert report['memory_offsets']['0']['configured']=='differs' and report['memory_offsets']['0']['readback']=='zero_ambiguous',report
     assert report['memory_offsets']['4']['readback']=='unavailable',report
+    assert report['graphics_offsets']['0']['outside_range']==dict(nvml=True,lact=True,config_vs_nvml=None,config_vs_lact=None),report
+    assert report['memory_offsets']['0']['outside_range']==dict(nvml=False,lact=None,config_vs_nvml=True,config_vs_lact=None),report
+    assert all(x is None for x in report['memory_offsets']['4']['outside_range'].values()),report
     assert report['fan_policy']=='policy_only' and report['power_mizer']=='differs' and report['power_limit']=='observed_without_setting',report
     assert report['thermal_target']=='observed_without_setting',report
     assert 'lact_target' not in json.dumps(audit)
@@ -136,17 +139,25 @@ in {
         report=data['vf_curve']['audit']
         assert all(report[key]==expected for key in ['power_limit','power_mizer','thermal_target']),report
         assert not any(report[k] for k in ('writable','exclusive_owner_verified','rollback_verified')),report
-    machine.succeed('rm /run/fixture/lact-case; touch /run/fixture/partial-readback')
+    machine.succeed('rm /run/fixture/lact-case')
+    terminal = "su -s /bin/sh operator -c '${pkgs.util-linux}/bin/script -qec \"tufctl gpu audit\" /dev/null'"
+    output=machine.succeed(terminal)
+    for warning in ['Graphics P0 · Reported offset outside NVML range','Graphics P0 · Reported offset outside LACT range','Graphics P1 · Reported offset outside LACT range','Memory P0 · Configured offset outside NVML range']:
+        assert warning in output,output
+    assert output.count('outside ')==4 and '777' not in output and '888' not in output,output
+    assert 'zero ambiguous' in output and 'Writes blocked' in output,output
+    machine.succeed('touch /run/fixture/partial-readback')
     partial=run('audit')['vf_curve']['audit']
     graphics=partial['graphics_offsets']['0']
     assert all(graphics[k]=='unavailable' for k in ('readback','ranges','lact_report')),graphics
     assert graphics['configured']=='not_configured' and partial['fan_policy']=='unavailable',partial
+    assert graphics['outside_range']==dict(nvml=None,lact=True,config_vs_nvml=None,config_vs_lact=None),graphics
     assert partial['memory_offsets']['0']['readback']=='zero_ambiguous',partial
     assert not any(partial[k] for k in ('writable','exclusive_owner_verified','rollback_verified')),partial
     machine.succeed('rm /run/fixture/partial-readback; systemctl stop nvidia-powerd lactd')
     assert not run()['can_audit']
     machine.fail(op('audit'))
     machine.fail('systemctl is-active lactd')
-    assert accepted()==10
+    assert accepted()==11
   '';
 }
