@@ -76,25 +76,25 @@ fn transition_row(t: &Value) -> Option<String> {
     ))
 }
 
-fn panel_rows(device: &Value) -> Vec<String> {
-    let Some(nodes) = device["edp"].as_array() else {
-        return vec!["Internal panel · DRM evidence unavailable".into()];
+fn connector_rows(ports: &Value, label: &str, kind: &str) -> Vec<String> {
+    let Some(nodes) = ports.as_array() else {
+        return vec![format!("{label} · DRM evidence unavailable")];
     };
     if nodes.is_empty() {
-        return vec!["Internal panel · No eDP connector observed".into()];
+        return vec![format!("{label} · No {kind} connector observed")];
     }
     nodes
         .iter()
-        .map(|panel| {
-            let encoder = match panel["enabled"].as_bool() {
+        .map(|port| {
+            let encoder = match port["enabled"].as_bool() {
                 Some(true) => "enabled",
                 Some(false) => "disabled",
                 None => "unknown",
             };
             format!(
                 "{} · {} · Encoder {encoder} (cached DRM)",
-                text(&panel["connector"]),
-                text(&panel["status"])
+                text(&port["connector"]),
+                text(&port["status"])
             )
         })
         .collect()
@@ -289,7 +289,12 @@ pub fn rows(v: &Value) -> Vec<String> {
             text(&d["driver"]),
             text(&d["runtime"])
         ));
-        rows.extend(panel_rows(d));
+        rows.extend(connector_rows(&d["edp"], "Internal panel", "eDP"));
+        rows.extend(connector_rows(
+            &d["external"],
+            "External displays",
+            "DP or HDMI-A",
+        ));
         let a = &d["amd"];
         if a.is_object() {
             rows.push(format!(

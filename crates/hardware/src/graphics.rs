@@ -128,7 +128,12 @@ pub fn inventory(sys: &Path) -> Result<Value> {
             } else {
                 Value::Null
             };
-        rows.push(json!({"address":d.address,"vendor":d.vendor,"device":d.device,"driver":d.driver,"runtime":d.runtime,"edp":panels::observe(sys,d),"amd":sensors}));
+        let ports = panels::observe(sys, d);
+        rows.push(json!({
+            "address": d.address, "vendor": d.vendor, "device": d.device,
+            "driver": d.driver, "runtime": d.runtime, "amd": sensors,
+            "edp": ports.edp, "external": ports.external
+        }));
     }
     if devices != scan(sys)? {
         return Err(Error::other("GPU inventory changed during observation"));

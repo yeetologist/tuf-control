@@ -280,7 +280,7 @@ in pkgs.testers.runNixOSTest {
   };
   testScript = ''
     import json
-    machine.start()
+    machine.start(${pkgs.lib.optionalString (!trial && !private) "allow_reboot=True"})
     def op(args):
         return "su -s /bin/sh operator -c 'tufctl gpu " + args + " --json'"
     def run(args='status'):
@@ -373,6 +373,7 @@ in pkgs.testers.runNixOSTest {
     machine.succeed('systemctl stop lactd')
     s = run()
     assert s['devices'][1]['amd']['busy_percent'] == 21 and not s['can_probe'], s
+    assert s['devices'][0]['external'] is None
     assert s['devices'][0]['edp'] is None and s['last_transition']['progress']=='cleared_without_target',s
     assert s['services']['supergfxd.service'] == 'active' and s['supergfxd']['reported'] == 'Hybrid', s
     assert s['previews'][1]['action'] == 'Logout' and s['previews'][1]['blockers'], s
@@ -414,6 +415,13 @@ in pkgs.testers.runNixOSTest {
     machine.fail(op('probe'))
     assert accepted()==0
     machine.succeed('rm /run/fixture/hotplug; echo busy >/run/fixture/state')
+    port='/run/fixture/sys/bus/pci/devices/0000:02:00.0/drm/card7/card7-DP-1'
+    machine.succeed(f'mkdir {port}; echo connected >{port}/status; echo enabled >{port}/enabled')
+    assert run()['devices'][0]['external']==[dict(connector='card7-DP-1',status='connected',enabled=True)]
+    assert 'card7-DP-1 · connected · Encoder enabled (cached DRM)' in machine.succeed(terminal)
+    machine.succeed(f'echo disconnected >{port}/status; echo disabled >{port}/enabled')
+    assert 'card7-DP-1 · disconnected · Encoder disabled (cached DRM)' in machine.succeed(terminal)
+    assert accepted()==0
     s = run()
     assert s['supergfxd']['pending'] == 'Integrated' and s['supergfxd']['required'] == 'Logout',s
     machine.fail(op('probe'))
@@ -479,5 +487,25 @@ in pkgs.testers.runNixOSTest {
     assert 'target unavailable (Reboot)' in output and 'Backend action pending' in output,output
     machine.succeed('echo hybrid >/run/fixture/state')
     assert run()['last_transition']['progress'] == 'cleared_without_target'
+    machine.succeed('echo reboot >/run/fixture/state')
+    assert run()['last_transition']==dict(target='AsusMuxDgpu',action='Reboot',progress='pending')
+    boot=machine.succeed('cat /proc/sys/kernel/random/boot_id')
+    machine.reboot()
+    machine.wait_for_unit('tuf-controld.service',timeout=40)
+    machine.wait_until_succeeds(op('status'),timeout=20)
+    assert machine.succeed('cat /proc/sys/kernel/random/boot_id')!=boot
+    assert run()['last_transition'] is None
+    machine.fail('systemctl is-active supergfxd')
+    machine.succeed('systemctl start supergfxd')
+    apu='/run/fixture/sys/bus/pci/devices/0000:03:00.0/drm/card3/card3-DP-1'
+    machine.succeed(f'mkdir -p {apu}; echo connected >{apu}/status; echo enabled >{apu}/enabled')
+    fresh=run()
+    assert fresh['supergfxd']['reported']==fresh['supergfxd']['configured']=='Hybrid'
+    assert fresh['last_transition'] is None and not fresh['can_probe'] and not fresh['writable']
+    assert fresh['devices'][0]['runtime']=='suspended' and fresh['devices'][0]['external'] is None
+    assert fresh['devices'][1]['external']==[dict(connector='card3-DP-1',status='connected',enabled=True)]
+    machine.wait_for_unit('tuf-nvml.socket')
+    assert accepted()==0
+    machine.succeed('test ! -e /run/fixture/unexpected')
   '');
 }

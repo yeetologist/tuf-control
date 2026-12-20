@@ -7,8 +7,15 @@ fn numbered(name: &str, prefix: &str) -> bool {
         .is_some_and(|s| !s.is_empty() && s.len() <= 5 && s.bytes().all(|c| c.is_ascii_digit()))
 }
 
-fn scan(device: &Path) -> Option<Vec<Value>> {
-    let mut panels = Vec::new();
+#[derive(Default)]
+pub(super) struct Connectors {
+    pub(super) edp: Option<Vec<Value>>,
+    pub(super) external: Option<Vec<Value>>,
+}
+
+fn scan(device: &Path) -> Option<Connectors> {
+    let mut edp = Vec::new();
+    let mut external = Vec::new();
     for (i, card) in fs::read_dir(device.join("drm")).ok()?.enumerate() {
         if i >= 16 {
             return None;
@@ -18,15 +25,28 @@ fn scan(device: &Path) -> Option<Vec<Value>> {
         if !numbered(&name, "card") || !card.file_type().ok()?.is_dir() {
             continue;
         }
-        let prefix = format!("{name}-eDP-");
+        let prefix = format!("{name}-");
         for (i, node) in fs::read_dir(card.path()).ok()?.enumerate() {
             if i >= 128 {
                 return None;
             }
             let node = node.ok()?;
             let connector = node.file_name().into_string().ok()?;
-            if !numbered(&connector, &prefix) || !node.file_type().ok()?.is_dir() {
+            let Some(port) = connector.strip_prefix(&prefix) else {
                 continue;
+            };
+            let (outputs, limit) = if numbered(port, "eDP-") {
+                (&mut edp, 8)
+            } else if numbered(port, "DP-") || numbered(port, "HDMI-A-") {
+                (&mut external, 32)
+            } else {
+                continue;
+            };
+            if !node.file_type().ok()?.is_dir() {
+                continue;
+            }
+            if outputs.len() >= limit {
+                return None;
             }
             let dir = node.path();
             let status = attribute(&dir.join("status"))
@@ -36,21 +56,32 @@ fn scan(device: &Path) -> Option<Vec<Value>> {
                 Some("disabled") => Some(false),
                 _ => None,
             };
-            panels.push(json!({"connector":connector,"status":status,"enabled":enabled}));
-            if panels.len() > 8 {
-                return None;
-            }
+            outputs.push(json!({"connector":connector,"status":status,"enabled":enabled}));
         }
     }
-    panels.sort_by(|a, b| a["connector"].as_str().cmp(&b["connector"].as_str()));
-    Some(panels)
+    for outputs in [&mut edp, &mut external] {
+        outputs.sort_by(|a, b| a["connector"].as_str().cmp(&b["connector"].as_str()));
+    }
+    Some(Connectors {
+        edp: Some(edp),
+        external: Some(external),
+    })
 }
 
-pub(super) fn observe(sys: &Path, gpu: &Adapter) -> Option<Vec<Value>> {
+pub(super) fn observe(sys: &Path, gpu: &Adapter) -> Connectors {
     if gpu.runtime != "active" || !matches!(gpu.driver.as_deref(), Some("nvidia" | "amdgpu")) {
-        return None;
+        return Connectors::default();
     }
     let device = sys.join("bus/pci/devices").join(&gpu.address);
-    let panels = scan(&device)?;
-    (scan(&device)? == panels).then_some(panels)
+    let Some(mut first) = scan(&device) else {
+        return Connectors::default();
+    };
+    let second = scan(&device).unwrap_or_default();
+    if first.edp != second.edp {
+        first.edp = None;
+    }
+    if first.external != second.external {
+        first.external = None;
+    }
+    first
 }

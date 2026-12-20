@@ -92,6 +92,56 @@ fn panel_evidence_is_local_cached_and_not_a_mode_verdict() -> Result<()> {
 }
 
 #[test]
+fn external_connectors_follow_the_active_adapter_without_replacing_edp() -> Result<()> {
+    let f = Fixture::new("external")?;
+    let gpu = f.add("0000:01:00.0", "10de", "2860", "nvidia")?;
+    let card = gpu.join("drm/card7");
+    let dp = card.join("card7-DP-1");
+    fs::create_dir_all(&dp)?;
+    fs::write(dp.join("status"), "connected")?;
+    fs::write(dp.join("enabled"), "enabled")?;
+    let hdmi = card.join("card7-HDMI-A-2");
+    fs::create_dir(&hdmi)?;
+    fs::write(hdmi.join("status"), "disconnected")?;
+    fs::write(hdmi.join("enabled"), "disabled")?;
+    for name in [
+        "card8-DP-1",
+        "card7-DP-",
+        "card7-HDMI-A-x",
+        "card7-DP-1-extra",
+    ] {
+        fs::create_dir(card.join(name))?;
+    }
+    std::os::unix::fs::symlink(&dp, card.join("card7-DP-2"))?;
+    let apu = f.add("0000:66:00.0", "1002", "1900", "amdgpu")?;
+    fs::create_dir_all(apu.join("drm/card1/card1-eDP-1"))?;
+    let before = inventory(&f.0)?;
+    let devices = &before["devices"];
+    assert_eq!(
+        devices[0]["external"],
+        json!([
+            {"connector":"card7-DP-1","status":"connected","enabled":true},
+            {"connector":"card7-HDMI-A-2","status":"disconnected","enabled":false}
+        ])
+    );
+    assert_eq!(devices[0]["edp"], json!([]));
+    assert_eq!(devices[1]["external"], json!([]));
+    assert_eq!(devices[1]["edp"][0]["connector"], "card1-eDP-1");
+    fs::remove_file(dp.join("status"))?;
+    fs::write(dp.join("enabled"), "bad")?;
+    assert_eq!(
+        inventory(&f.0)?["devices"][0]["external"][0],
+        json!({"connector":"card7-DP-1","status":null,"enabled":null})
+    );
+    fs::write(gpu.join("power/runtime_status"), "suspended")?;
+    assert_eq!(
+        inventory(&f.0)?["devices"][0].get("external"),
+        Some(&Value::Null)
+    );
+    Ok(())
+}
+
+#[test]
 fn lact_id_requires_one_active_adapter_and_complete_subsystem() -> Result<()> {
     let f = Fixture::new("lact")?;
     let p = f.add("0000:0b:00.0", "10de", "2860", "nvidia")?;
