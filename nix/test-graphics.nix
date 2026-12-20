@@ -126,12 +126,13 @@ let
       *gpu=&device;
       return 0;
     }
+    extern int access(const char *, int);
     int nvmlDeviceGetPciInfo_v3(void *d, Pci *p) {
-      *p=(Pci){.id=0x286010de,.bus=2,.addr="00000000:02:00.0"};
+      *p=(Pci){.id=0x286010de,.sub=0xabcd1043,.bus=2,.addr="00000000:02:00.0"};
+      ${pkgs.lib.optionalString private audit.pci}
       return 0;
     }
     int nvmlDeviceGetPerformanceState(void *d, unsigned *v) { *v=4; return 0; }
-    extern int access(const char *, int);
     ${pkgs.lib.optionalString private audit.driver}
     int loaded(void) { return !access("/run/fixture/load",0) && !access("/run/fixture/active",0); }
     int nvmlDeviceGetPowerUsage(void *d, unsigned *v) { *v=loaded()?85000:12340; return 0; }

@@ -19,6 +19,11 @@ in {
     ExecStart=${python}/bin/python ${profiles}
     EOF
   '';
+  pci = ''
+    static int queried;
+    if (!access("/run/fixture/wrong-subsystem",0)) p->sub=0xabcd1044;
+    if (!access("/run/fixture/changed-subsystem",0) && queried++) p->sub=0xabce1043;
+  '';
   driver = ''
     int nvmlDeviceGetSupportedPerformanceStates(void *d, unsigned *v, unsigned bytes) {
       if (bytes < 12) return 2;
@@ -87,6 +92,11 @@ in {
     assert report['memory_offsets']['4']['readback']=='unavailable',report
     assert report['fan_policy']=='policy_only' and report['power_mizer']=='differs' and report['power_limit']=='observed_without_setting',report
     assert report['thermal_target']=='observed_without_setting',report
+    assert 'lact_target' not in json.dumps(audit)
+    for fault in ['wrong-subsystem','changed-subsystem']:
+        machine.succeed('touch /run/fixture/'+fault)
+        machine.fail(op('audit'))
+        machine.succeed('rm /run/fixture/'+fault)
     machine.succeed('touch /run/fixture/drift')
     machine.fail(op('audit'))
     machine.succeed('rm /run/fixture/drift; echo config >/run/fixture/lact-case')
@@ -94,11 +104,11 @@ in {
     machine.succeed('echo clock-drift >/run/fixture/lact-case')
     machine.fail(op('audit'))
     machine.succeed('rm /run/fixture/lact-case; flock -n /run/tuf-control.lock true; test ! -e /run/fixture/unexpected')
-    assert accepted()==4
+    assert accepted()==6
     machine.succeed('systemctl stop lactd')
     assert not run()['can_audit']
     machine.fail(op('audit'))
     machine.fail('systemctl is-active lactd')
-    assert accepted()==4
+    assert accepted()==6
   '';
 }

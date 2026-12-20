@@ -18,6 +18,15 @@ fn matches_pci(address: &str, bus_id: &str, id: u32) -> bool {
                 .strip_prefix("0000")
                 .is_some_and(|s| s.eq_ignore_ascii_case(address)))
 }
+fn matches_subsystem(address: &str, subsystem: Option<u32>, target: &str) -> bool {
+    let Some(sub) = subsystem else { return false };
+    let vendor = sub & 0xffff;
+    let device = sub >> 16;
+    !matches!(vendor, 0 | 0xffff)
+        && !matches!(device, 0 | 0xffff)
+        && format!("10DE:2860-{vendor:04X}:{device:04X}-{address}") == target
+}
+
 fn offsets(d: &nvml_wrapper::Device<'_>) -> Option<Value> {
     let mut states = d.supported_performance_states().ok()?;
     states.sort_by_key(nvml_wrapper::enum_wrappers::device::PerformanceState::as_c);
@@ -63,7 +72,7 @@ fn settings(d: &nvml_wrapper::Device<'_>) -> Value {
     })
 }
 
-fn collect(address: &str, audit: bool) -> Result<Value> {
+fn collect(address: &str, target: Option<&str>) -> Result<Value> {
     let lib = Nvml::builder()
         .lib_path("/run/opengl-driver/lib/libnvidia-ml.so.1".as_ref())
         .init()
@@ -75,17 +84,19 @@ fn collect(address: &str, audit: bool) -> Result<Value> {
     if !matches_pci(address, &pci.bus_id, pci.pci_device_id) {
         return Err(Error::other("NVML identity mismatch"));
     }
-    if audit {
+    if let Some(target) = target {
+        if !matches_subsystem(address, pci.pci_sub_system_id, target) {
+            return Err(Error::other("NVML subsystem does not match LACT target"));
+        }
         let first = settings(&d);
         let second = settings(&d);
         let after = d.pci_info().map_err(Error::other)?;
-        if pci.bus_id != after.bus_id || pci.pci_device_id != after.pci_device_id || first != second
-        {
+        if pci != after || first != second {
             return Err(Error::other(
                 "NVIDIA settings or identity changed during audit",
             ));
         }
-        return Ok(json!({"address":address,"settings":first}));
+        return Ok(json!({"address":address,"lact_target":target,"settings":first}));
     }
     let memory = d
         .memory_info()
@@ -159,7 +170,36 @@ fn inspect(expected: &str, audit: bool) -> Result<Value> {
     {
         return Err(Error::other("unsupported platform"));
     }
-    checked(sys, expected, |address| collect(address, audit))
+    if !audit {
+        return checked(sys, expected, |address| collect(address, None));
+    }
+    let identity = super::lact_identity(sys)?;
+    let data = checked(sys, expected, |address| collect(address, Some(&identity.0)))?;
+    if super::lact_identity(sys)? != identity {
+        return Err(Error::other("NVIDIA subsystem changed during audit"));
+    }
+    Ok(data)
+}
+
+#[test]
+fn audit_binds_both_subsystem_halves_and_slot() {
+    let address = "0000:0b:00.0";
+    let target = "10DE:2860-1043:ABCD-0000:0b:00.0";
+    assert!(matches_subsystem(address, Some(0xabcd_1043), target));
+    for sub in [
+        None,
+        Some(0),
+        Some(0xabce_1043),
+        Some(0xabcd_1044),
+        Some(0x1043_abcd),
+    ] {
+        assert!(!matches_subsystem(address, sub, target));
+    }
+    assert!(!matches_subsystem(
+        "0000:0c:00.0",
+        Some(0xabcd_1043),
+        target
+    ));
 }
 
 #[test]

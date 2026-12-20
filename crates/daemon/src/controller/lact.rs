@@ -245,6 +245,9 @@ impl Session {
                 return Err(Error::other("private LACT session required"));
             }
             let data = super::graphics::audit_sample(path, address)?;
+            if data["lact_target"] != identity.0 {
+                return Err(Error::other("NVML audit target differs from LACT"));
+            }
             stable(socket)?;
             if ask::<Value>(socket, &request)?["table"] != clocks["table"] {
                 return Err(Error::other("LACT clocks changed during audit"));
