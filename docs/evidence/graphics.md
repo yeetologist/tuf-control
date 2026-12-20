@@ -551,6 +551,12 @@ The synthetic driver returned `00000000:02:00.0` but set the numeric domain to 1
 
 `nix/test-lact.nix` changes domain, bus and slot independently, keeping the text address and device ID fixed. Both `gpu probe` and `gpu audit` reject all three. Changing just the subsystem on the second PCI query also invalidates a probe. Both paths work again on consistent synthetic data. The Dynamic Boost and render VMs exercised the same helper. These changes do not add NVML calls, change telemetry thresholds, authenticate a physical board or establish tuning safety.
 
+### LACT reply and profile object checks
+
+LACT 0.10.1 `lact-schema/src/response.rs::Response` serializes an object with `status` and `data`. `ProfilesInfo` in `lact-schema/src/lib.rs` uses named fields. Socket-pair regressions showed that the controller also accepted `["ok", {"version":"0.10.1"}]` and a positional profile array. `controller::lact::Object` now passes only maps to the typed reply and profile decoders, preserving profile order and duplicate-key detection. Unknown envelope fields, including an `error` alongside `status: ok`, are rejected. This does not require every `data` payload to be an object: a null GPU configuration still records absence.
+
+In the private audit VM, positional profile metadata disabled both inspection actions before `system_info`. Positional and mixed success/error `system_info` replies stopped both actions before clock requests or NVML helper connections. Errors did not expose the private fixture value, the lock was released and eligibility returned after cleanup. These are synthetic transport checks, not a live LACT compatibility or recovery test.
+
 ### Baseline and offset validation
 
 The example at index 0 reports 1480 MHz with a 1425 MHz base and a +60 MHz offset. The configured +60 MHz matches the reported offset, but the frequency difference is only 55 MHz. Previously `gpu review` showed no warning until an edit. Both clients now show `base_discrepancy` before editing, retain it across edits and undo, and display the reported offset separately. A zero base gives `missing_base` rather than a computed discrepancy. No offset is inferred or rewritten.
