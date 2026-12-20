@@ -180,6 +180,14 @@ The test clicks **Preview trial**, checks there is still no journal, then clicks
 
 This covers the packaged GPUI → controller → synthetic powerd path, not a physical click, real NVML, a desktop layout at native scale or a stress trial. The previously observed active stock service and distinct running/booted systems require their own authorized handoff before any physical test.
 
+### Revert priority during a dashboard refresh
+
+A passive poll used the same busy flag as an action. The packaged guest reproduced a lost **Revert now** click by withholding only the session agent's `status` response after a trial started. The independent journal still showed `running` six seconds after the click. Handling the click alone was insufficient: GPUI 0.2.2 `LinuxDispatcher::new` sizes the worker pool from available parallelism. On the one-CPU guest a blocking session read occupied the only background worker until its five-second timeout.
+
+For Q204, `gui/src/status.rs::Panel::work` runs passive status reads on the existing `blocking` pool and retains their GPUI task. `powerd.rs::revert_button` allows `Panel::send` to check the running trial ID even during a refresh. Only a permitted `PowerdRevert` may supersede that passive task. Dropping the task cancels delivery of the outdated snapshot, not necessarily the socket read. No active operation is cancelled or started in parallel with another write. The controller still enforces trial identity, the writer lock, service identity and baseline checks. No new retries, shorter timeouts or changes to automatic expiry.
+
+`nix/test-powerd-gui.nix` holds the old session reply, clicks once, requires the matching restored journal and answers the post-revert refresh first. The old reply is delivered last. The test checks that the dashboard does not show the running trial again. This is a synthetic session on an isolated guest, not a physical driver or desktop result.
+
 ## Managed deployment handoff rehearsal — 2026-12-20
 
 **Build and VM only.** Passive checks found the temporary M5 controller still running, generation 65 still the boot default, and `nvidia-powerd.service` **enabled but inactive**. The machine's booted generation is not the M5 return point. The installed stock unit is wanted by `multi-user.target`. Nixpkgs `switch-to-configuration-ng/src/main.rs` queues active targets again, even when they are omitted from the displayed start list. A successful dry activation is not evidence that the original runtime state will survive rollback.

@@ -212,7 +212,7 @@ tufctl gpu powerd trial --apply             # supervised, temporary service only
 tufctl gpu powerd revert TRIAL_ID
 ```
 
-In GPUI use **Dynamic Boost → Preview trial → Confirm 15 s trial** and **Revert now**. Confirmation probes NVML, may raise GPU power, and starts a time-limited instance of NVIDIA's daemon only after checking the baseline. No benchmark, manual cap, CPU policy, MUX or LACT operation. The trial ends automatically; check `journal.stage` and `restoration_verified`, not just the countdown. If a reply is lost, inspect status instead of resending.
+In GPUI use **Dynamic Boost → Preview trial → Confirm 15 s trial** and **Revert now**. Confirmation probes NVML, may raise GPU power, and starts a time-limited instance of NVIDIA's daemon only after checking the baseline. No benchmark, manual cap, CPU policy, MUX or LACT operation. A matching [Revert now request](docs/evidence/graphics.md#revert-priority-during-a-dashboard-refresh) takes priority over a passive dashboard refresh. The trial ends automatically; check `journal.stage` and `restoration_verified`, not just the countdown. If a reply is lost, inspect status instead of resending.
 
 A [pending systemd job](docs/evidence/graphics.md#queued-writers-during-dynamic-boost-trials) on a tracked service can block a trial or end it early, even when that service still shows `inactive`. The controller does not cancel the other job. Recheck ownership before starting a new trial.
 
