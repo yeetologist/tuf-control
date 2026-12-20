@@ -67,6 +67,10 @@ in {
     machine.fail(op('audit'))
     machine.succeed('rm '+extra+'; systemctl daemon-reload')
     assert run()['can_audit'] and accepted()==0
+    for fault in ['bad-state','null-offset','partial-p0']:
+        machine.succeed('echo '+fault+' >/run/fixture/lact-case')
+        assert 'invalid LACT P-state offsets' in machine.fail(op('audit')+' 2>&1')
+        assert accepted()==0
     for fault in ['profile','priority','rule','hook','sleep','permissions']:
         machine.succeed('echo '+fault+' >/run/fixture/lact-case')
         machine.fail(op('audit'))

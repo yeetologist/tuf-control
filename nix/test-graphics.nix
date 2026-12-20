@@ -48,6 +48,8 @@ let
                     if sampled and fault=='restart-writer':
                         import subprocess
                         subprocess.run(['${pkgs.systemd}/bin/systemctl','restart','nvidia-powerd.service'],check=True)
+                    if fault=='bad-state': info['mem_clock_offsets']['16']=0
+                    if fault=='null-offset': info['mem_clock_offsets']['0']=None
                     if fault=='absent': info=None
                     if fault=='default': info=dict(fan_control_enabled=False)
                     if fault=='materialized': info=dict(fan_control_enabled=False) if sampled else None
@@ -69,6 +71,7 @@ let
                     if fault=='sleep': Path('/run/fixture/sys/bus/pci/devices/0000:02:00.0/power/runtime_status').write_text('suspended')
                     offsets={'1':dict(min=-500,max=500,current=888)}
                     if fault!='missing-p0': offsets['0']=dict(min=-10,max=65,current=777)
+                    if fault=='partial-p0': del offsets['0']['current']
                     info = dict(table=dict(type='nvidia',value=dict(gpu_vf_curve=points,gpu_offsets=offsets)))
                 else:
                     Path('/run/fixture/unexpected').touch()
@@ -273,8 +276,9 @@ in pkgs.testers.runNixOSTest {
         assert sample['config_present']==(fault=='default') and not sample['writable'],sample
         assert ('no_gpu_config' in sample['evidence']['exposures'])==(fault=='absent'),sample
         assert all(r['configured'] is None for r in sample['points']),sample
-    machine.succeed('echo missing-p0 >/run/fixture/lact-case')
-    assert run('curve')['vf_curve']['evidence']['graphics_p0'] is None
+    for fault in ['missing-p0','partial-p0']:
+        machine.succeed('echo '+fault+' >/run/fixture/lact-case')
+        assert run('curve')['vf_curve']['evidence']['graphics_p0'] is None
     machine.succeed('rm /run/fixture/lact-case')
     data=run('curve')
     assert data['vf_curve']['writable'] is False and data['writable'] is False,data

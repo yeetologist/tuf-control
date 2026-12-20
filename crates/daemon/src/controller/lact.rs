@@ -91,13 +91,50 @@ impl From<LactPoint> for tuf_core::vf::Point {
     }
 }
 
-fn p0(table: &Value) -> Option<Limits> {
-    let offsets = table["gpu_offsets"].as_object()?.get("0")?;
+fn offset_range(offsets: &Value) -> Option<Limits> {
+    if offsets.as_object()?.len() != 3 {
+        return None;
+    }
+    i32::try_from(offsets.get("current")?.as_i64()?).ok()?;
     let limits = Limits {
         min_mhz: i32::try_from(offsets.get("min")?.as_i64()?).ok()?,
         max_mhz: i32::try_from(offsets.get("max")?.as_i64()?).ok()?,
     };
     limits.valid().then_some(limits)
+}
+
+fn p0(table: &Value) -> Option<Limits> {
+    offset_range(table["gpu_offsets"].as_object()?.get("0")?)
+}
+
+fn valid_offsets(config: &Value, table: &Value) -> bool {
+    for (map, reported) in [
+        (config.get("gpu_clock_offsets"), false),
+        (config.get("mem_clock_offsets"), false),
+        (table.get("gpu_offsets"), true),
+        (table.get("mem_offsets"), true),
+    ] {
+        let Some(map) = map else { continue };
+        let Some(states) = map.as_object() else {
+            return false;
+        };
+        for (key, value) in states {
+            if !key
+                .parse::<u8>()
+                .is_ok_and(|n| n < 16 && n.to_string() == *key)
+            {
+                return false;
+            }
+            if reported {
+                if offset_range(value).is_none() {
+                    return false;
+                }
+            } else if value.as_i64().is_none_or(|v| i32::try_from(v).is_err()) {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 fn evidence(config: &Value, table: &Value, profiles: &Value, services: &Value) -> Evidence {
@@ -241,6 +278,9 @@ impl Session {
             if !self.endpoint.private {
                 return Err(Error::other("private LACT session required"));
             }
+            if !valid_offsets(&before, table) {
+                return Err(Error::other("invalid LACT P-state offsets"));
+            }
             let data = super::graphics::audit_sample(path, address)?;
             if data["lact_target"] != identity.0 {
                 return Err(Error::other("NVML audit target differs from LACT"));
@@ -346,10 +386,12 @@ fn evidence_only_reports_p0_bounds_and_redacted_preservation_domains() {
     for invalid in [
         Value::Null,
         json!({"min":0}),
-        json!({"min":4,"max":3}),
-        json!({"min":0,"max":i32::MAX}),
-        json!({"min":-100,"max":i64::from(i32::MAX) + 1}),
-        json!({"min":i64::from(i32::MIN) - 1,"max":100}),
+        json!({"min":-10,"max":65}),
+        json!({"min":-10,"max":65,"current":null}),
+        json!({"min":4,"max":3,"current":0}),
+        json!({"min":0,"max":i32::MAX,"current":0}),
+        json!({"min":-100,"max":i64::from(i32::MAX) + 1,"current":0}),
+        json!({"min":i64::from(i32::MIN) - 1,"max":100,"current":0}),
     ] {
         table["gpu_offsets"]["0"] = invalid;
         assert_eq!(p0(&table), None);
@@ -359,4 +401,36 @@ fn evidence_only_reports_p0_bounds_and_redacted_preservation_domains() {
             .exposures
             .contains(&Exposure::NoGpuConfig)
     );
+}
+
+#[test]
+fn audit_never_discards_invalid_offset_entries_as_absent() {
+    let setting = json!({"gpu_clock_offsets":{"0":0,"15":-10}});
+    let table = json!({"gpu_offsets":{"0":{"min":-10,"max":65,"current":777}}});
+    assert!(valid_offsets(&Value::Null, &json!({})));
+    assert!(valid_offsets(&setting, &table));
+    for bad in [
+        Value::Null,
+        json!([]),
+        json!({"00":0}),
+        json!({"16":1}),
+        json!({"0":null}),
+        json!({"1":"0"}),
+        json!({"15":u32::MAX}),
+    ] {
+        for key in ["gpu_clock_offsets", "mem_clock_offsets"] {
+            assert!(!valid_offsets(&json!({key:bad}), &table), "{bad}");
+        }
+    }
+    for bad in [
+        Value::Null,
+        json!([]),
+        json!({"0":null}),
+        json!({"0":{"min":-10,"max":65}}),
+        json!({"16":table["gpu_offsets"]["0"]}),
+    ] {
+        for key in ["gpu_offsets", "mem_offsets"] {
+            assert!(!valid_offsets(&setting, &json!({key:bad})), "{bad}");
+        }
+    }
 }
