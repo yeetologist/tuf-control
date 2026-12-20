@@ -475,6 +475,22 @@ For the private audit, `controller::lact::valid_offsets` validates present graph
 
 The local graphics VM compared the untouched and edited baseline, exercised GPUI via software rendering and finished in 21.62 s. The private audit VM verified the three malformed-map refusals with zero helper connections and finished in 14.16 s. The packaged CLI passed 2,040 synthetic point checks over eight ranges, v1/v2 round trips, seven malformed evidence cases, three action refusals and terminal rendering. These tests do not exercise real LACT or the NVIDIA driver.
 
+### Ambiguous JSON and invalid audit settings
+
+A draft with both `"writable": true` and `"writable": false` used to pass if the last value was false. The same problem hid a conflicting nested `offset_mhz` when one spelling used a JSON escape. `tuf_protocol::curve::UniqueValue` now checks decoded keys within each object before constructing a JSON value. `gpu draft`, `gpu review` and `--vf-draft` reject both files. Reusing the same field in separate points remains valid, and the v1/v2 formats are unchanged.
+
+The controller uses the same reader for LACT system information, GPU configuration, clock tables and nested profile rules and hooks. The profile maps retain their separate ordering checks. Both graphics VMs inject duplicate memory offsets, point offsets and hook commands. The private audit rejects these replies before opening the NVML helper and does not echo private fields.
+
+`vf::audit::coverage` compares the power cap, PowerMizer mode and acoustic temperature target separately. LACT 0.10.1 `GpuConfig` omits absent settings and empty `NvidiaThermalOptions`. A present null thermal object is therefore **not** an absent target. With a usable NVML observation the audit distinguishes:
+
+- `observed_without_setting`: LACT omitted the setting.
+- `invalid_setting`: the thermal object lacks an unsigned 32-bit target, the mode is unrecognized, or the cap is not numeric or falls outside 1 to 4,294,967,295 mW after conversion from watts.
+- `agrees` or `differs`: the configured value can be compared to the observation. The comparison uses the configured target, not a prediction of driver clamping.
+
+Missing or invalid direct observations give `unavailable`, even when the LACT field is malformed. These classifications do not establish hardware safety, ownership or rollback. None of the raw settings are included in the comparison labels.
+
+The graphics VM ran the three packaged commands against both conflicting drafts as an unprivileged operator, checked for nonzero exits, empty stdout and unchanged input, then exercised the valid editor under Xvfb (22.80 s for the suite). The private audit VM checked malformed settings and a matching 95 W, Adaptive, 85 °C fixture (16.43 s). Both cases kept writes, ownership and rollback verification false. These were synthetic readings only.
+
 ### Exclusive session and recovery requirements (design only)
 
 The inspection compares observations, not an atomic generation. A change followed by a return to the same values between observations can be missed. LACT 0.10.1 has no suitable lease. In `handler.rs`, `hold_profile` changes automatic switching, selects a profile and stacks holds. Disconnect can trigger `release_profile`, reselect another profile or restore and save the snapshot. Neither operation excludes other writers. `edit_gpu_config` uses `unwrap_or_default` for an absent entry; `wait_config_confirm` reopens the **then-current** GPU map and inserts the saved object on timeout or revert. Even a successful revert can therefore populate a different profile or create an entry that was previously absent. Do not use holds or shared confirmation as a substitute for a transaction.
