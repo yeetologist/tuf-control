@@ -172,6 +172,19 @@ fn audit_rows(v: &Value) -> Vec<String> {
                     label(&state["lact_report"]),
                     label(&state["ranges"])
                 ));
+                for (source, current, configured) in [
+                    ("NVML", "nvml", "config_vs_nvml"),
+                    ("LACT", "lact", "config_vs_lact"),
+                ] {
+                    let outside = &state["outside_range"];
+                    let values = match (outside[current] == true, outside[configured] == true) {
+                        (true, true) => "Reported and configured offsets",
+                        (true, false) => "Reported offset",
+                        (false, true) => "Configured offset",
+                        (false, false) => continue,
+                    };
+                    rows.push(format!("{domain} P{id} · {values} outside {source} range"));
+                }
             }
         } else {
             rows.push(format!("{domain} offset readback unavailable"));
@@ -401,4 +414,25 @@ fn probe_distinguishes_clock_event_failures_from_slowdown() {
     sample["nvml"] = json!({"hardware_or_thermal_slowdown":false,"throttle_reasons":"GPU_IDLE"});
     assert!(output(&sample).contains("NVML clock events unavailable"));
     assert!(!output(&json!({})).contains("Clock limits:"));
+}
+
+#[test]
+fn audit_shows_only_confirmed_offset_range_warnings() {
+    let sample = serde_json::json!({"vf_curve":{"audit":{"memory_offsets":{
+        "0":{"outside_range":{"nvml":true,"lact":false,"config_vs_nvml":true,"config_vs_lact":true}},
+        "1":{"outside_range":{"nvml":null,"lact":true}},
+        "2":{"readback":"zero_ambiguous"}
+    }}}});
+    let warnings: Vec<_> = rows(&sample)
+        .into_iter()
+        .filter(|row| row.contains("outside"))
+        .collect();
+    assert_eq!(
+        warnings,
+        [
+            "Memory P0 · Reported and configured offsets outside NVML range",
+            "Memory P0 · Configured offset outside LACT range",
+            "Memory P1 · Reported offset outside LACT range",
+        ]
+    );
 }

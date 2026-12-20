@@ -11,6 +11,10 @@ struct Offset {
 }
 
 impl Offset {
+    fn outside(self, value: i32) -> bool {
+        !(self.range.0..=self.range.1).contains(&value)
+    }
+
     fn parse(value: &Value) -> Option<Self> {
         let current = signed(&value["current"])?;
         let min = signed(&value["min"])?;
@@ -48,6 +52,7 @@ fn offsets(config: &Value, table: &Value, direct: &Value, memory: bool) -> Value
         }
         let observed = Offset::parse(nvml);
         let reported = Offset::parse(lact);
+        let configured = signed(setting);
         let actual = observed.map(|sample| sample.current);
         let limits = match observed.zip(reported) {
             None => "unavailable",
@@ -55,7 +60,13 @@ fn offsets(config: &Value, table: &Value, direct: &Value, memory: bool) -> Value
             Some(_) => "differs",
         };
         states[&id] = json!({
-            "configured":compare(signed(setting),actual),
+            "configured":compare(configured,actual),
+            "outside_range":{
+                "nvml":observed.map(|sample| sample.outside(sample.current)),
+                "lact":reported.map(|sample| sample.outside(sample.current)),
+                "config_vs_nvml":observed.zip(configured).map(|(sample,value)| sample.outside(value)),
+                "config_vs_lact":reported.zip(configured).map(|(sample,value)| sample.outside(value)),
+            },
             "lact_report":reported.map_or("unavailable",|sample| compare(Some(sample.current),actual)),
             "ranges":limits,
             "readback":match actual {None=>"unavailable",Some(0)=>"zero_ambiguous",Some(_)=>"nonzero"},
@@ -158,7 +169,8 @@ fn cached_lact_offsets_and_missing_config_are_not_recovery_proof() {
     let result = coverage(&config, &table, &nvml);
     assert_eq!(
         result["memory_offsets"]["0"],
-        json!({"configured":"differs","lact_report":"differs","ranges":"agrees","readback":"zero_ambiguous"})
+        json!({"configured":"differs","lact_report":"differs","ranges":"agrees","readback":"zero_ambiguous",
+            "outside_range":{"nvml":false,"lact":false,"config_vs_nvml":false,"config_vs_lact":false}})
     );
     assert_eq!(result["graphics_offsets"]["0"]["readback"], "unavailable");
     assert_eq!(result["power_mizer"], "agrees");
@@ -269,4 +281,51 @@ fn fan_policy_coverage_requires_a_complete_recognized_list() {
         let report = coverage(&Value::Null, &Value::Null, &direct);
         assert_eq!(report["fan_policy"], expected, "{fans}");
     }
+}
+
+#[test]
+fn matching_offsets_can_exceed_both_reported_ranges() {
+    let sample = json!({"current":777,"min":-10,"max":65});
+    let direct = json!({"offsets":{"0":{"graphics":sample}}});
+    let table = json!({"gpu_offsets":{"0":sample}});
+    let config = json!({"gpu_clock_offsets":{"0":777}});
+    let report = coverage(&config, &table, &direct);
+    let state = &report["graphics_offsets"]["0"];
+    for field in ["configured", "lact_report", "ranges"] {
+        assert_eq!(state[field], "agrees");
+    }
+    assert_eq!(
+        state["outside_range"],
+        json!({"nvml":true,"lact":true,"config_vs_nvml":true,"config_vs_lact":true})
+    );
+    assert!(!report.to_string().contains("777"));
+}
+
+#[test]
+fn range_checks_use_each_sources_bounds_without_filling_missing_data() {
+    let config = json!({"mem_clock_offsets":{"0":-10,"1":-11,"2":65}});
+    let table = json!({"mem_offsets":{
+        "0":{"current":-11,"min":-10,"max":65},
+        "1":{"current":65,"min":-10,"max":65}
+    }});
+    let direct = json!({"offsets":{
+        "0":{"memory":{"current":0,"min":0,"max":100}},
+        "2":{"memory":{"current":-10,"min":-10,"max":65}}
+    }});
+    let report = coverage(&config, &table, &direct);
+    let states = &report["memory_offsets"];
+    assert_eq!(states["0"]["readback"], "zero_ambiguous");
+    assert_eq!(states["0"]["ranges"], "differs");
+    assert_eq!(
+        states["0"]["outside_range"],
+        json!({"nvml":false,"lact":true,"config_vs_nvml":true,"config_vs_lact":false})
+    );
+    assert_eq!(
+        states["1"]["outside_range"],
+        json!({"nvml":null,"lact":false,"config_vs_nvml":null,"config_vs_lact":true})
+    );
+    assert_eq!(
+        states["2"]["outside_range"],
+        json!({"nvml":false,"lact":null,"config_vs_nvml":false,"config_vs_lact":null})
+    );
 }
