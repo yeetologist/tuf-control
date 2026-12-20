@@ -7,14 +7,17 @@ in {
     services.supergfxd.enable = lib.mkForce false;
     services.asusd.enable = lib.mkForce false;
     services.lact.enable = lib.mkForce false;
-    systemd.services = lib.mkIf (!config.isSpecialisation) (lib.genAttrs [ "asusd" "asus-shutdown" "lactd" ] (_: {
+    specialisation.current-legacy.configuration = lib.mkIf (!config.isSpecialisation) {
+      environment.etc."tuf-fixture-current".text = "legacy-running";
+    };
+    systemd.services = lib.mkIf (config.services.tuf-control.mode == "legacy") (lib.genAttrs [ "asusd" "asus-shutdown" "lactd" ] (_: {
       wantedBy = [ "multi-user.target" ];
       serviceConfig = { Type = "oneshot"; ExecStart = "${pkgs.coreutils}/bin/touch /run/fixture/unexpected"; };
     }));
   };
   enter = ''
-    original='/run/booted-system'
-    candidate=original+'/specialisation/tuf-managed'
+    booted=machine.succeed('realpath /run/booted-system').strip()
+    candidate=booted+'/specialisation/tuf-managed'
     guard='/run/systemd/system/nvidia-powerd.service.d/90-tuf-handoff.conf'
     legacy='/var/lib/tuf-control'
     def prop(unit,key):
@@ -60,6 +63,10 @@ in {
         machine.fail(op('render'))
     machine.wait_for_unit('multi-user.target')
     machine.wait_for_unit('nvidia-powerd.service')
+    change(booted+'/specialisation/current-legacy')
+    original=machine.succeed('realpath /run/current-system').strip()
+    assert original!=booted
+    machine.succeed('test -e /etc/tuf-fixture-current')
     gfx=prop('supergfxd','InvocationID')
     initial_stock=active_stock()
     legacy_ready('active')
@@ -77,6 +84,7 @@ in {
     assert prop('nvidia-powerd','ConditionResult')=='no' and starts()==1
     clean()
     change(candidate)
+    machine.succeed('test ! -e /etc/tuf-fixture-current')
     machine.wait_for_unit('tuf-controld.service')
     machine.wait_until_succeeds(op('status'),timeout=15)
     assert prop('tuf-controld.socket','LoadState')=='masked'
@@ -103,6 +111,8 @@ in {
     clean()
     machine.succeed('sha256sum /var/lib/tuf-control-central/powerd.json >>/run/baseline')
     change(original)
+    machine.succeed('test -e /etc/tuf-fixture-current')
+    assert machine.succeed('realpath /run/booted-system').strip()==booted
     legacy_ready()
     assert prop('nvidia-powerd','ConditionResult')=='no'
     assert starts()==2

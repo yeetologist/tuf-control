@@ -192,13 +192,18 @@ let
   bindings = [ "/run/fixture/sys/bus/pci/devices:/sys/bus/pci/devices" "/run/fixture/sys/class/dmi/id:/sys/class/dmi/id" "/run/fixture/cpuinfo:/proc/cpuinfo" ];
 in pkgs.testers.runNixOSTest {
   name = if private then "tuf-lact-audit" else if reboot then "tuf-render-handoff" else if render then "tuf-render" else if handoff then "tuf-powerd-handoff" else if replacement then "tuf-powerd-replacement" else if trial then "tuf-powerd" else "tuf-graphics";
-  nodes.machine = { lib, config, ... }: let legacy = reboot && !config.isSpecialisation; in {
+  nodes.machine = { lib, config, ... }: let
+    legacy = config.services.tuf-control.mode == "legacy";
+    candidate = config.isSpecialisation && !legacy;
+  in {
     imports = [ ./module.nix ] ++ lib.optional reboot transition.module;
     environment.etc."tuf-control/render" = lib.mkIf (render && !legacy) { source = workload.launcher; };
     users.users.operator.isNormalUser = true;
     users.users.outsider.isNormalUser = true;
-    services.tuf-control = { enable = true; mode = if legacy then "legacy" else "managed"; takeOwnership = legacy; privateLactAudit = private; lactCurve = !trial; nvmlProbe = !handoff || config.isSpecialisation; nativeCooling = trial; dynamicBoostTrial = trial && (!handoff || config.isSpecialisation); users = [ "operator" ]; inherit package; };
-    specialisation.tuf-managed.configuration = lib.mkIf (handoff && !config.isSpecialisation) {};
+    services.tuf-control = { enable = true; mode = if reboot then "legacy" else "managed"; takeOwnership = legacy; privateLactAudit = private; lactCurve = !trial; nvmlProbe = !handoff || candidate; nativeCooling = trial; dynamicBoostTrial = trial && (!handoff || candidate); users = [ "operator" ]; inherit package; };
+    specialisation.tuf-managed.configuration = lib.mkIf (handoff && !config.isSpecialisation) {
+      services.tuf-control.mode = lib.mkForce "managed";
+    };
     systemd.services.asus-shutdown = lib.mkIf private {
       serviceConfig = { Type = "oneshot"; RemainAfterExit = true; ExecStart = "${pkgs.coreutils}/bin/true"; };
     };
@@ -213,7 +218,7 @@ in pkgs.testers.runNixOSTest {
         ${pkgs.coreutils}/bin/sleep infinity &
         ${pkgs.systemd}/bin/systemd-notify --pid="$!"
       '';
-    } else lib.mkIf (handoff && !config.isSpecialisation) {
+    } else lib.mkIf (handoff && !candidate) {
       after = [ "supergfxd.service" ];
       wantedBy = [ "multi-user.target" ];
       serviceConfig = {
