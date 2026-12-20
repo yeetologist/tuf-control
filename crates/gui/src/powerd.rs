@@ -80,6 +80,12 @@ impl Panel {
                 return view.child("Restoration not verified · Further trials blocked");
             }
         }
+        if let Some(reason) = info["start_blocker"].as_str() {
+            return view.child(format!("New trials blocked: {reason}"));
+        }
+        if info["manual_only"] == true {
+            view = view.child("Supervised session · One manual trial only");
+        }
         if !s.fresh() {
             return view;
         }

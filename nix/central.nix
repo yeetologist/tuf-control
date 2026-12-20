@@ -6,6 +6,7 @@ let
   render = managed && cfg.renderTrial;
   launcher = import ./render.nix { inherit pkgs; };
   trial = managed && cfg.dynamicBoostTrial;
+  supervised = cfg.dynamicBoostManualSequence != null;
   nvml = managed && cfg.nvmlProbe;
   accessories = managed && cfg.nativeAccessories;
   cpu = managed && cfg.managedCpu;
@@ -31,6 +32,10 @@ in {
       {
         assertion = !render || (trial && pkgs.furmark.version == "2.10.2");
         message = "renderTrial requires dynamicBoostTrial and separately licensed FurMark 2.10.2.";
+      }
+      {
+        assertion = !supervised || (trial && !render);
+        message = "dynamicBoostManualSequence requires Managed dynamicBoostTrial without renderTrial.";
       }
       {
         assertion = !trial || (nvml && thermal && !cpu && !config.hardware.nvidia.dynamicBoost.enable);
@@ -165,7 +170,8 @@ in {
       wantedBy = [ "multi-user.target" ];
       environment = lib.optionalAttrs config.services.upower.enable { TUF_UPOWER_EXPECTED = "1"; }
         // lib.optionalAttrs render { TUF_RENDER = "${launcher}"; }
-        // lib.optionalAttrs trial { TUF_POWERD_TRIAL = "1"; }
+        // lib.optionalAttrs trial { TUF_POWERD_TRIAL = if supervised then "manual" else "1"; }
+        // lib.optionalAttrs supervised { TUF_POWERD_MANUAL_SEQUENCE = toString cfg.dynamicBoostManualSequence; }
         // lib.optionalAttrs private {
           TUF_LACT_PRIVATE = "1";
           TUF_LACT_FRAGMENT = "${config.services.lact.package}/lib/systemd/system/lactd.service";

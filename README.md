@@ -212,6 +212,8 @@ tufctl gpu powerd trial --apply             # supervised, temporary service only
 tufctl gpu powerd revert TRIAL_ID
 ```
 
+For a **single supervised service trial**, restrict only the temporary Managed child with `services.tuf-control.dynamicBoostManualSequence` set to the exact next powerd journal sequence (1 for a confirmed empty history, otherwise the last verified restored sequence plus one). The default `null` leaves ordinary trial behavior unchanged. With the restriction set, workloads, rendering and subsequent starts are blocked; status and a matching **Revert now** remain available. Check `manual_only`, the journal and any `start_blocker` in `tufctl gpu powerd status --json`. [Scope and limitations](docs/evidence/graphics.md#supervised-manual-sequence). Do not delete or rewind the journal to rearm a trial.
+
 In GPUI use **Dynamic Boost → Preview trial → Confirm 15 s trial** and **Revert now**. Confirmation probes NVML, may raise GPU power, and starts a time-limited instance of NVIDIA's daemon only after checking the baseline. No benchmark, manual cap, CPU policy, MUX or LACT operation. A matching [Revert now request](docs/evidence/graphics.md#revert-priority-during-a-dashboard-refresh) takes priority over a passive dashboard refresh. The trial ends automatically; check `journal.stage` and `restoration_verified`, not just the countdown. If a reply is lost, inspect status instead of resending.
 
 A [pending systemd job](docs/evidence/graphics.md#queued-writers-during-dynamic-boost-trials) on a tracked service can block a trial or end it early, even when that service still shows `inactive`. The controller does not cancel the other job. Recheck ownership before starting a new trial.

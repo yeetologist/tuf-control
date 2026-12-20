@@ -7,6 +7,11 @@ let
     machine.succeed('su -s /bin/sh operator -c "timeout 40 ${gui}"',timeout=45)
     j=run('powerd status')['journal']
     assert j['stage']=='restored' and j['reason']=='explicit revert' and j['render'] is None,j
+    if partial:
+        assert run('powerd status')['manual_only']
+        samples=accepted()
+        assert 'outside the supervised manual sequence' in machine.fail(op('powerd trial --apply')+' 2>&1')
+        assert run('powerd status')['journal']==j and accepted()==samples
     machine.succeed('flock -n /run/tuf-control.lock true')
   '';
   restoreMask = if partialBoot then "tuf-restore.power" else "tuf-restore.service";

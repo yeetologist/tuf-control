@@ -203,8 +203,8 @@ impl Paths {
         }
         Ok(())
     }
-    fn trial_preview(&self, c: &Connection, id: Option<&str>) -> Result<Preview> {
-        let sequence = match self.trial_record()? {
+    fn next_sequence(&self, last: Option<&Record>, id: Option<&str>) -> Result<u64> {
+        let sequence = match last {
             None => 1,
             Some(r) if r.stage == Stage::Restored => r
                 .preview
@@ -217,6 +217,15 @@ impl Paths {
                 ));
             }
         };
+        if let Some(allowed) = self.manual_sequence
+            && (id.is_some() || allowed != sequence)
+        {
+            return Err(Error::other("outside the supervised manual sequence"));
+        }
+        Ok(sequence)
+    }
+    fn trial_preview(&self, c: &Connection, id: Option<&str>) -> Result<Preview> {
+        let sequence = self.next_sequence(self.trial_record()?.as_ref(), id)?;
         let workload = match id {
             Some(id) => Some((id.to_owned(), self.load_policy()?.0.revision)),
             None => None,
@@ -237,8 +246,18 @@ impl Controller {
     }
     fn trial_info(&self) -> Result<Value> {
         let mut info = json!({"enabled":true,"render_enabled":self.paths.renderer.is_some(),"renderer":self.paths.renderer,"seconds":SECONDS,"workloads":[],"journal":null});
-        if let Some(r) = self.paths.trial_record()? {
+        let last = self.paths.trial_record()?;
+        if let Some(r) = &last {
             info["journal"] = r.result((self.paths.now)());
+        }
+        if self.paths.manual_sequence.is_some() {
+            info["render_enabled"] = json!(false);
+            info["renderer"] = Value::Null;
+            info["manual_only"] = json!(true);
+            if let Err(error) = self.paths.next_sequence(last.as_ref(), None) {
+                info["start_blocker"] = json!(error.to_string());
+            }
+            return Ok(info);
         }
         if let Ok((store, _)) = self.paths.load_policy() {
             info["workloads"] = json!(
@@ -287,7 +306,9 @@ impl Controller {
     }
     fn begin_trial(&self, c: &Connection, p: &Preview, render: bool) -> Result<Value> {
         let paths = &self.paths;
-        if render && (paths.renderer.is_none() || p.workload.is_some()) {
+        if render
+            && (paths.manual_sequence.is_some() || paths.renderer.is_none() || p.workload.is_some())
+        {
             return Err(Error::other("requires dedicated Managed render opt-in"));
         }
         let lease = paths.lock()?;
@@ -441,5 +462,19 @@ impl Controller {
             self.restore_trial(&mut r, &c, e.to_string())?;
         }
         Ok(())
+    }
+}
+
+#[test]
+fn supervised_sequence_never_authorizes_a_workload_or_skips_a_missing_journal() {
+    let mut paths = Paths {
+        manual_sequence: Some(1),
+        ..Paths::default()
+    };
+    assert_eq!(paths.next_sequence(None, None).ok(), Some(1));
+    assert!(paths.next_sequence(None, Some("balanced")).is_err());
+    for sequence in [0, 2, 6, u64::MAX] {
+        paths.manual_sequence = Some(sequence);
+        assert!(paths.next_sequence(None, None).is_err());
     }
 }

@@ -27,6 +27,11 @@ in {
     enable = lib.mkEnableOption "FA507UI TUF Control";
     renderTrial = lib.mkEnableOption "supervised user-mode FurMark Vulkan verification with Managed Dynamic Boost";
     dynamicBoostTrial = lib.mkEnableOption "isolated 15-second NVIDIA Dynamic Boost trials on Managed AC";
+    dynamicBoostManualSequence = lib.mkOption {
+      type = lib.types.nullOr lib.types.ints.positive;
+      default = null;
+      description = "Restrict supervised Dynamic Boost to the specified next journal sequence and manual service-only trials.";
+    };
     privateLactAudit = lib.mkEnableOption "private LACT socket and read-only GPU recovery audit (changes access and restarts an explicitly enabled LACT service on deployment)";
     lactCurve = lib.mkEnableOption "on-demand, read-only LACT NVIDIA V/F inspection in Managed mode without native cooling";
     nvmlProbe = lib.mkEnableOption "isolated on-demand active NVIDIA telemetry in Managed mode";

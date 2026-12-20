@@ -204,6 +204,7 @@ in pkgs.testers.runNixOSTest {
     services.tuf-control = { enable = true; mode = if legacyHandoff then "legacy" else "managed"; takeOwnership = legacy; niriSession = trialGui && !guiHandoff; privateLactAudit = private; lactCurve = !trial; nvmlProbe = !handoff || candidate; nativeCooling = trial; dynamicBoostTrial = trial && (!handoff || candidate); users = [ "operator" ]; inherit package; };
     specialisation.tuf-managed.configuration = lib.mkIf (handoff && !config.isSpecialisation) {
       services.tuf-control.mode = lib.mkForce "managed";
+      services.tuf-control.dynamicBoostManualSequence = lib.mkIf (!render && (partialBoot || !guiHandoff)) 1;
     };
     systemd.services.asus-shutdown = lib.mkIf private {
       serviceConfig = { Type = "oneshot"; RemainAfterExit = true; ExecStart = "${pkgs.coreutils}/bin/true"; };

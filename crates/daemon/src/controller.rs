@@ -37,6 +37,7 @@ pub(super) struct Paths {
     pub nvml: Option<PathBuf>,
     pub renderer: Option<PathBuf>,
     pub powerd: Option<PathBuf>,
+    pub manual_sequence: Option<u64>,
     pub accessories: bool,
     pub ryzen: Option<PathBuf>,
     pub legacy: PathBuf,
@@ -49,6 +50,8 @@ pub(super) struct Paths {
 }
 impl Default for Paths {
     fn default() -> Self {
+        let trial = std::env::var("TUF_POWERD_TRIAL");
+        let sequence = std::env::var_os("TUF_POWERD_MANUAL_SEQUENCE");
         Self {
             now: || {
                 rustix::time::clock_gettime(rustix::time::ClockId::Boottime)
@@ -59,8 +62,15 @@ impl Default for Paths {
             renderer: std::env::var_os("TUF_RENDER")
                 .map(PathBuf::from)
                 .filter(|p| p.starts_with("/nix/store")),
-            powerd: (std::env::var("TUF_POWERD_TRIAL").as_deref() == Ok("1"))
+            powerd: matches!(trial.as_deref(), Ok("1" | "manual"))
                 .then(|| PathBuf::from("/var/lib/tuf-control-central/powerd.json")),
+            manual_sequence: (trial.as_deref() == Ok("manual") || sequence.is_some()).then(|| {
+                sequence
+                    .as_deref()
+                    .and_then(std::ffi::OsStr::to_str)
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(0)
+            }),
             lact: if std::env::var("TUF_LACT_PRIVATE").as_deref() == Ok("1") {
                 LactAccess::Private
             } else if std::env::var("TUF_LACT_CURVE").as_deref() == Ok("1") {

@@ -50,6 +50,7 @@ impl Fixture {
             nvml: None,
             renderer: None,
             powerd: None,
+            manual_sequence: None,
             accessories: false,
             ryzen: None,
             legacy: self.0.join("legacy"),

@@ -241,13 +241,31 @@ in {
   leave = ''
     assert run('powerd status')['enabled'] and starts()==2 and accepted()==0
     assert run('probe')['nvml']['enforced_limit_mw']==55000
-    assert not run('powerd trial')['applied'] and accepted()==1
+    first=run('powerd trial')
+    assert not first['applied'] and accepted()==1
+    assert run('powerd status')['manual_only'] and first['preview']['sequence']==1
+    blocked='outside the supervised manual sequence'
+    assert blocked in machine.fail(op('powerd workload balanced --apply')+' 2>&1')
+    assert accepted()==1 and starts()==2
     trial=run('powerd trial --apply')
     assert trial['stage']=='running' and starts()==3,trial
     assert trial['observed']['enforced_limit_mw']==90567
     machine.wait_until_succeeds('grep -q restored /var/lib/tuf-control-central/powerd.json',timeout=23)
     journal=run('powerd status')['journal']
     assert journal['restoration_verified'] and journal['reason']=='trial expired',journal
+    samples=accepted()
+    def refused():
+        assert run('powerd status')['start_blocker']==blocked
+        assert blocked in machine.fail(op('powerd trial --apply')+' 2>&1')
+        expected=dict(first['preview'],sequence=2)
+        request=json.dumps(dict(version=1,request=dict(op='powerd_start',expected=expected)))
+        reply=machine.succeed(f"echo '{request}' | su -s /bin/sh operator -c '${pkgs.socat}/bin/socat - UNIX-CONNECT:/run/tuf-control/control.sock'")
+        assert json.loads(reply)==dict(error=blocked),reply
+    refused()
+    machine.succeed('systemctl restart tuf-controld.service')
+    machine.wait_until_succeeds(op('status'),timeout=15)
+    refused()
+    assert accepted()==samples and starts()==3 and run('powerd status')['journal']==journal
     assert run('probe')['nvml']['enforced_limit_mw']==55000
     untouched()
     machine.succeed('sha256sum /var/lib/tuf-control-central/powerd.json >/run/checkpoint')

@@ -122,6 +122,7 @@ impl Controller {
         s.fresh()
             && s.data["supported"] == true
             && info["error"].is_null()
+            && info["start_blocker"].is_null()
             && (info["journal"].is_null() || info["journal"]["stage"] == "restored")
     }
     pub(super) fn permits(&self, request: &Request) -> bool {
@@ -675,6 +676,9 @@ mod tests {
         assert!(!central(data.clone()).permits(&preview));
         data["powerd"] = json!({"enabled":true});
         assert!(central(data.clone()).permits(&preview));
+        data["powerd"]["start_blocker"] = json!("outside the supervised manual sequence");
+        data["powerd"]["journal"] = json!({"stage":"restored"});
+        assert!(!central(data.clone()).permits(&preview));
         data["powerd"]["journal"] = json!({"stage":"running","id":"one"});
         let c = central(data);
         assert!(!c.permits(&preview));
