@@ -527,6 +527,12 @@ A known pending job blocks both explicit LACT reads before opening the inspectio
 
 `nix/test-lact.nix` queues the synthetic `nvidia-powerd` behind a waiting oneshot in the VM. It checks status JSON and terminal messages, both refusal paths, no LACT system/clock reads or NVML connections, lock release and renewed eligibility after the VM cancels the job. A separate fault queues the start on LACT’s final configuration read, after sampling. The VM fixture’s ordering dependency keeps the inactive writer loaded, so the service state maps are identical before and after. Both curve and audit requests reject the result with `graphics service state changed during inspection`. The lock is released and a fresh status permits inspection again after cancellation.
 
+### Before the NVML audit sample
+
+Previously the private audit detected a graphics mode change at the end of inspection but still contacted the NVML helper first. The VM reproduced this by changing the synthetic supergfxd pending mode and required action on LACT's first clock read. `tuf-nvml.socket` counted a connection even though the audit ultimately failed.
+
+`Controller::graphics` now supplies the same service and supergfxd owner/state comparison to `Session::curve` immediately before `audit_sample` and retains it at the end of inspection. The VM verifies zero helper connections for both a pending switch and a start queued during the first LACT configuration read, the expected refusal, lock release and fresh eligibility after cleanup. The separate final-read faults still invalidate already sampled data. This is not atomic exclusion, physical no-wake evidence or a change to passive status.
+
 ### Baseline and offset validation
 
 The example at index 0 reports 1480 MHz with a 1425 MHz base and a +60 MHz offset. The configured +60 MHz matches the reported offset, but the frequency difference is only 55 MHz. Previously `gpu review` showed no warning until an edit. Both clients now show `base_discrepancy` before editing, retain it across edits and undo, and display the reported offset separately. A zero base gives `missing_base` rather than a computed discrepancy. No offset is inferred or rewritten.
