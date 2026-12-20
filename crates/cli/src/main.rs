@@ -41,6 +41,7 @@ profile list | show ID | apply ID [--pin] | duplicate ID NEW | rename ID NAME | 
 fan list | put ID FILE | delete ID | verify ID
 gpu status | gpu probe | gpu curve (explicit NVIDIA or LACT V/F inspection; may affect runtime power)
 gpu audit (private LACT + direct NVML recovery checks; may affect runtime power)
+gpu compare BEFORE AFTER (offline comparison of saved gpu status JSON)
 gpu review FILE (offline LACT curve limits and rollback warnings)
 gpu draft FILE [FIRST LAST shift MHZ|flatten ANCHOR|restore] (offline JSON only)
 gpu render [--apply --confirm-stress] (5 s FurMark Vulkan + Dynamic Boost; no sudo)
@@ -75,6 +76,18 @@ fn run(a: &[&str], interactive: bool) -> Result<()> {
     }
     if let ["accessories", rest @ ..] = a {
         return show(&accessories::run(rest)?);
+    }
+    if let ["gpu", "compare", rest @ ..] = a {
+        use tuf_protocol::graphics::compare;
+        let [before, after] = rest else {
+            return Err(Error::other("gpu compare BEFORE AFTER · offline only"));
+        };
+        let comparison = compare::load(before.as_ref(), after.as_ref())
+            .ok_or_else(|| Error::other("expected two saved GPU status JSON files"))?;
+        if interactive {
+            return output(&compare::lines(&comparison).join("\n"));
+        }
+        return show(&compare::report(&comparison));
     }
     if let ["gpu", "review", rest @ ..] = a {
         let [file] = rest else {

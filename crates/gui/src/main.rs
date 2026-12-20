@@ -430,6 +430,21 @@ fn main() {
     let mut args = std::env::args_os().skip(1);
     let offline = match args.next() {
         None => None,
+        Some(flag) if flag == "--gpu-compare" => {
+            let comparison = args
+                .next()
+                .zip(args.next())
+                .filter(|_| args.next().is_none())
+                .and_then(|(a, b)| tuf_protocol::graphics::compare::load(a.as_ref(), b.as_ref()));
+            let Some(comparison) = comparison else {
+                eprintln!(
+                    "Expected --gpu-compare BEFORE AFTER with two saved GPU status JSON files"
+                );
+                std::process::exit(2);
+            };
+            graphics::show_comparison(tuf_protocol::graphics::compare::lines(&comparison));
+            return;
+        }
         Some(flag) if flag == "--vf-draft" => {
             let Some(draft) = args
                 .next()
@@ -442,7 +457,7 @@ fn main() {
             Some(draft)
         }
         Some(_) => {
-            eprintln!("Usage: tuf-control [--vf-draft FILE]");
+            eprintln!("Usage: tuf-control [--vf-draft FILE | --gpu-compare BEFORE AFTER]");
             std::process::exit(2);
         }
     };

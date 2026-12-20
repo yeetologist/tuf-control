@@ -58,6 +58,11 @@ in pkgs.writeShellScript "test-offline-curve" ''
   server=$!
   trap 'kill "$server"' EXIT
   for i in {1..50}; do [[ -S /tmp/.X11-unix/X9 ]] && break; sleep .1; done
+  tuf-control --gpu-compare /tmp/sample.json /tmp/sample.json &
+  comparison=$!
+  window=$(timeout 12 xdotool search --sync --onlyvisible --name 'Offline graphics comparison')
+  ${python}/bin/python3 ${close} "$window"
+  wait "$comparison"
   tuf-control --vf-draft /tmp/draft.json &
   editor=$!
   window=$(timeout 12 xdotool search --sync --onlyvisible --name 'Offline V/F draft')

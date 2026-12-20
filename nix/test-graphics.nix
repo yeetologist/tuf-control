@@ -460,6 +460,7 @@ in pkgs.testers.runNixOSTest {
     assert s['can_probe'] and s['supergfxd']['supported'] == ['AsusMuxDgpu'],s
     assert s['previews'][0]['action']=='Reboot' and s['previews'][0]['blockers'],s
     assert accepted()==0
+    machine.succeed(op('status')+' >/var/tmp/dedicated.json')
     machine.fail(op('limit 95 --apply'))
     machine.fail(op('mode AsusMuxDgpu'))
     s = run('probe')
@@ -504,6 +505,15 @@ in pkgs.testers.runNixOSTest {
     assert fresh['last_transition'] is None and not fresh['can_probe'] and not fresh['writable']
     assert fresh['devices'][0]['runtime']=='suspended' and fresh['devices'][0]['external'] is None
     assert fresh['devices'][1]['external']==[dict(connector='card3-DP-1',status='connected',enabled=True)]
+    machine.succeed(op('status')+' >/tmp/after.json')
+    machine.succeed('systemctl stop tuf-controld && test ! -S /run/tuf-control/control.sock')
+    comparison=run('compare /var/tmp/dedicated.json /tmp/after.json')
+    assert comparison['mode']=='different' and comparison['connectors']=='incomplete',comparison
+    assert not comparison['restoration_verified'] and not comparison['writable'] and comparison['offline']
+    output=machine.succeed(terminal.replace('gpu status','gpu compare /var/tmp/dedicated.json /tmp/after.json'))
+    assert 'AsusMuxDgpu → Hybrid' in output and 'Cached DRM connectors: incomplete' in output,output
+    assert '0000:03:00.0 DP-1 · not observed → connected, enabled' in output,output
+    machine.fail(op('compare /var/tmp/dedicated.json /tmp/after.json --apply'))
     machine.wait_for_unit('tuf-nvml.socket')
     assert accepted()==0
     machine.succeed('test ! -e /run/fixture/unexpected')

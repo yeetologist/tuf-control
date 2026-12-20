@@ -1,3 +1,4 @@
+pub mod compare;
 use serde_json::Value;
 use tuf_core::graphics::ClockEvents;
 
