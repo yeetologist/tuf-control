@@ -93,14 +93,9 @@ impl From<LactPoint> for tuf_core::vf::Point {
 
 fn p0(table: &Value) -> Option<Limits> {
     let offsets = table["gpu_offsets"].as_object()?.get("0")?;
-    let min = offsets.get("min")?.as_i64()?;
-    let max = offsets.get("max")?.as_i64()?;
-    if min != i64::from(i32::try_from(min).ok()?) || max != i64::from(i32::try_from(max).ok()?) {
-        return None;
-    }
     let limits = Limits {
-        min_mhz: i32::try_from(min).ok()?,
-        max_mhz: i32::try_from(max).ok()?,
+        min_mhz: i32::try_from(offsets.get("min")?.as_i64()?).ok()?,
+        max_mhz: i32::try_from(offsets.get("max")?.as_i64()?).ok()?,
     };
     limits.valid().then_some(limits)
 }
@@ -166,8 +161,13 @@ fn compare(config: &Value, clocks: &Value) -> Result<Value> {
     }
     let points = table["value"]
         .get("gpu_vf_curve")
-        .filter(|value| value.is_array())
         .ok_or_else(|| Error::other("LACT V/F readback unavailable"))?;
+    if !points
+        .as_array()
+        .is_some_and(|rows| rows.iter().all(Value::is_object))
+    {
+        return Err(Error::other("invalid LACT V/F point shape"));
+    }
     let reported: Vec<LactPoint> = serde_json::from_value(points.clone())
         .map_err(|_| Error::other("invalid LACT V/F readback"))?;
     let mut configured = BTreeMap::new();
@@ -175,10 +175,7 @@ fn compare(config: &Value, clocks: &Value) -> Result<Value> {
         let invalid = || Error::other("invalid LACT V/F configuration");
         for (key, point) in curve.as_object().ok_or_else(invalid)? {
             let index = key.parse::<u8>().map_err(|_| invalid())?;
-            if index == u8::MAX {
-                return Err(invalid());
-            }
-            if index.to_string() != *key {
+            if index == u8::MAX || index.to_string() != *key || !point.is_object() {
                 return Err(invalid());
             }
             let setting: LactSetting =
@@ -283,29 +280,32 @@ fn vf_readback_does_not_export_private_settings_or_assume_zero() -> Result<()> {
         compare(&Value::Null, &clocks)?["points"][0]["comparison"],
         "no_setting"
     );
-    assert!(
-        compare(
-            &json!({"nvidia_gpu_vf_curve":{"01":{"clockspeed_offset":0}}}),
-            &clocks
-        )
-        .is_err()
-    );
-    clocks["table"]["value"]["gpu_vf_curve"][0]["freq_offset"] = Value::Null;
-    assert!(compare(&config, &clocks).is_err());
-    clocks["table"]["value"]["gpu_vf_curve"] = json!([]);
-    assert!(compare(&config, &clocks).is_err());
-    let mut unsupported = json!({"table":{"type":"nvidia","value":{"gpu_vf_curve":[{"index":37,"voltage":830,"freq":1710,"base_freq":1680,"base_voltage":830,"freq_offset":45}]}}});
-    unsupported["table"]["value"]["gpu_vf_curve"][0]["index"] = json!(255);
-    assert!(compare(&Value::Null, &unsupported).is_err());
-    let mut extra = json!({"table":{"type":"nvidia","value":{"gpu_vf_curve":[{"index":37,"voltage":830,"freq":1710,"base_freq":1680,"base_voltage":830,"freq_offset":45}]}}});
-    extra["table"]["value"]["gpu_vf_curve"][0]["extra"] = json!(1);
-    assert!(compare(&Value::Null, &extra).is_err());
     for value in [
+        json!({"nvidia_gpu_vf_curve":{"01":{"clockspeed_offset":0}}}),
         json!({"nvidia_gpu_vf_curve":{"255":{"clockspeed_offset":0}}}),
         json!({"nvidia_gpu_vf_curve":{"37":{"clockspeed_offset":0,"voltage":0}}}),
         json!({"nvidia_gpu_vf_curve":{"37":{"clockspeed_offset":0,"extra":1}}}),
+        json!({"nvidia_gpu_vf_curve":{"37":[830,30]}}),
+        json!({"nvidia_gpu_vf_curve":{"37":{"voltage":830}}}),
     ] {
-        assert!(compare(&value, &clocks).is_err());
+        assert!(compare(&value, &clocks).is_err(), "{value}");
+    }
+    for (key, value) in [
+        ("index", json!(255)),
+        ("extra", json!(1)),
+        ("freq_offset", Value::Null),
+    ] {
+        let mut invalid = clocks.clone();
+        invalid["table"]["value"]["gpu_vf_curve"][0][key] = value;
+        assert!(compare(&config, &invalid).is_err(), "{key}");
+    }
+    for points in [
+        json!([]),
+        json!([[37, 830, 1710, 830, 1680, 45]]),
+        json!({}),
+    ] {
+        clocks["table"]["value"]["gpu_vf_curve"] = points;
+        assert!(compare(&config, &clocks).is_err());
     }
     for value in [
         json!({"table":{"type":"amd","value":{}}}),
@@ -348,8 +348,8 @@ fn evidence_only_reports_p0_bounds_and_redacted_preservation_domains() {
         json!({"min":0}),
         json!({"min":4,"max":3}),
         json!({"min":0,"max":i32::MAX}),
-        json!({"min":i64::from(i32::MAX) + 1,"max":100}),
-        json!({"min":-100,"max":i64::from(i32::MIN) - 1}),
+        json!({"min":-100,"max":i64::from(i32::MAX) + 1}),
+        json!({"min":i64::from(i32::MIN) - 1,"max":100}),
     ] {
         table["gpu_offsets"]["0"] = invalid;
         assert_eq!(p0(&table), None);
