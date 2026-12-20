@@ -201,7 +201,7 @@ in pkgs.testers.runNixOSTest {
     environment.etc."tuf-control/render" = lib.mkIf (render && !legacy) { source = workload.launcher; };
     users.users.operator.isNormalUser = true;
     users.users.outsider.isNormalUser = true;
-    services.tuf-control = { enable = true; mode = if reboot then "legacy" else "managed"; takeOwnership = legacy; privateLactAudit = private; lactCurve = !trial; nvmlProbe = !handoff || candidate; nativeCooling = trial; dynamicBoostTrial = trial && (!handoff || candidate); users = [ "operator" ]; inherit package; };
+    services.tuf-control = { enable = true; mode = if reboot then "legacy" else "managed"; takeOwnership = legacy; niriSession = trialGui; privateLactAudit = private; lactCurve = !trial; nvmlProbe = !handoff || candidate; nativeCooling = trial; dynamicBoostTrial = trial && (!handoff || candidate); users = [ "operator" ]; inherit package; };
     specialisation.tuf-managed.configuration = lib.mkIf (handoff && !config.isSpecialisation) {
       services.tuf-control.mode = lib.mkForce "managed";
     };

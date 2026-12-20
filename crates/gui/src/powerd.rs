@@ -1,7 +1,20 @@
-use super::{Panel, Request, button, card, row, status::Snapshot, title};
+use super::{Panel, Request, button, button_view, card, row, status::Snapshot, title};
 use gpui::{Context, Div, prelude::*};
 use std::time::Instant;
 use tuf_core::powerd::Preview;
+
+fn revert_button(
+    id: &str,
+    seconds: &serde_json::Value,
+    cx: &mut Context<Panel>,
+) -> gpui::Stateful<Div> {
+    let id = id.to_owned();
+    let label = format!("Revert now · {seconds} s remaining at last sample");
+    button_view("powerd-revert", label, true).on_click(cx.listener(move |p, _, _, c| {
+        p.send(Request::PowerdRevert { id: id.clone() }, c);
+        c.notify();
+    }))
+}
 
 impl Panel {
     fn trial_preview(&mut self, workload: Option<String>, cx: &mut Context<Self>) {
@@ -61,17 +74,7 @@ impl Panel {
             if stage == "running"
                 && let Some(id) = j["id"].as_str()
             {
-                let id = id.to_owned();
-                return view.child(button(
-                    "powerd-revert",
-                    format!(
-                        "Revert now · {} s remaining at last sample",
-                        j["remaining_seconds"]
-                    ),
-                    true,
-                    cx,
-                    move |p, c| p.send(Request::PowerdRevert { id: id.clone() }, c),
-                ));
+                return view.child(revert_button(id, &j["remaining_seconds"], cx));
             }
             if stage != "restored" {
                 return view.child("Restoration not verified · Further trials blocked");

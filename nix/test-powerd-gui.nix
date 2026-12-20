@@ -2,7 +2,7 @@
 let
   python = pkgs.python3.withPackages (p: [ p.python-xlib ]);
   controls = pkgs.writeText "trial-controls.py" ''
-    import json, subprocess, sys, time
+    import json, os, socket, subprocess, sys, time
     from Xlib import X, display
     d = display.Display()
     w = d.create_resource_object('window',int(sys.argv[1]))
@@ -47,8 +47,24 @@ let
         y=button('bee470',True)
         return y if y!=confirm else None
     revert=wait_for(revert_button)
-    click(revert)
-    restored=wait_for(lambda: stage('restored'))
+    with socket.socket(socket.AF_UNIX) as session:
+        session.bind(os.environ['XDG_RUNTIME_DIR']+'/tuf-session.sock')
+        session.settimeout(7)
+        session.listen()
+        def refresh():
+            client,_=session.accept()
+            client.settimeout(2)
+            assert json.loads(client.makefile('r').readline())=={'op':'status'}
+            return client
+        with refresh() as delayed:
+            click(revert)
+            restored=wait_for(lambda: stage('restored'))
+            with refresh() as current:
+                current.sendall(b'{"result":{}}\n')
+            wait_for(lambda: button('bee470',True) is None and button('3f332a',False))
+            delayed.sendall(b'{"result":{}}\n')
+            time.sleep(.4)
+            assert button('bee470',True) is None
     assert restored['id']==running['id'] and restored['reason']=='explicit revert',restored
     assert restored['restoration_verified'] and restored['after']['enforced_limit_mw']==55000,restored
   '';

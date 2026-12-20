@@ -470,8 +470,17 @@ impl Panel {
     }
 
     pub(super) fn send(&mut self, req: Request, cx: &mut Context<Self>) {
-        if !self.busy && self.controller.permits(&req) {
+        if !self.controller.permits(&req) {
+            return;
+        }
+        if matches!(req, Request::PowerdRevert { .. }) && self.refresh.take().is_some() {
+            self.busy = false;
+        }
+        if !self.busy {
             let action = !matches!(req, Request::Status);
+            if action {
+                self.confirm = None;
+            }
             self.work(action.then_some(move || request(req)), cx);
         }
     }
@@ -488,15 +497,20 @@ impl Panel {
         cx: &mut Context<Self>,
     ) {
         self.busy = true;
-        if action.is_some() {
+        let refreshing = action.is_none();
+        if !refreshing {
             self.msg = "Working…".into();
         }
-        cx.spawn(async move |this, cx| {
-            let (result, update) = cx
-                .background_executor()
-                .spawn(async move { (action.map(|f| f()), status()) })
-                .await;
+        let task = cx.spawn(async move |this, cx| {
+            let (result, update) = if let Some(action) = action {
+                cx.background_executor()
+                    .spawn(async move { (Some(action()), status()) })
+                    .await
+            } else {
+                (None, blocking::unblock(status).await)
+            };
             let _ = this.update(cx, |s, cx| {
+                s.refresh = None;
                 s.busy = false;
                 s.receive(update);
                 match result {
@@ -511,8 +525,12 @@ impl Panel {
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        });
+        if refreshing {
+            self.refresh = Some(task);
+        } else {
+            task.detach();
+        }
     }
 }
 

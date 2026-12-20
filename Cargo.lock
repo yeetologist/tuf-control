@@ -5736,6 +5736,7 @@ dependencies = [
 name = "tuf-control"
 version = "0.1.0"
 dependencies = [
+ "blocking",
  "gpui",
  "serde_json",
  "tuf-core",

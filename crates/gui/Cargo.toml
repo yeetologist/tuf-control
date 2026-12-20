@@ -4,6 +4,7 @@ version="0.1.0"
 edition="2024"
 license="MIT"
 [dependencies]
+blocking = "1.7"
 tuf-core.workspace=true
 tuf-protocol.workspace=true
 tuf-render={path="../render"}

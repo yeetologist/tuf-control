@@ -27,6 +27,7 @@ struct Panel {
     controller: Controller,
     msg: String,
     busy: bool,
+    refresh: Option<gpui::Task<()>>,
     confirm: Option<String>,
     accessories: accessories::Draft,
     thermal_preview: Option<Request>,
@@ -97,12 +98,10 @@ fn card() -> Div {
         .border_1()
         .border_color(rgb(0x29_31_3b))
 }
-fn button(
+fn button_view(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
     active: bool,
-    cx: &mut Context<Panel>,
-    f: impl Fn(&mut Panel, &mut Context<Panel>) + 'static,
 ) -> Stateful<Div> {
     div()
         .id(id.into())
@@ -118,13 +117,21 @@ fn button(
         .text_color(rgb(if active { BG } else { 0xe5_ec_f4 }))
         .hover(move |s| s.bg(rgb(if active { 0x9d_f6_d8 } else { 0x39_47_59 })))
         .child(label.into())
-        .on_click(cx.listener(move |this, _, _, cx| {
-            if !this.busy {
-                this.confirm = None;
-                f(this, cx);
-                cx.notify();
-            }
-        }))
+}
+fn button(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    active: bool,
+    cx: &mut Context<Panel>,
+    f: impl Fn(&mut Panel, &mut Context<Panel>) + 'static,
+) -> Stateful<Div> {
+    button_view(id, label, active).on_click(cx.listener(move |this, _, _, cx| {
+        if !this.busy {
+            this.confirm = None;
+            f(this, cx);
+            cx.notify();
+        }
+    }))
 }
 fn cycle(s: &mut String, choices: &[String]) {
     let i = choices.iter().position(|x| x == s).map_or(0, |i| i + 1);
@@ -161,6 +168,7 @@ impl Panel {
             msg: String::new(),
             charge: 80,
             busy: false,
+            refresh: None,
             confirm: None,
             accessories: accessories::Draft::default(),
             thermal_preview: None,
