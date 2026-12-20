@@ -541,6 +541,14 @@ The graphics VM ran the three packaged commands against both conflicting drafts 
 
 Socket-pair tests use synthetic malformed messages, not a live driver. The same probe reader feeds Dynamic Boost supervision. No eligibility check, threshold or restoration requirement changed. The packaged graphics (22.90 s), private audit (16.01 s) and Dynamic Boost (57.04 s) VMs passed, including the simulated hardware-throttling stop. This is not a physical benchmark or a recovery receipt.
 
+### Partial independent readback
+
+The audit could report agreement for a synthetic offset record containing only `current`, or report fan policy coverage for `[0, 2]`. `tuf_core::vf::audit` now requires signed 32-bit `current`, `min` and `max` with ordered bounds before comparing an offset record. It does not clamp the current value or assume a cached value is within the advertised range. A missing NVML observation leaves comparisons unavailable, not equal. An absent configured offset is still `not_configured` and a complete zero observation remains `zero_ambiguous`.
+
+The pinned `nvml-wrapper` 0.13 `FanControlPolicy` has temperature-controlled and manual policies (0 and 1). Only a complete list of up to 16 recognized entries counts as `policy_only`. An empty list remains `no_nvml_fans`; an unsupported policy, missing entry or oversized list gives `unavailable`. None of these states verifies fan settings or restoration.
+
+The graphics and memory domains remain independent. The private VM injects a reversed graphics range and an unknown policy for the second fan. The helper cannot supply those readings, while the memory zero remains visible as ambiguous. Unit tests additionally exercise partial and overflowing records at the comparison boundary, including shapes the normal helper does not emit.
+
 ### Exclusive session and recovery requirements (design only)
 
 The inspection compares observations, not an atomic generation. A change followed by a return to the same values between observations can be missed. LACT 0.10.1 has no suitable lease. In `handler.rs`, `hold_profile` changes automatic switching, selects a profile and stacks holds. Disconnect can trigger `release_profile`, reselect another profile or restore and save the snapshot. Neither operation excludes other writers. `edit_gpu_config` uses `unwrap_or_default` for an absent entry; `wait_config_confirm` reopens the **then-current** GPU map and inserts the saved object on timeout or revert. Even a successful revert can therefore populate a different profile or create an entry that was previously absent. Do not use holds or shared confirmation as a substitute for a transaction.
