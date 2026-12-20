@@ -14,12 +14,14 @@ use tuf_protocol::session::{receive, send};
 use zbus::blocking::Connection;
 
 fn summary(data: &Value) -> Option<Value> {
-    if data.as_object()?.keys().any(|key| {
-        !matches!(
-            key.as_str(),
-            "profiles" | "current_profile" | "profile_hooks" | "auto_switch"
-        )
-    }) {
+    if !data["watcher_state"].is_null()
+        || data.as_object()?.keys().any(|key| {
+            !matches!(
+                key.as_str(),
+                "profiles" | "current_profile" | "profile_hooks" | "auto_switch" | "watcher_state"
+            )
+        })
+    {
         return None;
     }
     let profiles = data.get("profiles")?.as_object()?;
@@ -291,7 +293,7 @@ fn vf_readback_does_not_export_private_settings_or_assume_zero() -> Result<()> {
     let config = json!({"private":"secret","nvidia_gpu_vf_curve":{"37":{"clockspeed_offset":30,"voltage":830}}});
     let data = compare(&config, &clocks)?;
     assert_eq!(data["points"][0]["comparison"], "offset_changed");
-    assert!(data["config_present"].as_bool() == Some(true));
+    assert_eq!(data["config_present"], true);
     let absent = compare(&Value::Null, &clocks)?;
     assert_eq!(absent["config_present"], false);
     assert!(absent["points"][0]["configured"].is_null());
@@ -343,6 +345,11 @@ fn profile_summary_never_exports_rules_or_commands() {
         summary(&reply["data"]),
         Some(json!({"names":["A"],"selected":null,"auto_switch":false,"with_hooks":["A"]}))
     );
+    reply["data"]["watcher_state"] = Value::Null;
+    assert_eq!(summary(&reply["data"]).unwrap()["names"], json!(["A"]));
+    reply["data"]["watcher_state"] = json!({"processes":["private"]});
+    assert!(summary(&reply["data"]).is_none());
+    reply["data"]["watcher_state"] = Value::Null;
     reply["data"]["current_profile"] = json!("B");
     assert_eq!(summary(&reply["data"]), None);
     reply["data"]["current_profile"] = json!("A");
