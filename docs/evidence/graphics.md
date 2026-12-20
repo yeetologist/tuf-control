@@ -377,6 +377,14 @@ Reference: supergfxctl 5.2.7 `a86383e` (MPL-2.0), `src/{controller.rs,config.rs,
 
 Observations can miss transitions between calls. A controller restart or reboot discards the comparison. Always recheck the actual mode, outputs, configuration and service ownership after reboot; never replay a remembered target. The central UI does not offer a cancel button for an external transition it cannot safely cancel.
 
+### Conflicting mode previews
+
+Supergfxctl 5.2.7 `zbus_iface.rs::mode` can report the dedicated MUX state while `controller.rs::set_gfx_mode` plans from `config.mode`. The old preview used only the reported source for its prediction. With `AsusMuxDgpu` reported but `Hybrid` configured, it predicted `Nothing` for dedicated even though the configured source would imply a MUX transition.
+
+`core::graphics::Switching::preview` now returns `action: null` for every target during disagreement. It omits source-dependent warnings rather than guessing at a route. The mismatch, pending action, target advertisement and graphical-session blockers remain visible, including when a target matches just one source. The actual backend `required` action and `last_transition` remain separate observations. This does not cancel or start a switch.
+
+`nix/test-graphics.nix` checks all three packaged JSON predictions and `Preview only · AsusMuxDgpu → Unavailable` with the disagreement blocker in terminal output. The coherent dedicated fixture still produces the blocked reboot preview for Hybrid. The VM does not verify physical MUX state.
+
 ### MUX actions before reboot
 
 `Reboot` is the user action reported for a MUX transition, not a promise that supergfxd defers changes until reboot. In supergfxctl 5.2.7 `controller.rs::set_gfx_mode` stages work asynchronously. `actions.rs::action_list_for_switch` includes no `WaitLogout` for either direction. On the NVIDIA paths, `StagedAction::perform`, `config.rs::{check_vulkan_icd,create_modprobe_conf}` and `lib.rs::toggle_nvidia_powerd` show these differences:
