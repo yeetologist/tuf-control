@@ -148,6 +148,15 @@ In central modes, **Graphics → Read status** or `tufctl gpu status --json` req
 
 [Switch tracking and panel evidence](docs/evidence/graphics.md#pending-transitions-and-panel-evidence): repeat **Read status** to compare the last pending target observed by this controller with current supergfxd reports. `last_transition` is in memory only. If supergfxd reports an [action without a known target](docs/evidence/graphics.md#actions-without-a-pending-target), it shows `action_pending` with `target: null`. A cleared request is not proof of cancellation or rollback. Do not resend it or request the opposite mode to cancel. `devices[].edp` and [`devices[].external`](docs/evidence/graphics.md#external-display-evidence-after-a-switch-or-reboot) show cached internal, DisplayPort and HDMI-A connector and encoder state per active adapter. A sleeping GPU has unavailable evidence, not a confirmed disconnect. No central mode or cancellation writes.
 
+**[Compare two saved graphics snapshots](docs/evidence/graphics.md#offline-graphics-comparison)** without contacting the controller. Use two private files from `tufctl gpu status --json`, not a V/F draft. The first is the original observation; the second is the later observation.
+
+```text
+tufctl gpu compare before.json after.json
+tuf-control --gpu-compare before.json after.json
+```
+
+The CLI and GUI compare idle mode, PCI identities, cached display connectors and service states separately. `incomplete` means a comparison lacks evidence, not a disconnect. Even four `same` results do not prove restoration. No `--apply` option.
+
 [Switch previews](docs/evidence/graphics.md#switch-ownership-checks) flag potential conflicts with ASUS shutdown settings, LACT reapplication, NVIDIA power services and pending systemd jobs. A clear preview is not permission to switch or proof of a safe return route.
 
 Even with zero graphical sessions, an [Integrated → Hybrid failure](docs/evidence/graphics.md#hybrid-switch-fallback) can make supergfxd attempt the reverse switch and forcibly terminate GPU clients. The preview flags this as a blocker. TUF Control does not request the switch.
