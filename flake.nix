@@ -5,7 +5,7 @@
     system = "x86_64-linux";
     pkgs = nixpkgs.legacyPackages.${system};
     backend = pkgs.callPackage ./nix/supergfxctl {};
-    verifier = pkgs.callPackage ./nix/supergfxctl { verificationOnly = true; };
+    verifier = verifyMode: pkgs.callPackage ./nix/supergfxctl { inherit verifyMode; };
     app = pkgs.callPackage ./nix/package.nix {};
     recovery = pkgs.callPackage ./nix/recovery-package.nix {};
     identity = pkgs.callPackage ./nix/supergfxctl/identify-package.nix { inherit backend; };
@@ -28,9 +28,11 @@
     packages.${system} = {
       tuf-recover = recovery;
       supergfxctl-fa507ui = backend;
-      supergfx-verify-fa507ui = verifier;
+      supergfx-verify-fa507ui = verifier "AsusMuxDgpu";
+      supergfx-verify-hybrid-fa507ui = verifier "Hybrid";
       supergfx-identify-fa507ui = identity;
-      test-supergfx-verify = import ./nix/test-supergfx.nix { inherit pkgs; backend = verifier; package = app; verify = true; };
+      test-supergfx-verify = import ./nix/test-supergfx.nix { inherit pkgs; package = app; verifyMode = "AsusMuxDgpu"; };
+      test-supergfx-verify-hybrid = import ./nix/test-supergfx.nix { inherit pkgs; package = app; verifyMode = "Hybrid"; };
       test-supergfx-return = import ./nix/test-supergfx.nix { inherit pkgs backend; package = app; console = true; };
       test-supergfx = import ./nix/test-supergfx.nix { inherit pkgs backend; package = app; };
       tuf-session = app;

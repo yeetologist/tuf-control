@@ -1,8 +1,11 @@
-{ supergfxctl, lib, writeText, verificationOnly ? false }:
+{ supergfxctl, lib, writeText, verifyMode ? null }:
 assert supergfxctl.version == "5.2.7";
+assert builtins.elem verifyMode [ null "AsusMuxDgpu" "Hybrid" ];
 let
-  dedicated = writeText "dedicated.json" (builtins.toJSON {
-    mode = "AsusMuxDgpu";
+  verificationOnly = verifyMode != null;
+  hybrid = verifyMode == "Hybrid";
+  expected = writeText (if hybrid then "hybrid.json" else "dedicated.json") (builtins.toJSON {
+    mode = verifyMode;
     vfio_enable = false;
     vfio_save = false;
     always_reboot = false;
@@ -11,7 +14,7 @@ let
     hotplug_type = "None";
   });
 in supergfxctl.overrideAttrs (old: {
-  pname = if verificationOnly then "supergfx-verify-fa507ui" else "supergfxctl-fa507ui";
+  pname = if verificationOnly then "supergfx-verify${lib.optionalString hybrid "-hybrid"}-fa507ui" else "supergfxctl-fa507ui";
   cargoDeps = supergfxctl.cargoDeps;
   postPatch = old.postPatch + ''
     echo '285e570f9649b158d36b584b3a8abb3d0f59b60b5c294f623d6be2e3c2f359e5  src/pci_device.rs' | sha256sum -c -
@@ -49,7 +52,7 @@ in supergfxctl.overrideAttrs (old: {
       /async fn mode(/,/^    }$/c\    async fn mode(&self) -> zbus::fdo::Result<GfxMode> { crate::staging::reported(&*self.config.lock().await) }
     ' src/zbus_iface.rs
   '' + (if verificationOnly then ''
-    substituteInPlace src/lib.rs --replace-fail /etc/supergfxd.conf ${dedicated}
+    substituteInPlace src/lib.rs --replace-fail /etc/supergfxd.conf ${expected}
     sed -i '
       s/use log::{error, info, warn};/use log::{error, warn};/
       /async fn supported(/,/^    }$/c\    async fn supported(&self) -> zbus::fdo::Result<Vec<GfxMode>> { let mode = self.mode().await?; Ok(self.get_supported_modes().await.into_iter().filter(|m| *m == mode).collect()) }

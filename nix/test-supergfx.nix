@@ -1,5 +1,7 @@
-{ pkgs, package, backend, console ? false, verify ? false }:
+{ pkgs, package, backend ? null, console ? false, verifyMode ? null }:
 let
+  verify = verifyMode != null;
+  hybrid = verifyMode == "Hybrid";
   masks = [ "asusd.service" "asus-shutdown.service" "lactd.service" "tuf-initialize.service" "tuf-restore.service" "tuf-power.timer" ];
   fake = pkgs.runCommand "supergfx-test-commands" {} ''
     mkdir -p $out/bin
@@ -10,11 +12,11 @@ let
     done
   '';
 in pkgs.testers.runNixOSTest {
-  name = if verify then "tuf-supergfx-verify" else if console then "tuf-supergfx-return" else "tuf-supergfx";
+  name = if verify then "tuf-supergfx-verify${pkgs.lib.optionalString hybrid "-hybrid"}" else if console then "tuf-supergfx-return" else "tuf-supergfx";
   nodes.machine = { ... }: {
     boot.kernelParams = map (unit: "systemd.mask=${unit}") masks;
     imports = [ ./module.nix ] ++ pkgs.lib.optional verify ./verify-supergfx.nix;
-    services.tuf-control = { enable = true; mode = if console then "recovery" else "observe"; users = [ "operator" ]; inherit package; };
+    services.tuf-control = { enable = true; mode = if console then "recovery" else "observe"; users = [ "operator" ]; inherit package; } // pkgs.lib.optionalAttrs verify { verifyGraphicsMode = verifyMode; };
     users.users.operator.isNormalUser = true;
     services.dbus.packages = pkgs.lib.optional (!verify) backend;
     environment.systemPackages = [ pkgs.util-linux ] ++ pkgs.lib.optional (!verify) backend;
@@ -31,7 +33,7 @@ in pkgs.testers.runNixOSTest {
         echo FA507UI >class/dmi/id/board_name
         echo 'ASUSTeK COMPUTER INC.' >class/dmi/id/sys_vendor
         echo FA507UI >class/dmi/id/product_name
-        if ! test -f /var/lib/fake-mux; then echo ${if console then "1" else "0"} >/var/lib/fake-mux; fi
+        if ! test -f /var/lib/fake-mux; then echo ${if console || hybrid then "1" else "0"} >/var/lib/fake-mux; fi
         cp /var/lib/fake-mux devices/platform/asus-nb-wmi/gpu_mux_mode
         echo 0 >devices/platform/asus-nb-wmi/dgpu_disable
         for attr in gpu_mux_mode dgpu_disable; do
@@ -66,7 +68,7 @@ in pkgs.testers.runNixOSTest {
         amd_panel=devices/pci0000:00/0000:66:00.0/drm/card2/card2-eDP-2
         if test "$(cat /var/lib/fake-mux)" = 1; then
           mode=Hybrid
-          ${pkgs.lib.optionalString (!console) ''echo 0x030200 >"$d/class"''}
+          ${pkgs.lib.optionalString (!console && !verify) ''echo 0x030200 >"$d/class"''}
           port "$nv_panel" disconnected disabled
           port "$amd_panel" connected enabled
         else
@@ -143,7 +145,7 @@ in pkgs.testers.runNixOSTest {
         machine.succeed(f'echo "{read(boot_id)} {owner()} {mode}" >{permit}')
     def call():
         return 'busctl call '+owner()+' /org/supergfxctl/Gfx org.supergfxctl.Daemon '
-  '' + (if verify then import ./test-supergfx-verify.nix else if console then import ./test-supergfx-return.nix else ''
+  '' + (if verify then import ./test-supergfx-verify.nix { inherit verifyMode; } else if console then import ./test-supergfx-return.nix else ''
     machine.wait_for_unit('tuf-controld.service')
     status="su -s /bin/sh operator -c 'tufctl gpu status --json'"
     def start(mode):
