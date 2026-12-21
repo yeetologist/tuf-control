@@ -94,6 +94,18 @@ fn trial_leg(
     Ok("rescan-after-enable")
 }
 
+fn check_firmware(leg: &str) -> Result<()> {
+    if leg == "rescan-after-enable" {
+        let views = tuf_hardware::graphics::recovery_firmware(Path::new("/run/gfx/sys"));
+        require(
+            views
+                .iter()
+                .all(|view| view.blocker(tuf_core::graphics::Mode::Hybrid).is_none()),
+        )?;
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     let capture = match args.next() {
@@ -140,6 +152,7 @@ fn main() -> Result<()> {
         .rsplit_once(' ')
         .ok_or_else(|| Error::other("missing trial leg"))?;
     require(leg == trial_leg(session, state, fixture, boot, binding)?)?;
+    check_firmware(leg)?;
     let action = GuestScan::prepare(fixture, binding)?;
     claim(session, &saved)?;
     let mut record = File::options()
@@ -150,7 +163,9 @@ fn main() -> Result<()> {
     record.write_all(saved.as_bytes())?;
     record.sync_all()?;
     File::open(state)?.sync_all()?;
+    check_firmware(leg)?;
     action.execute()?;
+    check_firmware(leg)?;
     match fixture {
         GuestPair::Virtio => println!("guest pair bound; review required"),
         GuestPair::MixedHda => {

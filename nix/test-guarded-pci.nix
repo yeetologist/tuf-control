@@ -151,17 +151,31 @@ in pkgs.testers.runNixOSTest {
     mixed.fail(flag_action+' enable extra')
     assert flag_state('0')
     absent()
+    mixed.succeed('mkdir -p /run/gfx/sys/class/dmi/id; echo FA507UI >/run/gfx/sys/class/dmi/id/board_name')
+    def blocked_scan():
+        arm(mixed,fresh)
+        rejected(mixed)
+        absent()
+        assert read(mixed,permit)==fresh
+        mixed.succeed(f'rm {permit}')
     mixed.succeed(flag_action+' disable')
     assert not flag_state('1') and read(mixed,wmi+'/dgpu_disable')=='1'
+    blocked_scan()
     mixed.succeed(f'echo 1 >{attrs}/dgpu_disable/current_value')
     assert flag_state('1')
-    absent()
+    blocked_scan()
     mixed.succeed(flag_action+' enable')
     assert not flag_state('0') and read(mixed,wmi+'/dgpu_disable')=='0'
-    absent()
+    blocked_scan()
     mixed.succeed(f'echo 0 >{attrs}/dgpu_disable/current_value')
     assert flag_state('0')
     absent()
+    mixed.succeed(f'echo 0 >{wmi}/gpu_mux_mode; echo 0 >{attrs}/gpu_mux_mode/current_value')
+    blocked_scan()
+    mixed.succeed(f'echo 1 >{wmi}/gpu_mux_mode; rm {attrs}/gpu_mux_mode/current_value')
+    blocked_scan()
+    mixed.succeed(f'echo 1 >{attrs}/gpu_mux_mode/current_value')
+    assert flag_state('0')
     arm(mixed,fresh)
     assert mixed.succeed(action).strip()=='unbound endpoint and HDA playback observed; review required'
     attempted(mixed,fresh)
