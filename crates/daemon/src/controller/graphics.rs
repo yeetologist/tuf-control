@@ -6,7 +6,7 @@ use std::{
     os::unix::net::UnixStream,
     time::Duration,
 };
-use tuf_core::graphics::{Action, AsusGraphics, Hotplug, Mode, Switching};
+use tuf_core::graphics::{Action, AsusGraphics, BackendVendor, Hotplug, Mode, Switching};
 use tuf_hardware::graphics::asus_graphics;
 use tuf_protocol::{Request, curve::UniqueValue};
 use zbus::{
@@ -73,7 +73,12 @@ fn switching(proxy: &Proxy<'_>) -> Option<Switching> {
         u64,
         u32,
     ) = proxy.call("Config", &()).ok()?;
+    let vendor = proxy
+        .call::<_, _, String>("Vendor", &())
+        .ok()
+        .and_then(|value| serde_json::from_value::<BackendVendor>(Value::String(value)).ok());
     Some(Switching {
+        vendor,
         reported,
         configured: mode(configured)?,
         supported,

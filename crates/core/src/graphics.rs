@@ -124,8 +124,21 @@ impl AsusGraphics {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BackendVendor {
+    Nvidia,
+    #[serde(rename = "AMD")]
+    Amd,
+    Intel,
+    #[serde(rename = "ASUS dGPU disabled")]
+    AsusDisabled,
+    Unknown,
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Switching {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vendor: Option<BackendVendor>,
     pub reported: Mode,
     pub configured: Mode,
     pub supported: Vec<Mode>,
@@ -254,7 +267,14 @@ impl Switching {
         job_pending: Option<bool>,
         asus: AsusGraphics,
     ) -> [Preview; 3] {
-        let blockers = switch_blockers(services, job_pending);
+        let mut blockers = switch_blockers(services, job_pending);
+        match self.vendor {
+            Some(BackendVendor::Nvidia) => (),
+            Some(BackendVendor::Amd | BackendVendor::Intel) => {
+                blockers.push("supergfxd dGPU vendor does not match NVIDIA");
+            }
+            _ => blockers.push("supergfxd dGPU vendor not confirmed"),
+        }
         [Mode::Hybrid, Mode::Integrated, Mode::AsusMuxDgpu].map(|target| {
             let mut preview = self.preview(target, sessions);
             if let Some(reason) = asus.blocker(self.reported) {
@@ -387,8 +407,46 @@ mod tests {
     }
 
     #[test]
+    fn switch_requires_the_backend_to_identify_the_nvidia_dgpu() {
+        let mut s = Switching {
+            vendor: None,
+            reported: Hybrid,
+            configured: Hybrid,
+            supported: vec![Hybrid, Integrated, AsusMuxDgpu],
+            pending: None,
+            required: Action::Nothing,
+            always_reboot: false,
+            no_logind: false,
+            hotplug_type: Hotplug::None,
+        };
+        let asus = AsusGraphics {
+            mux_optimus: Some(true),
+            dgpu_disabled: Some(false),
+        };
+        for vendor in [
+            None,
+            Some(BackendVendor::Unknown),
+            Some(BackendVendor::AsusDisabled),
+            Some(BackendVendor::Intel),
+            Some(BackendVendor::Amd),
+            Some(BackendVendor::Nvidia),
+        ] {
+            s.vendor = vendor;
+            let [same, integrated, dedicated] = s.previews(Some(0), &Value::Null, None, asus);
+            assert_eq!(same.blockers, Vec::<&str>::new());
+            for p in [integrated, dedicated] {
+                assert_eq!(
+                    p.blockers.iter().any(|b| b.contains("dGPU vendor")),
+                    vendor != Some(BackendVendor::Nvidia)
+                );
+            }
+        }
+    }
+
+    #[test]
     fn switch_previews_require_quiet_writers_but_keep_backend_actions() {
         let mut s = Switching {
+            vendor: Some(BackendVendor::Nvidia),
             reported: Hybrid,
             configured: Hybrid,
             supported: vec![Hybrid, Integrated, AsusMuxDgpu],
@@ -447,6 +505,7 @@ mod tests {
     #[test]
     fn pending_is_not_completion_and_preview_never_schedules_work() {
         let mut s = Switching {
+            vendor: Some(BackendVendor::Nvidia),
             reported: Hybrid,
             configured: Hybrid,
             supported: vec![Hybrid, Integrated, AsusMuxDgpu],
@@ -478,6 +537,7 @@ mod tests {
     fn hybrid_preview_blocks_destructive_fallback_even_without_sessions() {
         for (no_logind, always_reboot) in [(false, false), (true, false), (false, true)] {
             let s = Switching {
+                vendor: Some(BackendVendor::Nvidia),
                 reported: Integrated,
                 configured: Integrated,
                 supported: vec![Hybrid, Integrated, AsusMuxDgpu],
@@ -516,6 +576,7 @@ mod tests {
         for policy in [Hotplug::Std, Hotplug::Asus, Hotplug::None] {
             for source in [Hybrid, Integrated, AsusMuxDgpu] {
                 let mut s = Switching {
+                    vendor: Some(BackendVendor::Nvidia),
                     reported: source,
                     configured: source,
                     supported: vec![Hybrid, Integrated, AsusMuxDgpu],
@@ -558,6 +619,7 @@ mod tests {
     fn dedicated_preview_distinguishes_work_before_reboot() {
         for source in [Hybrid, Integrated, AsusMuxDgpu] {
             let s = Switching {
+                vendor: Some(BackendVendor::Nvidia),
                 reported: source,
                 configured: source,
                 supported: vec![Hybrid, Integrated, AsusMuxDgpu],
@@ -588,6 +650,7 @@ mod tests {
     #[test]
     fn conflicting_modes_never_predict_a_noop_or_a_transition() {
         let s = Switching {
+            vendor: Some(BackendVendor::Nvidia),
             reported: AsusMuxDgpu,
             configured: Hybrid,
             supported: vec![AsusMuxDgpu],
@@ -618,6 +681,7 @@ mod tests {
     fn dedicated_exit_distinguishes_integrated_startup_from_immediate_mux_work() {
         for hotplug_type in [Hotplug::None, Hotplug::Std, Hotplug::Asus] {
             let mut s = Switching {
+                vendor: Some(BackendVendor::Nvidia),
                 reported: AsusMuxDgpu,
                 configured: AsusMuxDgpu,
                 supported: vec![Hybrid, Integrated, AsusMuxDgpu],
@@ -664,6 +728,7 @@ mod tests {
     #[test]
     fn mux_only_supported_list_is_not_a_switch_authorization() {
         let mut s = Switching {
+            vendor: Some(BackendVendor::Nvidia),
             reported: AsusMuxDgpu,
             configured: Hybrid,
             supported: vec![AsusMuxDgpu],
@@ -692,6 +757,7 @@ mod tests {
     fn action_without_target_is_retained_as_unresolved_evidence() {
         let mut t = Tracker::default();
         let mut s = Switching {
+            vendor: Some(BackendVendor::Nvidia),
             reported: Hybrid,
             configured: Hybrid,
             supported: vec![Hybrid, Integrated, AsusMuxDgpu],
@@ -729,6 +795,7 @@ mod tests {
     fn cleared_pending_is_not_a_cancellation_receipt() {
         let mut t = Tracker::default();
         let mut s = Switching {
+            vendor: Some(BackendVendor::Nvidia),
             reported: Hybrid,
             configured: Hybrid,
             supported: vec![Hybrid, Integrated, AsusMuxDgpu],

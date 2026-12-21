@@ -126,6 +126,10 @@ let
                 Path('/run/fixture/sys/bus/pci/devices/0000:02:00.0/power/runtime_status').write_text('suspended')
             return '5.2.7' if state() != 'old' else '5.0.0'
         @method()
+        def Vendor(self) -> 's':
+            vendor=Path('/run/fixture/vendor')
+            return vendor.read_text().strip() if vendor.exists() else 'Nvidia'
+        @method()
         def Mode(self) -> 'u':
             return {'mux':5,'mismatch':5,'integrated':1}.get(state(),0)
         @method()
@@ -494,6 +498,20 @@ in pkgs.testers.runNixOSTest {
     assert 'Blocked: Integrated startup can stop the NVIDIA power service, kill GPU clients' in output,output
     assert 'Note: Hybrid startup may rescan PCI' in output,output
     assert accepted()==0
+    machine.succeed('echo AMD >/run/fixture/vendor')
+    mismatch=run()
+    for preview in mismatch['previews']:
+        assert ('supergfxd dGPU vendor does not match NVIDIA' in preview['blockers'])==(preview['target']!='AsusMuxDgpu'),preview
+    assert mismatch['supergfxd']['vendor']=='AMD' and mismatch['active_nvidia']=='0000:02:00.0'
+    assert mismatch['can_probe'] and not mismatch['writable']
+    output=machine.succeed(terminal)
+    assert 'supergfxd dGPU vendor · AMD' in output and 'Blocked: supergfxd dGPU vendor does not match NVIDIA' in output
+    machine.succeed('echo unrecognized-vendor >/run/fixture/vendor')
+    unknown=run()
+    assert 'vendor' not in unknown['supergfxd'] and 'unrecognized-vendor' not in json.dumps(unknown)
+    assert 'supergfxd dGPU vendor not confirmed' in unknown['previews'][0]['blockers']
+    machine.succeed('rm /run/fixture/vendor')
+    assert run()['supergfxd']['vendor']=='Nvidia' and accepted()==0
     machine.succeed(op('status')+' >/var/tmp/dedicated.json')
     machine.fail(op('limit 95 --apply'))
     machine.fail(op('mode AsusMuxDgpu'))

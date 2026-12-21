@@ -129,6 +129,7 @@ fn transitions(v: &Value) -> Vec<String> {
             text(&s["configured"]),
             names(&s["supported"])
         ),
+        format!("supergfxd dGPU vendor · {}", text(&s["vendor"])),
         format!(
             "Configured dGPU hotplug · {}",
             match s["hotplug_type"].as_str() {

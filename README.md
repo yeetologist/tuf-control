@@ -159,7 +159,7 @@ tuf-control --gpu-compare before.json after.json
 
 The CLI and GUI compare idle mode, PCI identities, runtime power states, cached display connectors and service states separately. For example, a matching NVIDIA adapter can go from `active` to `suspended` while its connector comparison is `incomplete`. A missing adapter is not evidence of suspension. Even five `same` results do not prove restoration. No `--apply` option.
 
-[Switch previews](docs/evidence/graphics.md#switch-ownership-checks) flag potential conflicts with ASUS shutdown settings, LACT reapplication, NVIDIA power services and pending systemd jobs. A clear preview is not permission to switch or proof of a safe return route.
+[Switch previews](docs/evidence/graphics.md#switch-ownership-checks) flag potential conflicts with ASUS shutdown settings, LACT reapplication, NVIDIA power services and pending systemd jobs. An [unexpected supergfxd dGPU vendor](docs/evidence/graphics.md#discrete-gpu-vendor-conflict) also blocks mode changes. On the FA507UI, the backend can report AMD as the discrete GPU while the RTX 4070 Laptop drives both displays. A clear preview is not permission to switch or proof of a safe return route.
 
 Even with zero graphical sessions, an [Integrated → Hybrid failure](docs/evidence/graphics.md#hybrid-switch-fallback) can make supergfxd attempt the reverse switch and forcibly terminate GPU clients. The preview flags this as a blocker. TUF Control does not request the switch.
 
