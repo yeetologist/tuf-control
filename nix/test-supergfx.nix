@@ -184,6 +184,21 @@ in pkgs.testers.runNixOSTest {
         assert sample['asus_graphics']['mux_optimus']==(flag==1) and not sample['can_probe']
         assert sample['last_transition']==dict(target=mode,action='Reboot',progress='pending')
         check_routes(sample['devices'],source=='Hybrid')
+        for path,value in [(mux,str(1-flag)),(nv+'device','0x1111'),(wmi+'dgpu_disable','1')]:
+            original=read(path)
+            machine.succeed(f'echo {value} >{path}')
+            drift=json.loads(machine.succeed(status))
+            assert drift['supergfxd'] is None and drift['previews'] is None,drift['supergfxd']
+            assert drift['last_transition']==dict(target=mode,action='Reboot',progress='backend_unavailable')
+            machine.fail(call()+'Mode')
+            machine.fail(command)
+            assert read(path)==value
+            machine.succeed(f'echo {original} >{path}')
+            assert json.loads(machine.succeed(status))['supergfxd']==gfx
+        machine.succeed('mv /run/tuf-mux/attempted /run/gfx/saved-attempt')
+        machine.fail(call()+'Mode')
+        machine.succeed('mv /run/gfx/saved-attempt /run/tuf-mux/attempted')
+        assert read(mux)==read(mirror)==str(flag)
         machine.fail(command)
         machine.fail('systemctl restart supergfxd')
         machine.succeed('test -f /run/tuf-mux/attempted')

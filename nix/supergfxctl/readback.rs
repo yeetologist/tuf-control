@@ -56,11 +56,10 @@ pub fn load() -> Result<GfxConfig, GfxError> {
 }
 
 pub(crate) fn reported(config: &GfxConfig) -> fdo::Result<GfxMode> {
-    if config.pending_mode.is_none() && Path::new(ATTEMPT).try_exists().unwrap_or(true) {
+    if Path::new(ATTEMPT).try_exists().ok() != Some(config.pending_mode.is_some()) {
         return Err(fdo::Error::Failed("MUX attempt unresolved".into()));
     }
-    if config.pending_mode.is_none() {
-        verify(config.mode).map_err(|_| fdo::Error::Failed("Graphics readback changed".into()))?;
-    }
+    verify(config.pending_mode.unwrap_or(config.mode))
+        .map_err(|_| fdo::Error::Failed("Graphics readback changed".into()))?;
     Ok(config.mode)
 }
