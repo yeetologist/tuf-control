@@ -23,6 +23,11 @@ struct Scope {
 }
 
 impl State {
+    pub(super) fn initial(data: &Value) -> Self {
+        let mut state = Self::default();
+        state.session.observe(source(data), tuf_protocol::now_ms());
+        state
+    }
     fn reap(&mut self) -> Result<()> {
         if let Some(scope) = &self.command {
             let mut watch = [PollFd::new(&scope.socket, PollFlags::empty())];
@@ -115,9 +120,7 @@ impl Controller {
             .automation
             .lock()
             .map_err(|_| Error::other("preview unavailable"))?;
-        state
-            .session
-            .observe(source(data), (self.paths.now)().saturating_mul(1000));
+        state.session.observe(source(data), tuf_protocol::now_ms());
         state.reap()
     }
 
@@ -148,7 +151,7 @@ impl Controller {
         let source =
             source(data).ok_or_else(|| Error::other("unknown or multiple power sources"))?;
         let (store, persisted) = self.paths.load_policy()?;
-        let now = (self.paths.now)().saturating_mul(1000);
+        let now = tuf_protocol::now_ms();
         let battery = data["battery"]["telemetry"]["capacity_percent"]
             .as_u64()
             .and_then(|n| u8::try_from(n).ok())

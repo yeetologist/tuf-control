@@ -1,4 +1,6 @@
-use super::{Lifetime, Manual, PolicyStore, PowerSource, Restrictions, Scenario, Simulation};
+use super::{
+    Decision, Lifetime, Manual, PolicyStore, PowerSource, Restrictions, Scenario, Simulation,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -47,8 +49,41 @@ pub struct Evidence<'a> {
     pub command: Option<&'a str>,
 }
 
+#[derive(Default, Clone, Copy)]
+enum Supply {
+    #[default]
+    Initial,
+    Unknown,
+    Confirming(PowerSource, u64),
+    Established(PowerSource),
+}
+
+impl Supply {
+    fn observe(self, source: Option<PowerSource>, now_ms: u64) -> Self {
+        let Some(source) = source else {
+            return Self::Unknown;
+        };
+        if source == PowerSource::Battery {
+            return Self::Established(source);
+        }
+        match self {
+            Self::Initial => Self::Established(source),
+            Self::Established(previous) if previous == source => self,
+            Self::Confirming(previous, start) if previous == source && now_ms >= start => {
+                if now_ms - start >= 4000 {
+                    Self::Established(source)
+                } else {
+                    self
+                }
+            }
+            _ => Self::Confirming(source, now_ms),
+        }
+    }
+}
+
 #[derive(Default, Clone)]
 pub struct Session {
+    supply: Supply,
     paused: bool,
     manual: Option<(u64, Manual)>,
 }
@@ -60,6 +95,7 @@ impl Session {
     }
 
     pub fn observe(&mut self, source: Option<PowerSource>, now_ms: u64) {
+        self.supply = self.supply.observe(source, now_ms);
         if self
             .manual
             .as_ref()
@@ -137,7 +173,7 @@ impl Session {
             .as_ref()
             .filter(|(revision, _)| *revision == store.revision)
             .map(|(_, m)| m.clone());
-        Scenario {
+        let mut report = Scenario {
             source,
             now_ms,
             battery_percent,
@@ -150,6 +186,16 @@ impl Session {
             running: applications.map(|a| a.running.clone()),
             command: command.map(str::to_owned),
         }
-        .simulate(store)
+        .simulate(store)?;
+        if matches!(
+            report.decision,
+            Decision::Rule { .. } | Decision::SourceDefault { .. }
+        ) && matches!(self.supply, Supply::Confirming(..) | Supply::Unknown)
+        {
+            report.decision = Decision::ConfirmingSource;
+            report.variant = None;
+            report.snapshot = None;
+        }
+        Ok(report)
     }
 }

@@ -194,6 +194,13 @@ pkgs.testers.runNixOSTest {
     managed.succeed("echo 0 > /run/fixture/power/ACAD/online; tuf-controld power-event")
     managed.wait_until_succeeds(operator("explain") + " | grep source_default", timeout=12)
     assert explain()["decision"]["workload"] == store["source_defaults"]["battery"]
+    managed.succeed("echo 1 > /run/fixture/power/ACAD/online; tuf-controld power-event")
+    managed.wait_until_succeeds(operator("explain") + " | grep confirming_source", timeout=3)
+    pending = explain()
+    assert pending["source"] == "ac" and pending["snapshot"] is None and pending["coverage"] is None, pending
+    assert pending["matches"][0]["id"] == "on-ac" and not pending["applied"]
+    managed.wait_until_succeeds(operator("explain") + " | grep -F 'Rule: on-ac'", timeout=12)
+    assert explain()["decision"] == result["decision"]
     managed.succeed(f"test $(cat {attr}) = 80")
   '';
 }

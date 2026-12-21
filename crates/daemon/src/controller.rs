@@ -219,12 +219,15 @@ pub(super) struct Controller {
 }
 impl Controller {
     pub(super) fn new(paths: Paths, mode: &str) -> Self {
-        let latest = RwLock::new((Instant::now(), paths.snapshot(mode)));
+        let now = Instant::now();
+        let snapshot = paths.snapshot(mode);
+        let automation = Mutex::new(automation::State::initial(&snapshot));
+        let latest = RwLock::new((now, snapshot));
         Self {
             paths,
             mode: mode.to_owned(),
             latest,
-            automation: Mutex::default(),
+            automation,
             writer: Mutex::new(()),
             graphics_lock: Mutex::default(),
             powerd_lease: Mutex::new(None),

@@ -18,6 +18,7 @@
     {"at_ms":60800,"source":"battery","restrictions":{"exclusive":true,"recovery":true}},
     {"at_ms":60900,"source":"battery","change":{"action":"pause"}},
     {"at_ms":61000,"source":"battery","change":{"action":"release"}},
-    {"at_ms":61100,"source":"ac","change":{"action":"resume"}}
+    {"at_ms":61100,"source":"ac","change":{"action":"resume"}},
+    {"at_ms":65100,"source":"ac"}
   ]
 }

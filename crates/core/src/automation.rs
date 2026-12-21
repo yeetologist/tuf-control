@@ -108,6 +108,7 @@ pub enum Decision {
     Command { workload: String },
     Paused,
     Disabled,
+    ConfirmingSource,
     Rule { workload: String, rule: String },
     SourceDefault { workload: String },
     NoDefault,
@@ -122,9 +123,12 @@ impl Decision {
             | Self::Command { workload }
             | Self::Rule { workload, .. }
             | Self::SourceDefault { workload } => Some(workload),
-            Self::Recovery | Self::Exclusive | Self::Paused | Self::Disabled | Self::NoDefault => {
-                None
-            }
+            Self::Recovery
+            | Self::Exclusive
+            | Self::Paused
+            | Self::Disabled
+            | Self::ConfirmingSource
+            | Self::NoDefault => None,
         }
     }
 }

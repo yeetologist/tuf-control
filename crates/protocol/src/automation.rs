@@ -56,6 +56,9 @@ fn reason(decision: &Decision) -> String {
         Decision::Manual { .. } => "Manual override".into(),
         Decision::Command { .. } => "Command scope".into(),
         Decision::Paused => "Automation paused · no reset".into(),
+        Decision::ConfirmingSource => {
+            "Waiting for a confirming external power sample · No automatic selection".into()
+        }
         Decision::Disabled => "Automation disabled".into(),
         Decision::Rule { rule, .. } => format!("Rule: {rule}"),
         Decision::SourceDefault { .. } => "Power-source default".into(),

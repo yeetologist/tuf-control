@@ -324,3 +324,29 @@ fn replay_never_accepts_partial_or_blocked_command_history() {
         assert!(timeline(&events).is_err());
     }
 }
+
+#[test]
+fn external_power_requires_fresh_confirmation_but_loss_is_immediate() {
+    let steps = timeline(&json!([
+        {"source":"battery","at_ms":0},
+        {"source":"ac","at_ms":100},
+        {"source":"battery","at_ms":200},
+        {"source":"usb_c","at_ms":300},
+        {"source":"ac","at_ms":4200},
+        {"source":"ac","at_ms":8199},
+        {"source":"ac","at_ms":8200},
+        {"source":"usb_c","at_ms":8300,"restrictions":{"recovery":true}},
+        {"source":"battery","at_ms":8400}
+    ]))
+    .unwrap();
+    for i in [1, 3, 4, 5] {
+        let result = &steps[i].result;
+        assert_eq!(result.decision, Decision::ConfirmingSource);
+        assert!(result.snapshot.is_none() && result.variant.is_none());
+    }
+    assert_eq!(steps[6].result.decision.workload(), Some("balanced"));
+    assert_eq!(steps[7].result.decision, Decision::Recovery);
+    for i in [0, 2, 8] {
+        assert_eq!(steps[i].result.decision.workload(), Some("silent"));
+    }
+}

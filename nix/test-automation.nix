@@ -86,7 +86,8 @@ in pkgs.testers.runNixOSTest {
     assert timeline['offline'] and not timeline['applied'] and not timeline['writable']
     assert 'org.test.Writer' not in json.dumps(timeline)
     steps=timeline['steps']
-    assert [step['result']['decision']['reason'] for step in steps]==['rule','manual','source_default','command','manual','command','source_default','pinned','exclusive','recovery','pinned','paused','rule']
+    assert [step['result']['decision']['reason'] for step in steps]==['rule','manual','source_default','command','manual','command','source_default','pinned','exclusive','recovery','pinned','paused','confirming_source','rule']
+    assert steps[-2]['result']['snapshot'] is None and steps[-2]['result']['matches'][0]['id']=='on-ac'
     assert steps[0]['result']['decision']['rule']=='editor' and steps[-1]['result']['decision']['rule']=='on-ac'
     assert steps[6]['command_event']=='failed' and steps[6]['command'] is None
     assert steps[10]['paused'] and steps[10]['result']['source']=='battery'
