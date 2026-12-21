@@ -1,0 +1,20 @@
+{
+  "source": "ac",
+  "automatic": true,
+  "running": ["org.blender.Blender"],
+  "focused": "org.blender.Blender",
+  "rules": [
+    {
+      "id": "render-on-ac",
+      "priority": 80,
+      "when": {"source": "ac", "running": "org.blender.Blender"},
+      "workload": "render"
+    },
+    {
+      "id": "focused-editor",
+      "priority": 40,
+      "when": {"focused": "org.blender.Blender"},
+      "workload": "balanced"
+    }
+  ]
+}

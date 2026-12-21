@@ -39,6 +39,7 @@
       default = app; tuf-control = app; tufctl = app; tuf-controld = app;
       test-legacy-order = import ./nix/test-legacy-order.nix { inherit pkgs; package = app; };
       test-controller = import ./nix/test.nix { inherit pkgs; package = app; };
+      test-automation = import ./nix/test-automation.nix { inherit pkgs; package = app; };
       test-cooling = import ./nix/test-cooling.nix { inherit pkgs; package = app; };
       test-cpu = import ./nix/test-cpu.nix { inherit pkgs; package = app; };
       test-session = import ./nix/test-session.nix { inherit pkgs; package = app; };

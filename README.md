@@ -80,6 +80,15 @@ tufctl policy restore 0
 
 Saving, migrating, importing or restoring a policy revision never writes to hardware. Review permissions before saving a policy store. The central controller does not execute full workloads, restore CPU settings automatically or apply GPU power settings.
 
+### Automation simulator (offline)
+
+```sh
+tufctl automation simulate docs/examples/automation.json --json
+tuf-control --automation-simulate docs/examples/automation.json
+```
+
+Both clients use templates unless you append `--policy STORE.json` with a standalone v2 policy store (not a workload export). No daemon, application scan, command execution or hardware change. The GUI lets you compare sources, toggle Automatic or Paused (`P`), and copy the same JSON (`Ctrl+C`). Each change is an independent what-if, not an event history. See [scenario fields and precedence](docs/evidence/automation.md). Legacy `automation enable`, `disable` and `map` are separate and **not** simulation commands.
+
 ### Manual platform and cooling (experimental)
 
 `services.tuf-control.nativeCooling = true;` opts **managed** deployments into manual control of the ACPI platform profile and both ASUS fan curves. Off by default, including in test specialisations. Disable competing tuners (including tuned and GameMode) and inspect running services before use. The module masks known conflicting units; this is not a lock against other privileged writers. A fresh isolated boot is preferable. Do not run the legacy stack alongside it.

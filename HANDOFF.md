@@ -6,6 +6,8 @@ Start with `git status`, [AGENTS.md](AGENTS.md), [control map](CONTROL_MAP.md) a
 
 Proceed through automation, benchmarks, selective backend retirement and [M12 central command](docs/architecture/roadmap.md#m12--central-command-and-deployment-acceptance). M8 live acceptance remains open, not a prerequisite for independent work. Keep unverified GPU controls out of automation. No new physical authorization; preserve the [single-session boundary](docs/evidence/graphics.md#one-five-stage-session-boundary). This supersedes the earlier M8-only direction below.
 
+[M9 offline simulator](docs/evidence/automation.md) restored from the parked work and integrated into both clients. Source, format, strict Clippy, 211 workspace tests, locked release, flake, packages, 39 isolated release CLI checks and the daemon-free automation VM passed (19.83 s). The unprivileged GUI clipboard matched CLI JSON and paused without selecting a workload. No other guests rerun for the offline slice. Logs in ignored `target/m9/preview/`. No host changes. Do not reapply the old M9 stash. Next: central read-only explanations and quick settings; no activation of unverified controls.
+
 ## Phase 0 and first M1–M3 slice
 
 Branch `central-control` starts at `06788a0` (local main one commit beyond the host lock at `bcb8917`). Source check, formatting, strict Clippy and 15 workspace tests passed before implementation. At that starting revision, CLI/GUI directly invoked ASUS helpers and the socket service could modify recovery markers during status. The old power timer hit its systemd start limit. See [baseline](docs/evidence/fa507ui-baseline.md). Private backups are outside Git. Recheck deployment before testing; no assumption that the temporary masks persist.

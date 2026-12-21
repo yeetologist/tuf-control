@@ -1,3 +1,4 @@
+pub mod automation;
 pub mod curve;
 pub mod graphics;
 pub mod session;

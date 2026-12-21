@@ -47,7 +47,8 @@ gpu draft FILE [FIRST LAST shift MHZ|flatten ANCHOR|restore] (offline JSON only)
 gpu render [--apply --confirm-stress] (5 s FurMark Vulkan + Dynamic Boost; no sudo)
 gpu powerd status | trial [--apply] | workload ID [--apply] | revert TRIAL_ID (15 s service trial only)
 Legacy only: gpu list | gpu mode Hybrid|AsusMuxDgpu|Integrated | screen 60|165
-automation enable|disable|map BATTERY USB_C AC
+automation simulate FILE [--policy STORE] (offline preview only)
+Legacy only: automation enable|disable|map BATTERY USB_C AC
 undervolt lock|allow-experimental|restore-experimental|reset
 recover safe|restore | benchmark [tuf-bench args]";
 fn main() -> ExitCode {
@@ -70,6 +71,26 @@ fn interactive_output(args: &mut Vec<&str>, terminal: bool) -> bool {
 fn run(a: &[&str], interactive: bool) -> Result<()> {
     if a.is_empty() || a == ["--help"] {
         return output(HELP);
+    }
+    if let ["automation", "simulate", rest @ ..] = a {
+        use tuf_protocol::automation::{Simulator, text};
+        let (path, policy) = match rest {
+            [path] => (*path, None),
+            [path, "--policy", store] => (*path, Some(store.as_ref())),
+            _ => {
+                return Err(Error::other(
+                    "automation simulate FILE [--policy STORE] · offline only",
+                ));
+            }
+        };
+        let report = Simulator::load(path.as_ref(), policy)
+            .and_then(|sim| sim.report())
+            .ok_or_else(|| Error::other("invalid automation scenario or workload store"))?;
+        return if interactive {
+            output(&text(&report))
+        } else {
+            show(&report)
+        };
     }
     if let ["display", rest @ ..] = a {
         return show(&display::run(rest)?);

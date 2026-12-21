@@ -1,0 +1,184 @@
+use super::*;
+use crate::policy::{Control, CpuPolicy, CpuSettings, Layer, Resolved};
+use serde_json::json;
+
+fn scenario() -> Scenario {
+    serde_json::from_value(
+        json!({"source":"ac","automatic":true,"running":["app"],"focused":"app","rules":[
+            {"id":"third","priority":10,"workload":"gaming","when":{"running":"app"}},
+            {"id":"first","priority":30,"workload":"render","when":{"focused":"app"}},
+            {"id":"second","priority":30,"workload":"compile","when":{"source":"ac"}}
+        ]}),
+    )
+    .unwrap()
+}
+
+#[test]
+fn deterministic_ties_and_no_implicit_merge() {
+    let store = PolicyStore::default();
+    let mut s = scenario();
+    let result = s.simulate(&store).unwrap();
+    assert_eq!(
+        result
+            .matches
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect::<Vec<_>>(),
+        ["first", "second", "third"]
+    );
+    assert_eq!(
+        result.decision,
+        Decision::Rule {
+            rule: "first".into(),
+            workload: "render".into()
+        }
+    );
+    assert_eq!(
+        result.snapshot.unwrap(),
+        store
+            .resolve_workload("render", &store.workloads["render"], PowerSource::Ac, true)
+            .unwrap()
+    );
+    s.focused = None;
+    assert_eq!(
+        s.simulate(&store).unwrap().decision.workload(),
+        Some("compile")
+    );
+    s.source = PowerSource::Battery;
+    assert_eq!(
+        s.simulate(&store).unwrap().decision.workload(),
+        Some("gaming")
+    );
+    s.running = None;
+    assert_eq!(
+        s.simulate(&store).unwrap().decision.workload(),
+        Some("silent")
+    );
+}
+
+#[test]
+fn override_expiry_and_protective_precedence() {
+    let mut s = scenario();
+    let store = PolicyStore::default();
+    s.manual = Some(Manual {
+        workload: "silent".into(),
+        lifetime: Lifetime::UntilMs(20),
+    });
+    s.command = Some("compile".into());
+    s.restrictions.exclusive = true;
+    s.restrictions.recovery = true;
+    s.now_ms = 10;
+    let result = s.simulate(&store).unwrap();
+    assert_eq!(result.decision, Decision::Recovery);
+    assert!(result.snapshot.is_none());
+    s.restrictions.recovery = false;
+    assert_eq!(s.simulate(&store).unwrap().decision, Decision::Exclusive);
+    s.restrictions.exclusive = false;
+    s.now_ms = 19;
+    assert_eq!(
+        s.simulate(&store).unwrap().decision.workload(),
+        Some("silent")
+    );
+    s.now_ms = 20;
+    let expired = s.simulate(&store).unwrap();
+    assert!(expired.manual_expired);
+    assert_eq!(
+        expired.decision,
+        Decision::Command {
+            workload: "compile".into()
+        }
+    );
+    s.command = None;
+    s.paused = true;
+    s.now_ms = 21;
+    assert_eq!(s.simulate(&store).unwrap().decision, Decision::Paused);
+    s.paused = false;
+    s.automatic = false;
+    assert_eq!(s.simulate(&store).unwrap().decision, Decision::Disabled);
+}
+
+#[test]
+fn pins_recompute_variants_and_source_scoped_requests_expire() {
+    let mut store = PolicyStore::default();
+    store.permissions.allow_undervolt = true;
+    store.workloads.get_mut("gaming").unwrap().variants.insert(
+        PowerSource::Battery,
+        Layer {
+            display_hz: Control::Set(60),
+            cpu: CpuPolicy::Inline(CpuSettings {
+                curve_optimizer_steps: -15,
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    );
+    let mut s = scenario();
+    s.manual = Some(Manual {
+        workload: "gaming".into(),
+        lifetime: Lifetime::Pinned,
+    });
+    let ac = s.simulate(&store).unwrap().snapshot.unwrap();
+    s.source = PowerSource::Battery;
+    let battery = s.simulate(&store).unwrap().snapshot.unwrap();
+    assert_eq!(ac.workload_id, battery.workload_id);
+    assert_ne!(ac.display_hz, battery.display_hz);
+    assert_eq!(battery.display_hz, Resolved::Set(60));
+    assert!(matches!(battery.cpu,Resolved::Set(cpu) if cpu.curve_optimizer_steps==0));
+    s.manual.as_mut().unwrap().lifetime = Lifetime::UntilSourceChange(PowerSource::Ac);
+    let expired = s.simulate(&store).unwrap();
+    assert!(expired.manual_expired);
+    assert_eq!(expired.decision.workload(), Some("render"));
+}
+
+#[test]
+fn unavailable_input_never_satisfies_a_condition() {
+    let store = PolicyStore::default();
+    let mut s = scenario();
+    s.rules.truncate(1);
+    s.rules[0].when.battery_above = Some(20);
+    for (level, count) in [(None, 0), (Some(20), 0), (Some(21), 1)] {
+        s.battery_percent = level;
+        assert_eq!(s.simulate(&store).unwrap().matches.len(), count);
+    }
+    s.battery_percent = Some(101);
+    assert!(s.simulate(&store).is_err());
+    s.battery_percent = Some(30);
+    s.rules[0].when = Conditions::default();
+    assert!(s.simulate(&store).is_err());
+}
+
+#[test]
+fn disabled_by_default_and_missing_defaults_do_not_select_a_workload() {
+    let mut store = PolicyStore::default();
+    let mut s: Scenario = serde_json::from_value(json!({"source":"usb_c"})).unwrap();
+    assert_eq!(s.simulate(&store).unwrap().decision, Decision::Disabled);
+    s.automatic = true;
+    store.source_defaults.clear();
+    assert_eq!(s.simulate(&store).unwrap().decision, Decision::NoDefault);
+    s.command = Some("compile".into());
+    s.paused = true;
+    assert_eq!(
+        s.simulate(&store).unwrap().decision.workload(),
+        Some("compile")
+    );
+    s.command = None;
+    assert_eq!(s.simulate(&store).unwrap().decision, Decision::Paused);
+}
+
+#[test]
+fn invalid_inputs_fail_even_when_a_higher_priority_request_would_win() {
+    let store = PolicyStore::default();
+    let mut s = scenario();
+    s.restrictions.recovery = true;
+    s.rules[1].id = s.rules[0].id.clone();
+    assert!(s.simulate(&store).is_err());
+    s.rules.clear();
+    s.running = Some(vec![]);
+    assert!(s.simulate(&store).is_err());
+    s.focused = None;
+    s.command = Some("not-a-workload".into());
+    assert!(s.simulate(&store).is_err());
+    s.command = None;
+    s.running = Some(vec!["x".into(); 129]);
+    assert!(s.simulate(&store).is_err());
+}

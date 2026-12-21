@@ -1,4 +1,5 @@
 mod accessories;
+mod automation;
 mod battery;
 mod cpu;
 mod curve;
@@ -438,6 +439,10 @@ fn main() {
     let mut args = std::env::args_os().skip(1);
     let offline = match args.next() {
         None => None,
+        Some(flag) if flag == "--automation-simulate" => {
+            automation::open(&args.collect::<Vec<_>>());
+            return;
+        }
         Some(flag) if flag == "--gpu-compare" => {
             let comparison = args
                 .next()
@@ -465,7 +470,9 @@ fn main() {
             Some(draft)
         }
         Some(_) => {
-            eprintln!("Usage: tuf-control [--vf-draft FILE | --gpu-compare BEFORE AFTER]");
+            eprintln!(
+                "Usage: tuf-control [--automation-simulate FILE [--policy STORE] | --vf-draft FILE | --gpu-compare BEFORE AFTER]"
+            );
             std::process::exit(2);
         }
     };

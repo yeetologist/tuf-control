@@ -1,0 +1,129 @@
+use serde_json::{Value, json};
+use std::path::Path;
+use tuf_core::{
+    automation::{Decision, Lifetime, Scenario, Simulation},
+    policy::PolicyStore,
+};
+
+pub struct Simulator {
+    pub scenario: Scenario,
+    store: PolicyStore,
+    custom: bool,
+}
+
+impl Simulator {
+    #[must_use]
+    pub fn load(path: &Path, policy: Option<&Path>) -> Option<Self> {
+        let scenario = serde_json::from_value(crate::snapshot::load(path)?).ok()?;
+        let store = match policy {
+            Some(path) => serde_json::from_value(crate::snapshot::load(path)?).ok()?,
+            None => PolicyStore::default(),
+        };
+        Some(Self {
+            scenario,
+            store,
+            custom: policy.is_some(),
+        })
+    }
+
+    #[must_use]
+    pub fn report(&self) -> Option<Value> {
+        let result = self.scenario.simulate(&self.store).ok()?;
+        let mut report = json!(result);
+        report["offline"] = json!(true);
+        report["applied"] = json!(false);
+        report["writable"] = json!(false);
+        report["policy"] = json!(if self.custom { "file" } else { "templates" });
+        report["lines"] = json!(lines(&result, self.custom));
+        Some(report)
+    }
+}
+
+fn reason(decision: &Decision) -> String {
+    match decision {
+        Decision::Recovery => "Recovery blocks workload changes".into(),
+        Decision::Exclusive => "Exclusive session blocks workload changes".into(),
+        Decision::Pinned { .. } => "Pinned selection".into(),
+        Decision::Manual { .. } => "Manual override".into(),
+        Decision::Command { .. } => "Command scope".into(),
+        Decision::Paused => "Automation paused · no reset".into(),
+        Decision::Disabled => "Automation disabled".into(),
+        Decision::Rule { rule, .. } => format!("Rule: {rule}"),
+        Decision::SourceDefault { .. } => "Power-source default".into(),
+        Decision::NoDefault => "No matching rule or power-source default".into(),
+    }
+}
+
+fn lines(result: &Simulation, custom: bool) -> Vec<String> {
+    let mut rows = vec![
+        format!(
+            "{} · {} · {} ms",
+            if custom {
+                "Policy file"
+            } else {
+                "Built-in templates"
+            },
+            result.source.as_str(),
+            result.now_ms
+        ),
+        reason(&result.decision),
+    ];
+    if let Some(lifetime) = result.manual_lifetime {
+        let expiry = match lifetime {
+            Lifetime::Pinned => "until released".into(),
+            Lifetime::UntilMs(ms) => format!("until {ms} ms"),
+            Lifetime::UntilSourceChange(source) => format!("until leaving {}", source.as_str()),
+        };
+        rows.push(format!(
+            "Override: {expiry}{}",
+            if result.manual_expired {
+                " (expired)"
+            } else {
+                ""
+            }
+        ));
+    }
+    if let Some(snapshot) = &result.snapshot {
+        rows.push(format!(
+            "Selected: {} · {} · revision {}",
+            snapshot.workload_id,
+            if result.variant == Some(true) {
+                "source variant"
+            } else {
+                "base settings"
+            },
+            snapshot.store_revision
+        ));
+        rows.extend(
+            snapshot
+                .warnings
+                .iter()
+                .chain(&snapshot.carryover_warnings)
+                .cloned(),
+        );
+    }
+    rows.push(format!(
+        "Matching rules: {} · priority, then list order",
+        result.matches.len()
+    ));
+    rows.extend(
+        result
+            .matches
+            .iter()
+            .map(|m| format!("{}   {} → {}", m.priority, m.id, m.workload)),
+    );
+    rows
+}
+
+#[must_use]
+pub fn text(report: &Value) -> String {
+    let mut rows = vec!["Offline simulation · No hardware writes or command execution"];
+    rows.extend(
+        report["lines"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str),
+    );
+    rows.join("\n")
+}
