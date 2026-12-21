@@ -1228,3 +1228,66 @@ fn preview_rules_use_saved_revision_and_do_not_expose_app_ids() -> Result<()> {
     assert_eq!(fs::read_to_string(f.paths().journal)?, "broken");
     Ok(())
 }
+
+#[test]
+fn app_samples_are_revision_bound_and_never_reused() -> Result<()> {
+    use tuf_core::automation::Applications;
+    let f = Fixture::new("app-sample")?;
+    let mut paths = f.paths();
+    paths.display = true;
+    let c = Controller::new(paths, "managed");
+    let rules = Request::ApplicationRules {};
+    assert!(c.handle(&rules).is_err());
+    let mut store = tuf_core::policy::PolicyStore::default();
+    store.permissions.automatic_switching = true;
+    store.rules = serde_json::from_value(json!([
+        {"id":"opened","priority":40,"workload":"compile","when":{"running":"Private.editor"}},
+        {"id":"front","priority":80,"workload":"render","when":{"focused":"Private.editor"}}
+    ]))?;
+    c.handle(&Request::PolicySave { store, note: None })?;
+    assert_eq!(
+        round_trip(&c, rules.clone())?["result"],
+        json!({"ids":["Private.editor"],"revision":1})
+    );
+    let query = |revision, running: &[&str], focused: Option<&str>| Request::ExplainApps {
+        apps: Applications {
+            revision,
+            running: running.iter().map(|s| (*s).to_owned()).collect(),
+            focused: focused.map(str::to_owned),
+        },
+    };
+    let id = "Private.editor";
+    let focused = query(1, &[id], Some(id));
+    let disabled = Controller::new(f.paths(), "managed");
+    assert!(disabled.handle(&rules).is_err());
+    assert!(disabled.handle(&focused).is_err());
+    for bad in [
+        query(0, &[id], None),
+        query(1, &["other"], None),
+        query(1, &[], Some(id)),
+        query(1, &[id, id], None),
+    ] {
+        assert!(round_trip(&c, bad)?["error"].is_string());
+    }
+    let baseline = c.handle(&Request::Explain {})?;
+    for (req, winner) in [
+        (focused.clone(), "front"),
+        (query(1, &[id], None), "opened"),
+    ] {
+        let report = round_trip(&c, req)?["result"].clone();
+        assert_eq!(report["decision"]["rule"], winner);
+        assert_eq!(report["application_sample"], true);
+        assert_eq!(report["applied"], false);
+        assert!(!report.to_string().contains(id));
+        assert_eq!(
+            c.handle(&Request::Status)?["automation"]["decision"],
+            baseline["decision"]
+        );
+    }
+    c.handle(&Request::AutomationPreview {
+        change: tuf_core::automation::Action::Pause {},
+    })?;
+    assert_eq!(c.handle(&focused)?["decision"]["reason"], "paused");
+    assert!(!f.paths().journal.exists());
+    Ok(())
+}

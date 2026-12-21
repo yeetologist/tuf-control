@@ -325,11 +325,13 @@ impl Controller {
             Request::Status => {
                 let mut data = self.status()?;
                 data["automation"] = self
-                    .explain(&data, None)
+                    .explain(&data, None, None)
                     .unwrap_or_else(|e| json!({"error":e.to_string()}));
                 Ok(data)
             }
-            Request::Explain {} => self.explain(&self.status()?, None),
+            Request::Explain {} => self.explain(&self.status()?, None, None),
+            Request::ApplicationRules {} => self.application_rules(),
+            Request::ExplainApps { apps } => self.explain(&self.status()?, None, Some(apps)),
             Request::AutomationPreview { change } => self.preview_action(change),
             Request::Inspect | Request::Capabilities => self.status(),
             Request::PowerdStatus {} => Ok(self.powerd_status()),

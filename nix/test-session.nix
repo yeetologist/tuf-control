@@ -21,6 +21,10 @@ let
                 req = json.loads(line)
                 if req == "Outputs":
                     reply = dict(Outputs=outputs)
+                elif req == "Windows":
+                    with (root / "samples").open("a") as log:
+                        print("sample",file=log)
+                    reply = dict(Windows=[dict(app_id="org.test.Writer",is_focused=True,title="private doc"),dict(app_id="other-private",is_focused=False)])
                 else:
                     assert req["Output"]["output"] == "eDP-8"
                     a = req["Output"]["action"]
@@ -46,6 +50,11 @@ in pkgs.testers.runNixOSTest {
     services.tuf-control = { enable = true; inherit package; mode = "managed"; niriSession = true; users = [ "operator" ]; };
     systemd.tmpfiles.rules = [
       "d /run/fixture/power/ACAD 0755 root root -"
+      "f /run/fixture/power/ACAD/type 0644 root root - Mains"
+      "d /run/fixture/power/BAT9 0755 root root -"
+      "f /run/fixture/power/BAT9/type 0644 root root - Battery"
+      "f /run/fixture/power/BAT9/present 0644 root root - 1"
+      "f /run/fixture/power/BAT9/charge_control_end_threshold 0644 root root - 80"
       "f /run/fixture/power/ACAD/online 0644 root root - 1"
       "f /run/fixture/cpuinfo 0644 root root - model name: AMD Ryzen 9 8945H"
       "d /run/fixture/dmi 0755 root root -"
@@ -81,6 +90,23 @@ in pkgs.testers.runNixOSTest {
     status = display("status")
     assert status["panel"] == "eDP-8" and status["writable"], status
     before = status["desktop"]
+    import shlex
+    apps = user("tufctl explain --apps --json")
+    machine.fail(apps)
+    store = json.loads(machine.succeed(user("tufctl policy status --json")))["store"]
+    store["permissions"]["automatic_switching"] = True
+    store["rules"] = [dict(id="opened",workload="compile",priority=20,when=dict(running="org.test.Writer")),dict(id="front",workload="gaming",priority=80,when=dict(focused="org.test.Writer"))]
+    machine.succeed("echo "+shlex.quote(json.dumps(store))+" >/tmp/store.json")
+    machine.succeed(user("tufctl policy save /tmp/store.json --json"))
+    plain = user("tufctl explain --json")
+    original = json.loads(machine.succeed(plain))
+    assert original["application_rules"] and not original["application_sample"] and not original["matches"]
+    machine.succeed("test ! -e /run/user/1100/samples")
+    result = json.loads(machine.succeed(apps))
+    assert result["application_sample"] and not result["applied"] and result["decision"].get("rule")=="front", result
+    assert [m["id"] for m in result["matches"]] == ["front","opened"]
+    assert all(private not in json.dumps(result) for private in ["org.test.Writer","other-private","private doc"])
+    assert json.loads(machine.succeed(plain))["decision"] == original["decision"]
     machine.fail(op("refresh 165 --apply"))
     assert display("refresh 165.003")["target"]["current_mode"] == 1
     assert not display("refresh 59.940 --apply")["changed"]
@@ -89,6 +115,7 @@ in pkgs.testers.runNixOSTest {
     assert trial["verified"] and not trial["kept"]
     machine.fail(op("vrr on --apply"))
     machine.fail(op("keep invalid"))
+    machine.fail(apps)
     active = display("status")
     assert not active["writable"] and active["pending"]["matches"] and active["desktop"]["outputs"]["eDP-8"]["current_mode"] == 1
     assert display("revert " + trial["pending_id"])["restored"]
@@ -106,6 +133,8 @@ in pkgs.testers.runNixOSTest {
     interrupted = display("status")
     assert not interrupted["writable"] and "interrupted" in interrupted["error"]
     machine.fail(op("refresh 59.940 --apply"))
+    machine.fail(apps)
+    machine.succeed("test $(wc -l </run/user/1100/samples) = 1")
     machine.succeed("test $(wc -l </run/user/1100/commands) = 6")
   '';
 }

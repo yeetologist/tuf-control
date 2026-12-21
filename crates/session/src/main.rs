@@ -167,6 +167,10 @@ impl Agent {
         let ms = now();
         match request {
             Request::Status => self.status(hw, ms),
+            Request::ExplainApps {} if self.trial.is_some() || self.error.is_some() => {
+                Err(Error::other("resolve pending display trial first"))
+            }
+            Request::ExplainApps {} => hw.explain_apps(),
             Request::Apply { preview } => self.apply(hw, &preview, ms),
             Request::Keep { id } => self.finish(hw, &id, true, ms),
             Request::Revert { id } => self.finish(hw, &id, false, ms),

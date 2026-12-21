@@ -282,7 +282,7 @@ impl Scenario {
 }
 
 mod session;
-pub use session::{Action, Session};
+pub use session::{Action, Applications, Session};
 
 #[cfg(test)]
 mod tests;

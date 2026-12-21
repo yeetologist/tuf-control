@@ -47,7 +47,7 @@ gpu draft FILE [FIRST LAST shift MHZ|flatten ANCHOR|restore] (offline JSON only)
 gpu render [--apply --confirm-stress] (5 s FurMark Vulkan + Dynamic Boost; no sudo)
 gpu powerd status | trial [--apply] | workload ID [--apply] | revert TRIAL_ID (15 s service trial only)
 Legacy only: gpu list | gpu mode Hybrid|AsusMuxDgpu|Integrated | screen 60|165
-explain | automation preview pause|resume|release|pin ID|select ID [MINUTES] (session preview, no apply)
+explain [--apps] | automation preview pause|resume|release|pin ID|select ID [MINUTES] (session preview, no apply)
 automation simulate FILE [--policy STORE] (offline preview only)
 Legacy only: automation enable|disable|map BATTERY USB_C AC
 undervolt lock|allow-experimental|restore-experimental|reset
@@ -92,6 +92,10 @@ fn run(a: &[&str], interactive: bool) -> Result<()> {
         } else {
             show(&report)
         };
+    }
+    if a == ["explain", "--apps"] {
+        let report = tuf_protocol::session::explain_apps()?;
+        return output(&controller_output(&report, interactive)?);
     }
     if let ["display", rest @ ..] = a {
         return show(&display::run(rest)?);

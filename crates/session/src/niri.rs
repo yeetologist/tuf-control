@@ -1,11 +1,13 @@
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeSet,
     env,
     io::{Error, Result},
     path::PathBuf,
     thread,
     time::Duration,
 };
+use tuf_core::automation::Applications;
 use tuf_core::display::{Desktop, Policy};
 use tuf_protocol::{
     Request, call,
@@ -13,6 +15,7 @@ use tuf_protocol::{
 };
 
 pub(super) trait Backend {
+    fn explain_apps(&mut self) -> Result<Value>;
     fn desktop(&mut self) -> Result<Desktop>;
     fn policy(&self) -> Result<Policy>;
     fn change(&mut self, before: &Desktop, to: &Desktop) -> Result<()>;
@@ -61,7 +64,48 @@ fn action(before: &Desktop, to: &Desktop) -> Result<Value> {
     };
     Ok(json!({"Output":{"output":panel.name,"action":action}}))
 }
+fn applications(windows: &Value, ids: &BTreeSet<String>, revision: u64) -> Option<Applications> {
+    let mut running = BTreeSet::new();
+    let mut focused = None;
+    let mut seen_focus = false;
+    for window in windows.as_array()? {
+        let focus = window.get("is_focused")?.as_bool()?;
+        if seen_focus && focus {
+            return None;
+        }
+        seen_focus |= focus;
+        let id = window.get("app_id")?;
+        if id.is_null() {
+            continue;
+        }
+        if let Some(app) = ids.get(id.as_str()?) {
+            running.insert(app.clone());
+            if focus {
+                focused = Some(app.clone());
+            }
+        }
+    }
+    Some(Applications {
+        revision,
+        running: running.into_iter().collect(),
+        focused,
+    })
+}
+
 impl Backend for Niri {
+    fn explain_apps(&mut self) -> Result<Value> {
+        let mut rules = call(Request::ApplicationRules {})?;
+        let ids = serde_json::from_value(rules["ids"].take())?;
+        let revision = rules["revision"]
+            .as_u64()
+            .ok_or_else(|| Error::other("invalid rule revision"))?;
+        let apps = self
+            .ask(&json!("Windows"))
+            .ok()
+            .and_then(|v| applications(&v["Windows"], &ids, revision))
+            .ok_or_else(|| Error::other("Niri windows unavailable or ambiguous"))?;
+        call(Request::ExplainApps { apps })
+    }
     fn desktop(&mut self) -> Result<Desktop> {
         let mut v = self.ask(&json!("Outputs"))?;
         let outputs = serde_json::from_value(v["Outputs"].take())?;
@@ -111,4 +155,34 @@ pub(super) fn transition(hw: &mut impl Backend, from: &Desktop, to: &Desktop) ->
     Err(Error::other(
         "Niri acknowledged but did not verify the requested state",
     ))
+}
+
+#[test]
+fn windows_are_filtered_before_leaving_the_session() {
+    let ids = BTreeSet::from(["Game".into(), "Editor".into()]);
+    let sample = |windows| applications(&windows, &ids, 10);
+    let mut windows = json!([
+        {"app_id":"Game", "is_focused":false, "title":"private title"},
+        {"app_id":"Game", "is_focused":false},
+        {"app_id":"Editor", "is_focused":true, "pid":123},
+        {"app_id":"editor", "is_focused":false},
+        {"app_id":null, "is_focused":false}
+    ]);
+    assert_eq!(
+        json!(sample(windows.clone())),
+        json!({"revision":10,"running":["Editor","Game"],"focused":"Editor"})
+    );
+    windows[4]["is_focused"] = json!(true);
+    assert!(sample(windows.clone()).is_none());
+    windows[2]["is_focused"] = json!(false);
+    assert!(sample(windows).unwrap().focused.is_none());
+    for malformed in [
+        json!({}),
+        json!([{}]),
+        json!([{"is_focused":true,"app_id":12}]),
+        json!([{"app_id":"Game"}]),
+    ] {
+        assert!(sample(malformed).is_none());
+    }
+    assert_eq!(sample(json!([])).unwrap().running, Vec::<String>::new());
 }

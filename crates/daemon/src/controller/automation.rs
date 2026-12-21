@@ -2,7 +2,7 @@ use super::Controller;
 use serde_json::{Value, json};
 use std::io::{Error, Result};
 use tuf_core::{
-    automation::{Action, Restrictions},
+    automation::{Action, Applications, Restrictions},
     policy::PowerSource,
 };
 
@@ -35,7 +35,27 @@ impl Controller {
         Ok(())
     }
 
-    pub(super) fn explain(&self, data: &Value, action: Option<&Action>) -> Result<Value> {
+    pub(super) fn application_rules(&self) -> Result<Value> {
+        if !self.paths.display {
+            return Err(Error::other("Niri session disabled"));
+        }
+        let (store, _) = self.paths.load_policy()?;
+        let ids = Applications::configured(&store);
+        if ids.is_empty() {
+            return Err(Error::other("no application rules configured"));
+        }
+        Ok(json!({"revision":store.revision,"ids":ids}))
+    }
+
+    pub(super) fn explain(
+        &self,
+        data: &Value,
+        action: Option<&Action>,
+        apps: Option<&Applications>,
+    ) -> Result<Value> {
+        if apps.is_some() && !self.paths.display {
+            return Err(Error::other("Niri session disabled"));
+        }
         if !matches!(data["age_ms"].as_u64(), Some(0..15_000)) {
             return Err(Error::other("waiting for a fresh power sample"));
         }
@@ -58,13 +78,16 @@ impl Controller {
                 .map_err(Error::other)?;
         }
         let decision = session
-            .explain(&store, source, now, battery, restrictions(data))
+            .explain(&store, source, now, battery, restrictions(data), apps)
             .map_err(Error::other)?;
         if action.is_some() {
             *current = session.clone();
         }
         drop(current);
         let mut report = json!(decision);
+        report["application_sample"] = json!(apps.is_some());
+        report["application_rules"] =
+            json!(self.paths.display && !Applications::configured(&store).is_empty());
         report["preview_only"] = json!(true);
         report["applied"] = json!(false);
         report["revision"] = json!(store.revision);
@@ -95,6 +118,6 @@ impl Controller {
                 "power source changed; wait for a fresh sample",
             ));
         }
-        self.explain(&data, Some(action))
+        self.explain(&data, Some(action), None)
     }
 }

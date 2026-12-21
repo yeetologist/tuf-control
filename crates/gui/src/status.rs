@@ -466,6 +466,11 @@ impl Panel {
             self.graphics = None;
             self.powerd_preview = None;
         }
+        if !matches!((&self.controller, &update.controller), (Controller::Central(a), Controller::Central(b))
+            if ["revision", "source", "paused", "decision", "manual_lifetime"].iter().all(|k| a.data["automation"][*k] == b.data["automation"][*k]))
+        {
+            self.application_sample = None;
+        }
         self.controller = update.controller;
     }
 

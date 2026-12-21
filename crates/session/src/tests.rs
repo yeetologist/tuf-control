@@ -10,6 +10,9 @@ struct Fake {
     delay: bool,
 }
 impl Backend for Rc<RefCell<Fake>> {
+    fn explain_apps(&mut self) -> Result<Value> {
+        Ok(json!({"application_sample":true}))
+    }
     fn desktop(&mut self) -> Result<Desktop> {
         let mut state = self.borrow_mut();
         let observed = state.current.clone();
@@ -199,5 +202,22 @@ fn vrr_is_explicit_and_keep_only_accepts_current_verified_trial() -> Result<()> 
     assert_eq!(a.finish(&mut hw, &id, true, now())?["kept"], true);
     assert!(a.finish(&mut hw, &id, false, now()).is_err());
     assert!(hw.desktop()?.panel().unwrap().vrr_enabled);
+    Ok(())
+}
+
+#[test]
+fn application_checks_yield_to_display_recovery() -> Result<()> {
+    let (dir, mut agent, mut hw, preview) = fixture()?;
+    let check = Request::ExplainApps {};
+    assert_eq!(
+        agent.handle(&mut hw, check.clone())?["application_sample"],
+        true
+    );
+    agent.apply(&mut hw, &preview, now())?;
+    assert!(agent.handle(&mut hw, check.clone()).is_err());
+    let mut restarted = Agent::open(&dir.0)?;
+    assert!(restarted.handle(&mut hw, check).is_err());
+    agent.expire(u64::MAX, || Ok(Rc::clone(&hw)));
+    assert_eq!(hw.desktop()?, preview.before);
     Ok(())
 }

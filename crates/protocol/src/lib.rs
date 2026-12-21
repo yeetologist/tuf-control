@@ -91,6 +91,10 @@ pub enum Request {
     },
     CancelFull,
     Explain {},
+    ApplicationRules {},
+    ExplainApps {
+        apps: tuf_core::automation::Applications,
+    },
     AutomationPreview {
         change: tuf_core::automation::Action,
     },
@@ -157,7 +161,10 @@ pub fn decode(r: impl Read) -> Result<Request> {
 pub fn call(request: Request) -> Result<Value> {
     let timeout = if matches!(request, Request::RenderPulse { .. }) {
         Duration::from_millis(1050)
-    } else if matches!(request, Request::DisplayPolicy) {
+    } else if matches!(
+        request,
+        Request::DisplayPolicy | Request::ApplicationRules {} | Request::ExplainApps { .. }
+    ) {
         Duration::from_millis(600)
     } else {
         Duration::from_secs(48)
@@ -178,6 +185,8 @@ fn exchange(request: Request, timeout: Duration) -> Result<Value> {
     let central_only = matches!(
         request,
         Request::Explain {}
+            | Request::ApplicationRules {}
+            | Request::ExplainApps { .. }
             | Request::AutomationPreview { .. }
             | Request::GpuCurve {}
             | Request::GpuAudit {}

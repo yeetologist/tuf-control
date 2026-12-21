@@ -12,6 +12,35 @@ pub enum Action {
     Timed { workload: String, minutes: u16 },
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Applications {
+    pub revision: u64,
+    pub running: Vec<String>,
+    pub focused: Option<String>,
+}
+
+impl Applications {
+    #[must_use]
+    pub fn configured(store: &PolicyStore) -> std::collections::BTreeSet<&str> {
+        store
+            .rules
+            .iter()
+            .flat_map(|r| [r.when.running.as_deref(), r.when.focused.as_deref()])
+            .flatten()
+            .collect()
+    }
+
+    fn valid(&self, store: &PolicyStore) -> bool {
+        let ids = Self::configured(store);
+        self.revision == store.revision
+            && !ids.is_empty()
+            && self.running.len() <= ids.len()
+            && self.running.iter().all(|id| ids.contains(id.as_str()))
+            && self.running.windows(2).all(|w| w[0] < w[1])
+    }
+}
+
 #[derive(Default, Clone)]
 pub struct Session {
     paused: bool,
@@ -88,7 +117,11 @@ impl Session {
         now_ms: u64,
         battery_percent: Option<u8>,
         restrictions: Restrictions,
+        applications: Option<&Applications>,
     ) -> Result<Simulation, String> {
+        if applications.is_some_and(|apps| !apps.valid(store)) {
+            return Err("invalid application evidence or stale policy revision".into());
+        }
         let manual = self
             .manual
             .as_ref()
@@ -103,8 +136,8 @@ impl Session {
             automatic: store.permissions.automatic_switching,
             paused: self.paused,
             rules: store.rules.clone(),
-            focused: None,
-            running: None,
+            focused: applications.and_then(|a| a.focused.clone()),
+            running: applications.map(|a| a.running.clone()),
             command: None,
         }
         .simulate(store)

@@ -80,7 +80,11 @@ fn lines(result: &Simulation, custom: bool) -> Vec<String> {
 #[must_use]
 pub fn central_lines(result: &Simulation, report: &Value) -> Vec<String> {
     let mut rows = vec![
-        "Preview only · No workload applied · Application detection unavailable".into(),
+        if report["application_sample"] == true {
+            "Preview only · No workload applied · One window sample".into()
+        } else {
+            "Preview only · No workload applied · Applications not sampled".into()
+        },
         format!(
             "{} · {} · revision {} · automatic {}{}",
             if report["persisted"] == true {

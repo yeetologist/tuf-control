@@ -247,6 +247,8 @@ fn is_central_only(req: &Request) -> bool {
             | Request::DisplayPolicy
             | Request::Capabilities
             | Request::Explain {}
+            | Request::ApplicationRules {}
+            | Request::ExplainApps { .. }
             | Request::AutomationPreview { .. }
             | Request::PolicyStatus
             | Request::PolicyPlan { .. }

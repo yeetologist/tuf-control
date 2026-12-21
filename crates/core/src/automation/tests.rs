@@ -201,7 +201,14 @@ fn session_drops_source_override_even_if_ac_returns_before_next_query() {
         session.observe(next, 1);
         session.observe(Some(PowerSource::Ac), 2);
         let report = session
-            .explain(&store, PowerSource::Ac, 2, None, Restrictions::default())
+            .explain(
+                &store,
+                PowerSource::Ac,
+                2,
+                None,
+                Restrictions::default(),
+                None,
+            )
             .unwrap();
         assert_eq!(report.decision, Decision::Disabled);
         assert!(report.manual_lifetime.is_none());
@@ -230,7 +237,7 @@ fn session_expiry_includes_sleep_and_keeps_pause_separate() {
     }
     let at = |now_ms| {
         session
-            .explain(&store, source, now_ms, None, Restrictions::default())
+            .explain(&store, source, now_ms, None, Restrictions::default(), None)
             .unwrap()
             .decision
     };

@@ -162,6 +162,27 @@ fn change_button(
 }
 
 impl Panel {
+    fn sample_apps(&mut self, cx: &mut Context<Self>) {
+        self.application_sample = None;
+        self.busy = true;
+        self.msg = "Checking configured application rules…".into();
+        cx.spawn(async move |this, cx| {
+            let result = blocking::unblock(tuf_protocol::session::explain_apps).await;
+            let _ = this.update(cx, |s, cx| {
+                s.busy = false;
+                match result {
+                    Ok(report) => {
+                        s.application_sample = Some(report);
+                        s.msg = "Window sample complete · Hardware unchanged".into();
+                    }
+                    Err(e) => s.msg = format!("Application preview unavailable: {e}"),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn automation_card(&self, snapshot: &Snapshot, cx: &mut Context<Self>) -> Div {
         let info = &snapshot.data["automation"];
         let mut view = card().child(title("QUICK SETTINGS   /   AUTOMATION PREVIEW"));
@@ -181,6 +202,26 @@ impl Panel {
             .filter_map(serde_json::Value::as_str)
         {
             view = view.child(line.to_owned());
+        }
+        if info["application_rules"] == true {
+            view = view.child(button(
+                "sample-apps",
+                "Check Niri windows once",
+                false,
+                cx,
+                Self::sample_apps,
+            ));
+            if let Some(sample) = &self.application_sample {
+                view = view.child(title("LAST WINDOW SAMPLE   /   NOT LIVE"));
+                for line in sample["lines"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(serde_json::Value::as_str)
+                {
+                    view = view.child(line.to_owned());
+                }
+            }
         }
         if snapshot.data["mode"] != "managed" {
             return view;

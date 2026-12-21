@@ -20,6 +20,7 @@ use tuf_core::display::{Change, Preview};
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
     Status,
+    ExplainApps {},
     Apply { preview: Box<Preview> },
     Keep { id: String },
     Revert { id: String },
@@ -146,4 +147,17 @@ pub fn preview(status: &Value, change: Change) -> Result<Preview> {
     p.target()
         .ok_or_else(|| Error::other("unsupported or ambiguous panel setting"))?;
     Ok(p)
+}
+
+#[doc = include_str!("../docs/session.md")]
+pub fn explain_apps() -> Result<Value> {
+    let report = call(&Request::ExplainApps {})?;
+    if report["application_sample"] != true
+        || report["applied"] != false
+        || report["preview_only"] != true
+        || !report["lines"].is_array()
+    {
+        return Err(Error::other("invalid application preview"));
+    }
+    Ok(report)
 }
