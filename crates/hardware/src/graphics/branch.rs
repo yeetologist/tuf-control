@@ -1,4 +1,5 @@
 use super::attribute;
+use crate::discovery::flag;
 use std::{fs, os::unix::fs::MetadataExt, path::Path};
 use tuf_core::graphics::recovery::DgpuBranch;
 
@@ -93,18 +94,51 @@ fn observe(sys: &Path) -> Option<Branch> {
     Some(result)
 }
 
+fn runtime_link(sys: &Path) -> Option<(Node, bool)> {
+    let bridge = sys.join("devices/pci0000:00").join(BRIDGE);
+    let gpu = bridge.join(DISPLAY);
+    let audio = bridge.join(AUDIO);
+    let link = sys
+        .join("devices/virtual/devlink")
+        .join(format!("pci:{DISPLAY}--pci:{AUDIO}"));
+    if gpu
+        .join(format!("consumer:pci:{AUDIO}"))
+        .canonicalize()
+        .ok()?
+        != link
+        || audio
+            .join(format!("supplier:pci:{DISPLAY}"))
+            .canonicalize()
+            .ok()?
+            != link
+        || link.join("supplier").canonicalize().ok()? != gpu
+        || link.join("consumer").canonicalize().ok()? != audio
+    {
+        return None;
+    }
+    Some((node(&link)?, flag(&link.join("runtime_pm"))?))
+}
+
 #[must_use]
-pub fn dgpu_branch(sys: &Path) -> DgpuBranch {
+pub fn dgpu_topology(sys: &Path) -> (DgpuBranch, Option<bool>) {
     let Some(first) = observe(sys) else {
-        return DgpuBranch::Unconfirmed;
+        return (DgpuBranch::Unconfirmed, None);
+    };
+    let link = if first.display.is_some() && first.audio.is_some() {
+        runtime_link(sys)
+            .filter(|before| runtime_link(sys).as_ref() == Some(before))
+            .map(|(_, enabled)| enabled)
+    } else {
+        None
     };
     if observe(sys).as_ref() != Some(&first) {
-        return DgpuBranch::Unconfirmed;
+        return (DgpuBranch::Unconfirmed, None);
     }
-    match (first.display, first.audio) {
+    let branch = match (first.display, first.audio) {
         (Some(_), Some(_)) => DgpuBranch::PairObserved,
         (Some(_), None) => DgpuBranch::DisplayOnly,
         (None, Some(_)) => DgpuBranch::AudioOnly,
         (None, None) => DgpuBranch::EmptyObserved,
-    }
+    };
+    (branch, link)
 }

@@ -13,7 +13,7 @@ mod branch;
 #[cfg(feature = "guest-pci")]
 pub(crate) use audio::guest_playback_registered;
 pub use audio::nvidia_audio;
-pub use branch::dgpu_branch;
+pub use branch::dgpu_topology;
 #[cfg(feature = "nvml-wrapper")]
 mod nvidia;
 mod panels;

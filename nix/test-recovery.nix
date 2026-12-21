@@ -149,7 +149,30 @@ pkgs.testers.runNixOSTest {
         machine.succeed(f'echo 0x1043 >{path}/subsystem_vendor; echo 0x35a8 >{path}/subsystem_device')
         machine.succeed(f'mv {path} {bridge}/; ln -s ../../../devices/pci0000:00/0000:00:01.1/{name} {path}')
     assert observe()['dgpu_branch']=='pair_observed'
+    assert observe()['nvidia_audio_runtime_link'] is None
+    link=sys+'/devices/virtual/devlink/pci:0000:01:00.0--pci:0000:01:00.1'
+    supplier=audio+'/supplier:pci:0000:01:00.0'
+    consumer=gpu+'/consumer:pci:0000:01:00.1'
+    def join_link(name, target):
+        machine.succeed(f'ln -s /sys/{target.removeprefix(sys+"/")} {name}')
+    machine.succeed(f'mkdir -p {link}; echo 1 >{link}/runtime_pm')
+    join_link(supplier,link)
+    join_link(link+'/supplier',gpu)
+    join_link(link+'/consumer',audio)
+    assert observe()['nvidia_audio_runtime_link'] is None
+    join_link(consumer,link)
+    assert observe()['nvidia_audio_runtime_link'] is True
+    machine.succeed(f'echo 0 >{link}/runtime_pm')
+    assert observe()['nvidia_audio_runtime_link'] is False
+    machine.succeed(f'echo 2 >{link}/runtime_pm')
+    assert observe()['nvidia_audio_runtime_link'] is None
+    machine.succeed(f'echo 1 >{link}/runtime_pm; rm {link}/supplier')
+    join_link(link+'/supplier',radeon)
+    assert observe()['nvidia_audio_runtime_link'] is None
+    machine.succeed(f'rm {link}/supplier')
+    join_link(link+'/supplier',gpu)
     machine.succeed(f'echo 2 >{bridge}/subordinate_bus_number')
+    assert observe()['nvidia_audio_runtime_link'] is None
     assert observe()['dgpu_branch']=='unconfirmed'
     machine.succeed(f'echo 1 >{bridge}/subordinate_bus_number; echo 0xabcd >{audio}/subsystem_device')
     assert observe()['dgpu_branch']=='unconfirmed'
@@ -157,6 +180,7 @@ pkgs.testers.runNixOSTest {
     assert observe()['dgpu_branch']=='unconfirmed'
     machine.succeed(f'rmdir {bridge}/0000:01:02.0; rm {audio}; mv {bridge}/0000:01:00.1 /run/missing-audio')
     assert observe()['dgpu_branch']=='display_only'
+    assert observe()['nvidia_audio_runtime_link'] is None
     machine.succeed(f'rm {gpu}; mv {bridge}/0000:01:00.0 /run/missing-display')
     assert observe()['dgpu_branch']=='empty_observed'
     machine.succeed(f'mv /run/missing-audio {bridge}/0000:01:00.1; ln -s ../../../devices/pci0000:00/0000:00:01.1/0000:01:00.1 {audio}')
@@ -166,6 +190,7 @@ pkgs.testers.runNixOSTest {
     machine.succeed(f'test "$(cat {branch}/rescan)" = untouched')
     machine.succeed(f'rm {gpu}/driver')
     assert observe()['dgpu_return']=='bindings_unconfirmed'
+    assert observe()['nvidia_audio_runtime_link'] is True
     machine.succeed(f'ln -s nvidia {gpu}/driver; echo disabled >{internal}/enabled')
     assert observe()['dgpu_return']=='amd_panel_unconfirmed'
     machine.succeed(f'echo enabled >{internal}/enabled; rm {armoury}/dgpu_disable/current_value')

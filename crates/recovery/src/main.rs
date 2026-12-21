@@ -14,7 +14,9 @@ fn inspect() -> Value {
     v["recovery_boot"] = json!(gate::recovery_boot());
     let before = graphics::recovery_firmware(sys);
     v["graphics"] = graphics::inventory(sys).unwrap_or_else(|e| json!({"error":e.to_string()}));
-    v["dgpu_branch"] = json!(graphics::dgpu_branch(sys));
+    let (branch, audio_link) = graphics::dgpu_topology(sys);
+    v["dgpu_branch"] = json!(branch);
+    v["nvidia_audio_runtime_link"] = json!(audio_link);
     let after = graphics::recovery_firmware(sys);
     v["asus_graphics"] = json!(after[0]);
     v["armoury_graphics"] = json!(after[1]);
