@@ -4,6 +4,16 @@ use serde_json::Value;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+pub enum DgpuBranch {
+    Unconfirmed,
+    EmptyObserved,
+    AudioOnly,
+    DisplayOnly,
+    PairObserved,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum DgpuReturn {
     Unsupported,
     FirmwareUnavailable,

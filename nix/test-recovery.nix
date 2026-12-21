@@ -125,6 +125,35 @@ pkgs.testers.runNixOSTest {
     routes(True, ('0000:66:00.0','card2-eDP-2'), 'active')
     assert observe()['graphics']['nvidia_audio']==partial['graphics']['nvidia_audio']
     assert observe()['dgpu_return']=='hybrid_bindings_observed'
+    bridge=sys+'/devices/pci0000:00/0000:00:01.1'
+    branch=bridge+'/pci_bus/0000:01'
+    machine.succeed(f'mkdir -p {branch} {sys}/class/pci_bus; echo untouched >{branch}/rescan')
+    machine.succeed(f'ln -s ../../devices/pci0000:00/0000:00:01.1/pci_bus/0000:01 {sys}/class/pci_bus/0000:01')
+    machine.succeed(f'ln -s ../../../devices/pci0000:00/0000:00:01.1 {sys}/bus/pci/devices/0000:00:01.1')
+    machine.succeed(f'echo 0x060400 >{bridge}/class; echo 0x1022 >{bridge}/vendor; echo 0x14ed >{bridge}/device')
+    machine.succeed(f'echo 0x1043 >{bridge}/subsystem_vendor; echo 0x1c23 >{bridge}/subsystem_device')
+    machine.succeed(f'echo 1 >{bridge}/secondary_bus_number; echo 1 >{bridge}/subordinate_bus_number')
+    assert observe()['dgpu_branch']=='unconfirmed'
+    for path in [gpu,audio]:
+        name=path.split('/')[-1]
+        machine.succeed(f'echo 0x1043 >{path}/subsystem_vendor; echo 0x35a8 >{path}/subsystem_device')
+        machine.succeed(f'mv {path} {bridge}/; ln -s ../../../devices/pci0000:00/0000:00:01.1/{name} {path}')
+    assert observe()['dgpu_branch']=='pair_observed'
+    machine.succeed(f'echo 2 >{bridge}/subordinate_bus_number')
+    assert observe()['dgpu_branch']=='unconfirmed'
+    machine.succeed(f'echo 1 >{bridge}/subordinate_bus_number; echo 0xabcd >{audio}/subsystem_device')
+    assert observe()['dgpu_branch']=='unconfirmed'
+    machine.succeed(f'echo 0x35a8 >{audio}/subsystem_device; mkdir {bridge}/0000:01:02.0')
+    assert observe()['dgpu_branch']=='unconfirmed'
+    machine.succeed(f'rmdir {bridge}/0000:01:02.0; rm {audio}; mv {bridge}/0000:01:00.1 /run/missing-audio')
+    assert observe()['dgpu_branch']=='display_only'
+    machine.succeed(f'rm {gpu}; mv {bridge}/0000:01:00.0 /run/missing-display')
+    assert observe()['dgpu_branch']=='empty_observed'
+    machine.succeed(f'mv /run/missing-audio {bridge}/0000:01:00.1; ln -s ../../../devices/pci0000:00/0000:00:01.1/0000:01:00.1 {audio}')
+    assert observe()['dgpu_branch']=='audio_only'
+    machine.succeed(f'mv /run/missing-display {bridge}/0000:01:00.0; ln -s ../../../devices/pci0000:00/0000:00:01.1/0000:01:00.0 {gpu}')
+    assert observe()['dgpu_branch']=='pair_observed'
+    machine.succeed(f'test "$(cat {branch}/rescan)" = untouched')
     machine.succeed(f'rm {gpu}/driver')
     assert observe()['dgpu_return']=='bindings_unconfirmed'
     machine.succeed(f'ln -s nvidia {gpu}/driver; echo disabled >{internal}/enabled')

@@ -8,6 +8,8 @@ use std::{
 };
 use tuf_core::graphics::AsusGraphics;
 
+mod branch;
+pub use branch::dgpu_branch;
 #[cfg(feature = "nvml-wrapper")]
 mod nvidia;
 mod panels;
