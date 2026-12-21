@@ -1,4 +1,4 @@
-{ pkgs, package, backend, console ? false }:
+{ pkgs, package, backend, console ? false, verify ? false }:
 let
   masks = [ "asusd.service" "asus-shutdown.service" "lactd.service" "tuf-initialize.service" "tuf-restore.service" "tuf-power.timer" ];
   fake = pkgs.runCommand "supergfx-test-commands" {} ''
@@ -10,21 +10,21 @@ let
     done
   '';
 in pkgs.testers.runNixOSTest {
-  name = if console then "tuf-supergfx-return" else "tuf-supergfx";
+  name = if verify then "tuf-supergfx-verify" else if console then "tuf-supergfx-return" else "tuf-supergfx";
   nodes.machine = { ... }: {
     boot.kernelParams = map (unit: "systemd.mask=${unit}") masks;
-    imports = [ ./module.nix ];
+    imports = [ ./module.nix ] ++ pkgs.lib.optional verify ./verify-supergfx.nix;
     services.tuf-control = { enable = true; mode = if console then "recovery" else "observe"; users = [ "operator" ]; inherit package; };
     users.users.operator.isNormalUser = true;
-    services.dbus.packages = [ backend ];
-    environment.systemPackages = [ backend pkgs.util-linux ];
+    services.dbus.packages = pkgs.lib.optional (!verify) backend;
+    environment.systemPackages = [ pkgs.util-linux ] ++ pkgs.lib.optional (!verify) backend;
     systemd.services.fixture = {
       wantedBy = pkgs.lib.optional console "multi-user.target";
       serviceConfig = { Type = "oneshot"; RemainAfterExit = true; };
       script = ''
         set -eu
         mkdir -p /run/gfx/modprobe /run/gfx/sys
-        mkdir -m700 /run/tuf-mux
+        mkdir -p -m700 /run/tuf-mux
         touch /run/gfx/commands
         cd /run/gfx/sys
         mkdir -p class/dmi/id devices/platform/asus-nb-wmi bus/pci/devices fs/cgroup
@@ -75,12 +75,14 @@ in pkgs.testers.runNixOSTest {
       requires = [ "fixture.service" ];
       serviceConfig.BindReadOnlyPaths = [ "/run/gfx/sys:/sys" "/run/gfx/cpuinfo:/proc/cpuinfo" ];
     };
-    systemd.services.${if console then "fixture-return" else "supergfxd"} = {
+    systemd.services.${if verify then "tuf-supergfx-verify" else if console then "fixture-return" else "supergfxd"} = {
       after = [ "fixture.service" ];
       requires = [ "fixture.service" ];
       unitConfig.StartLimitIntervalSec = 0;
-      environment.IS_SERVICE = "1";
-      serviceConfig = {
+      serviceConfig = if verify then {
+        BindReadOnlyPaths = map (dir: "/run/gfx/sys/${dir}:/sys/${dir}") [ "bus" "class" "devices" ];
+      } else {
+        Environment = "IS_SERVICE=1";
         Type = "dbus";
         BusName = "org.supergfxctl.Daemon";
         ExecStart = pkgs.writeShellScript "fixture-supergfxd" ''
@@ -128,7 +130,7 @@ in pkgs.testers.runNixOSTest {
         machine.succeed(f'echo "{read(boot_id)} {owner()} {mode}" >{permit}')
     def call():
         return 'busctl call '+owner()+' /org/supergfxctl/Gfx org.supergfxctl.Daemon '
-  '' + (if console then import ./test-supergfx-return.nix else ''
+  '' + (if verify then import ./test-supergfx-verify.nix else if console then import ./test-supergfx-return.nix else ''
     machine.wait_for_unit('tuf-controld.service')
     status="su -s /bin/sh operator -c 'tufctl gpu status --json'"
     def start(mode):

@@ -1,7 +1,17 @@
-{ supergfxctl }:
+{ supergfxctl, lib, writeText, verificationOnly ? false }:
 assert supergfxctl.version == "5.2.7";
-supergfxctl.overrideAttrs (old: {
-  pname = "supergfxctl-fa507ui";
+let
+  dedicated = writeText "dedicated.json" (builtins.toJSON {
+    mode = "AsusMuxDgpu";
+    vfio_enable = false;
+    vfio_save = false;
+    always_reboot = false;
+    no_logind = false;
+    logout_timeout_s = 180;
+    hotplug_type = "None";
+  });
+in supergfxctl.overrideAttrs (old: {
+  pname = if verificationOnly then "supergfx-verify-fa507ui" else "supergfxctl-fa507ui";
   cargoDeps = supergfxctl.cargoDeps;
   postPatch = old.postPatch + ''
     echo '285e570f9649b158d36b584b3a8abb3d0f59b60b5c294f623d6be2e3c2f359e5  src/pci_device.rs' | sha256sum -c -
@@ -18,7 +28,9 @@ supergfxctl.overrideAttrs (old: {
     echo 'mod fa507ui;' >>src/pci_device.rs
     echo 'de7754444f96e02832f2e9c867b37d70ace52c95764e94dffe0aafb2ba585b7d  src/daemon.rs' | sha256sum -c -
     echo '2d76a6ecbcd08bb6c7f8494e26f8c7b57db5c6c465fd909ea0ac7e4b63642152  src/zbus_iface.rs' | sha256sum -c -
-    cp ${./staging.rs} src/staging.rs
+    cp ${./readback.rs} src/staging.rs
+    chmod u+w src/staging.rs
+    ${lib.optionalString (!verificationOnly) "cat ${./staging.rs} >>src/staging.rs"}
     echo 'pub mod staging;' >>src/lib.rs
     sed -i '
       s/{lock::Mutex, StreamExt}/lock::Mutex/
@@ -35,6 +47,17 @@ supergfxctl.overrideAttrs (old: {
     cat ${./start.rs} >>src/daemon.rs
     sed -i '
       /async fn mode(/,/^    }$/c\    async fn mode(&self) -> zbus::fdo::Result<GfxMode> { crate::staging::reported(&*self.config.lock().await) }
+    ' src/zbus_iface.rs
+  '' + (if verificationOnly then ''
+    substituteInPlace src/lib.rs --replace-fail /etc/supergfxd.conf ${dedicated}
+    sed -i '
+      s/use log::{error, info, warn};/use log::{error, warn};/
+      /async fn supported(/,/^    }$/c\    async fn supported(&self) -> zbus::fdo::Result<Vec<GfxMode>> { let mode = self.mode().await?; Ok(self.get_supported_modes().await.into_iter().filter(|m| *m == mode).collect()) }
+      /async fn set_mode(/,/^    }$/d
+      /async fn set_config(/,/^    }$/d
+    ' src/zbus_iface.rs
+  '' else ''
+    sed -i '
       /async fn supported(/,/^    }$/c\    async fn supported(&self) -> zbus::fdo::Result<Vec<GfxMode>> { Ok(self.get_supported_modes().await.into_iter().filter(|m| matches!(m, GfxMode::Hybrid | GfxMode::AsusMuxDgpu)).collect()) }
       /async fn set_mode(/,/^    }$/ {
         /mode: GfxMode,/i\        #[zbus(header)] header: zbus::message::Header<\x27_>,
@@ -43,8 +66,11 @@ supergfxctl.overrideAttrs (old: {
       }
       /async fn set_config(/,/^    }$/c\    async fn set_config(&mut self, _config: GfxConfigDbus) -> zbus::fdo::Result<()> { Err(zbus::fdo::Error::AccessDenied("Configuration locked".into())) }
     ' src/zbus_iface.rs
-  '';
-  postInstall = ''
+  '');
+  postInstall = lib.optionalString verificationOnly ''
+    rm $out/bin/supergfxctl
+    mv $out/bin/supergfxd $out/bin/supergfx-verify
+  '' + ''
     install -Dm444 -t $out/share/dbus-1/system.d/ data/org.supergfxctl.Daemon.conf
     mkdir -p $out/share/doc/supergfxctl
     cp -r LICENSE Cargo.toml Cargo.lock src $out/share/doc/supergfxctl/

@@ -58,7 +58,7 @@ jobs:
       - name: Run controller and graphics VM tests
         run: >-
           nix build --no-link -L --print-out-paths --max-jobs 2
-          .#test-controller .#test-supergfx .#test-supergfx-return .#test-legacy-order .#test-upower .#test-recovery .#test-cooling
+          .#test-controller .#test-supergfx .#test-supergfx-return .#test-supergfx-verify .#test-legacy-order .#test-upower .#test-recovery .#test-cooling
           .#test-cpu .#test-session .#test-accessories .#test-graphics
           .#test-lact-audit .#test-powerd .#test-powerd-replacement
           .#test-powerd-handoff .#test-gui-handoff .#test-partial-boot .#test-render .#test-render-handoff
