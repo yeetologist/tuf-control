@@ -207,7 +207,7 @@ pub(super) struct Controller {
     paths: Paths,
     mode: String,
     latest: RwLock<(Instant, Value)>,
-    automation: Mutex<tuf_core::automation::Session>,
+    automation: Mutex<automation::State>,
     writer: Mutex<()>,
     graphics_lock: Mutex<tuf_core::graphics::Tracker>,
     powerd_lease: Mutex<Option<std::fs::File>>,
@@ -332,7 +332,9 @@ impl Controller {
             Request::Explain {} => self.explain(&self.status()?, None, None),
             Request::ApplicationRules {} => self.application_rules(),
             Request::ExplainApps { apps } => self.explain(&self.status()?, None, Some(apps)),
-            Request::AutomationPreview { change } => self.preview_action(change),
+            Request::AutomationPreview { change } => {
+                self.preview_action(automation::Change::Manual(change))
+            }
             Request::Inspect | Request::Capabilities => self.status(),
             Request::PowerdStatus {} => Ok(self.powerd_status()),
             Request::PowerdPreview { .. }

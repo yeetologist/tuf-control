@@ -207,7 +207,7 @@ fn session_drops_source_override_even_if_ac_returns_before_next_query() {
                 2,
                 None,
                 Restrictions::default(),
-                None,
+                Evidence::default(),
             )
             .unwrap();
         assert_eq!(report.decision, Decision::Disabled);
@@ -237,7 +237,14 @@ fn session_expiry_includes_sleep_and_keeps_pause_separate() {
     }
     let at = |now_ms| {
         session
-            .explain(&store, source, now_ms, None, Restrictions::default(), None)
+            .explain(
+                &store,
+                source,
+                now_ms,
+                None,
+                Restrictions::default(),
+                Evidence::default(),
+            )
             .unwrap()
             .decision
     };

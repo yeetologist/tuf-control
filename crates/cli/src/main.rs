@@ -47,14 +47,27 @@ gpu draft FILE [FIRST LAST shift MHZ|flatten ANCHOR|restore] (offline JSON only)
 gpu render [--apply --confirm-stress] (5 s FurMark Vulkan + Dynamic Boost; no sudo)
 gpu powerd status | trial [--apply] | workload ID [--apply] | revert TRIAL_ID (15 s service trial only)
 Legacy only: gpu list | gpu mode Hybrid|AsusMuxDgpu|Integrated | screen 60|165
+run --preview-workload ID -- PROGRAM [ARGS...] (runs the real program; workload preview only)
 explain [--apps] | automation preview pause|resume|release|pin ID|select ID [MINUTES] (session preview, no apply)
 automation simulate FILE [--policy STORE] (offline preview only)
 Legacy only: automation enable|disable|map BATTERY USB_C AC
 undervolt lock|allow-experimental|restore-experimental|reset
 recover safe|restore | benchmark [tuf-bench args]";
 fn main() -> ExitCode {
-    let args = std::env::args().skip(1).collect::<Vec<_>>();
-    let mut args = args.iter().map(String::as_str).collect::<Vec<_>>();
+    let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    if args.first().is_some_and(|s| s == "run") {
+        return match scoped(&args[1..]) {
+            Ok(code) => code,
+            Err(e) => {
+                eprintln!("tufctl: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    let Some(mut args) = args.iter().map(|s| s.to_str()).collect::<Option<Vec<_>>>() else {
+        eprintln!("tufctl: invalid text argument");
+        return ExitCode::FAILURE;
+    };
     let interactive = interactive_output(&mut args, io::stdout().is_terminal());
     match run(&args, interactive) {
         Ok(()) => ExitCode::SUCCESS,
@@ -64,6 +77,34 @@ fn main() -> ExitCode {
         }
     }
 }
+fn scoped(args: &[std::ffi::OsString]) -> Result<ExitCode> {
+    use std::os::unix::process::ExitStatusExt;
+    let usage = || {
+        Error::other(
+            "run --preview-workload ID -- PROGRAM [ARGS...] · runs PROGRAM without applying a workload",
+        )
+    };
+    let [flag, workload, separator, program, rest @ ..] = args else {
+        return Err(usage());
+    };
+    if flag != "--preview-workload" || separator != "--" || program.is_empty() {
+        return Err(usage());
+    }
+    let id = workload.to_str().ok_or_else(usage)?;
+    let lease = tuf_protocol::command_preview(id)?;
+    writeln!(
+        io::stderr(),
+        "tufctl: running command as caller · {id} preview only · no workload applied"
+    )?;
+    let status = Command::new(program).args(rest).status()?;
+    drop(lease);
+    let code = status
+        .code()
+        .or_else(|| status.signal().map(|n| 128 + n))
+        .unwrap_or(1);
+    Ok(ExitCode::from(u8::try_from(code).unwrap_or(1)))
+}
+
 fn interactive_output(args: &mut Vec<&str>, terminal: bool) -> bool {
     let interactive = terminal && !args.contains(&"--json");
     args.retain(|arg| *arg != "--json");

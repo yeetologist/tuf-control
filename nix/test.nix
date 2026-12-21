@@ -33,7 +33,7 @@ pkgs.testers.runNixOSTest {
     };
   };
   testScript = ''
-    import json
+    import json, shlex
     machine.start()
     machine.wait_for_unit("tuf-controld.service")
     machine.wait_until_succeeds("test -S /run/tuf-control/control.sock")
@@ -41,6 +41,11 @@ pkgs.testers.runNixOSTest {
     machine.fail("su -s /bin/sh outsider -c 'tufctl status --json'")
     def operator(cmd):
         return "su -s /bin/sh operator -c 'tufctl " + cmd + " --json'"
+    def run_user(command):
+        return "su -s /bin/sh operator -c " + shlex.quote(command)
+    scope = "tufctl run --preview-workload compile -- "
+    machine.fail(run_user(scope + "touch /tmp/ran"))
+    machine.succeed("test ! -e /tmp/ran")
     first = json.loads(machine.succeed(operator("status")))
     assert first["mode"] == "observe" and not first["supported"]
     assert not first["battery"]["writable"]
@@ -75,10 +80,32 @@ pkgs.testers.runNixOSTest {
     def explain():
         return json.loads(managed.succeed(operator("explain")))
     assert explain()["decision"]["reason"] == "disabled"
+    managed.fail(scope + "touch /tmp/ran")
+    for bad in ["run compile", "run --preview compile", "run --preview-workload missing"]:
+        managed.fail(run_user("tufctl " + bad + " -- touch /tmp/ran"))
     assert preview("pin gaming")["decision"] == dict(reason="pinned",workload="gaming")
+    managed.fail(run_user(scope + "touch /tmp/ran"))
+    managed.succeed("test ! -e /tmp/ran")
     assert preview("pause")["decision"]["reason"] == "pinned"
     assert preview("release")["decision"]["reason"] == "paused"
     assert preview("resume")["decision"]["reason"] == "disabled"
+    def scoped(command):
+        return run_user(scope + command + " 2>/tmp/scope.err")
+    assert managed.succeed(scoped("id -un")).strip() == "operator"
+    assert managed.succeed(scoped("echo --json 'a b' '$HOME'")).strip() == "--json a b $HOME"
+    inside = json.loads(managed.succeed(scoped("tufctl explain --json")))
+    assert inside["decision"] == dict(reason="command",workload="compile") and not inside["applied"]
+    assert explain()["command_preview"] is None
+    rc, _ = managed.execute(scoped("sh -c 'exit 37'"))
+    assert rc == 37, rc
+    managed.fail(scoped("/nonexistent/program"))
+    assert explain()["decision"]["reason"] == "disabled"
+    managed.fail(scoped(scope + "touch /tmp/ran"))
+    managed.succeed("test ! -e /tmp/ran")
+    kill_wrapper = "kill -KILL $PPID; tufctl explain --json >/tmp/after-kill"
+    managed.fail(scoped("sh -c " + shlex.quote(kill_wrapper)))
+    managed.wait_until_succeeds("grep disabled /tmp/after-kill",timeout=8)
+    assert explain()["command_preview"] is None
     timed = preview("select compile 30")
     assert timed["manual_lifetime"]["until_ms"] == timed["now_ms"] + 1800000
     for bad in ["pin missing", "select compile 0", "select compile 1441", "pause --apply"]:
@@ -153,7 +180,6 @@ pkgs.testers.runNixOSTest {
     assert "turbo_rust" in exp["presets"]["cooling"], exp
     mplan = json.loads(managed.succeed(operator("policy plan compile")))
     assert mplan["source"] == "ac" and not mplan["executable"], mplan
-    import shlex
     store = json.loads(managed.succeed(operator("policy status")))["store"]
     store["permissions"]["automatic_switching"] = True
     store["rules"] = [dict(id="on-ac", workload="compile", priority=40, when=dict(source="ac"))]

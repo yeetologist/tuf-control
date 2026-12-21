@@ -34,7 +34,10 @@ fn receive(socket: &mut UnixStream) -> Result<Request> {
     }
 }
 fn serve(mut socket: UnixStream, controller: &Controller) -> Result<()> {
-    let reply = match receive(&mut socket).and_then(|req| controller.handle(&req)) {
+    let reply = match receive(&mut socket).and_then(|req| match req {
+        Request::CommandPreview { workload } => controller.command_preview(&workload, &socket),
+        _ => controller.handle(&req),
+    }) {
         Ok(value) => json!({"result":value}),
         Err(error) => json!({"error":error.to_string()}),
     };

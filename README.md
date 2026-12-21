@@ -96,6 +96,14 @@ tufctl automation preview resume
 
 With `niriSession` enabled and saved `running` or `focused` conditions, use `tufctl explain --apps` or **Check Niri windows once**. Plain status and explanations never request window lists. The sample reports window matches, not headless processes. Clicking the button or running a terminal command can itself move focus. See [privacy and limits](docs/evidence/automation.md#one-window-sample).
 
+### Run a command with a workload preview
+
+```sh
+tufctl run --preview-workload compile -- tufctl explain --json
+```
+
+**The program really runs, but no workload is applied.** In Managed, the CLI requests a shared preview, then launches the program as the calling user. Do not use sudo. `tufctl explain` and Quick settings show the command selection while the wrapper is connected. The example prints its own preview. Plain `run ID -- ...` is not available. See [lifetime and limitations](docs/evidence/automation.md#command-lifetime).
+
 ### Automation simulator (offline)
 
 ```sh

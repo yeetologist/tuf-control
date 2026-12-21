@@ -91,6 +91,9 @@ pub enum Request {
     },
     CancelFull,
     Explain {},
+    CommandPreview {
+        workload: String,
+    },
     ApplicationRules {},
     ExplainApps {
         apps: tuf_core::automation::Applications,
@@ -182,9 +185,18 @@ pub fn render_journal() -> Result<Value> {
 }
 
 fn exchange(request: Request, timeout: Duration) -> Result<Value> {
+    if matches!(request, Request::CommandPreview { .. }) {
+        return Err(Error::other("command preview requires an open scope"));
+    }
+    let s = submit(request, timeout)?;
+    result(&serde_json::from_reader(s.take(MAX * 2))?)
+}
+
+fn submit(request: Request, timeout: Duration) -> Result<UnixStream> {
     let central_only = matches!(
         request,
         Request::Explain {}
+            | Request::CommandPreview { .. }
             | Request::ApplicationRules {}
             | Request::ExplainApps { .. }
             | Request::AutomationPreview { .. }
@@ -212,7 +224,10 @@ fn exchange(request: Request, timeout: Duration) -> Result<Value> {
         request,
     })?)?;
     s.shutdown(std::net::Shutdown::Write)?;
-    let v: Value = serde_json::from_reader(s.take(MAX * 2))?;
+    Ok(s)
+}
+
+fn result(v: &Value) -> Result<Value> {
     if let Some(e) = v["error"].as_str() {
         return Err(Error::other(e.to_owned()));
     }
@@ -220,11 +235,40 @@ fn exchange(request: Request, timeout: Duration) -> Result<Value> {
         .cloned()
         .ok_or_else(|| Error::other("invalid reply"))
 }
+#[doc = include_str!("../docs/transport.md")]
+pub fn command_preview(workload: &str) -> Result<UnixStream> {
+    use rustix::process::{geteuid, getuid};
+    if geteuid().is_root() || getuid() != geteuid() || !tuf_core::valid_id(workload) {
+        return Err(Error::other(
+            "command previews require a normal user and valid workload ID",
+        ));
+    }
+    let s = submit(
+        Request::CommandPreview {
+            workload: workload.to_owned(),
+        },
+        Duration::from_secs(3),
+    )?;
+    let mut input =
+        serde_json::Deserializer::from_reader(std::io::BufReader::new((&s).take(MAX * 2)));
+    let report = result(&Value::deserialize(&mut input)?)?;
+    if report["preview_only"] != true
+        || report["applied"] != false
+        || report["command_preview"] != workload
+        || report["decision"]["reason"] != "command"
+        || report["decision"]["workload"] != workload
+    {
+        return Err(Error::other("command preview not confirmed"));
+    }
+    Ok(s)
+}
+
 #[test]
 fn reject_unknown() -> Result<()> {
     for s in [
         r#"{"version":2,"request":{"op":"safe"}}"#,
         r#"{"version":1,"request":{"op":"exec"}}"#,
+        r#"{"version":1,"request":{"op":"command_preview","workload":"gaming","argv":["exec"]}}"#,
         r#"{"version":1,"request":{"op":"explain","source":"ac"}}"#,
         r#"{"version":1,"request":{"op":"automation_preview","change":{"action":"pin","workload":"gaming","apply":true}}}"#,
         r#"{"version":1,"request":{"op":"gpu_probe","wake":true}}"#,

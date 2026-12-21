@@ -12,6 +12,8 @@ Proceed through automation, benchmarks, selective backend retirement and [M12 ce
 
 [M9 one-window sample](docs/evidence/automation.md#one-window-sample): CLI and GUI opt-in through `tuf-session`, no background collection or activation. Source, format, strict Clippy, 220 workspace tests, release, flake and packages passed. Session (49.19 s) and controller (124.10 s) VMs passed; VM source predates only the Clippy empty-vector test assertion spelling. No live Niri query, GUI clicks or other guest runs. Logs in ignored `target/m9/apps/`. Next: command lifetime. Host unchanged.
 
+[M9 command lifetime](docs/evidence/automation.md#command-lifetime): `tufctl run --preview-workload` runs the real child unprivileged while the workload is preview-only. Source, format, strict Clippy, 221 tests, release, flake, packages and controller (96.20 s), session (29.61 s), simulator (17.84 s) guests passed. Logs in ignored `target/m9/command/`. No host changes. Independent CPU VM regression: during a manual CPU session the preview reported disabled rather than exclusive; address before enabling commands for active CPU sessions. No live acceptance.
+
 ## Phase 0 and first M1–M3 slice
 
 Branch `central-control` starts at `06788a0` (local main one commit beyond the host lock at `bcb8917`). Source check, formatting, strict Clippy and 15 workspace tests passed before implementation. At that starting revision, CLI/GUI directly invoked ASUS helpers and the socket service could modify recovery markers during status. The old power timer hit its systemd start limit. See [baseline](docs/evidence/fa507ui-baseline.md). Private backups are outside Git. Recheck deployment before testing; no assumption that the temporary masks persist.

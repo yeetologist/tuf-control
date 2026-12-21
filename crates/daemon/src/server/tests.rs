@@ -1291,3 +1291,76 @@ fn app_samples_are_revision_bound_and_never_reused() -> Result<()> {
     assert!(!f.paths().journal.exists());
     Ok(())
 }
+
+#[test]
+fn command_scope_releases_on_disconnect_and_cannot_steal_a_pin() -> Result<()> {
+    use tuf_core::automation::Action;
+    let f = Fixture::new("command-scope")?;
+    let c = Controller::new(f.paths(), "managed");
+    let scope = |id: &str| -> Result<(UnixStream, Value)> {
+        let (mut client, server) = UnixStream::pair()?;
+        let request = Request::CommandPreview {
+            workload: id.into(),
+        };
+        client.write_all(&serde_json::to_vec(&Message {
+            version: 1,
+            request,
+        })?)?;
+        client.shutdown(Shutdown::Write)?;
+        client.set_read_timeout(Some(std::time::Duration::from_secs(1)))?;
+        serve(server, &c)?;
+        let reply =
+            serde::Deserialize::deserialize(&mut serde_json::Deserializer::from_reader(&client))?;
+        Ok((client, reply))
+    };
+    let action = |change| c.handle(&Request::AutomationPreview { change });
+    let explain = || c.handle(&Request::Explain {});
+    if rustix::process::geteuid().is_root() {
+        assert!(
+            scope("compile")?.1["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("unprivileged"))
+        );
+        return Ok(());
+    }
+    assert!(scope("unknown")?.1["error"].is_string());
+    action(Action::Pin {
+        workload: "gaming".into(),
+    })?;
+    assert!(scope("compile")?.1["error"].is_string());
+    action(Action::Release {})?;
+    action(Action::Pause {})?;
+    let (handle, receipt) = scope("compile")?;
+    assert_eq!(receipt["result"]["decision"]["reason"], "command");
+    assert_eq!(receipt["result"]["applied"], false);
+    assert!(scope("gaming")?.1["error"].is_string());
+    assert_eq!(explain()?["command_preview"], "compile");
+    action(Action::Pin {
+        workload: "silent".into(),
+    })?;
+    assert_eq!(explain()?["decision"]["reason"], "pinned");
+    action(Action::Release {})?;
+    fs::write(f.0.join("sys/class/power_supply/ACAD/online"), "0")?;
+    c.sample()?;
+    let battery = c.handle(&Request::Status)?["automation"].clone();
+    assert_eq!(battery["source"], "battery");
+    assert_eq!(battery["decision"]["workload"], "compile");
+    drop(handle);
+    assert_eq!(explain()?["decision"]["reason"], "paused");
+    let (next, _) = scope("gaming")?;
+    c.handle(&Request::PolicySave {
+        store: tuf_core::policy::PolicyStore::default(),
+        note: None,
+    })?;
+    assert!(explain()?["command_preview"].is_null());
+    let (last, _) = scope("render")?;
+    drop(next);
+    assert_eq!(explain()?["decision"]["workload"], "render");
+    drop(last);
+    fs::write(f.paths().journal, "broken")?;
+    c.sample()?;
+    assert!(scope("compile")?.1["error"].is_string());
+    assert_eq!(explain()?["decision"]["reason"], "recovery");
+    assert_eq!(fs::read_to_string(f.threshold())?, "100");
+    Ok(())
+}

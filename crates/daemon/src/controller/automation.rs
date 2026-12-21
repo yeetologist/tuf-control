@@ -1,10 +1,44 @@
 use super::Controller;
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use serde_json::{Value, json};
-use std::io::{Error, Result};
+use std::{
+    io::{Error, Result},
+    os::unix::net::UnixStream,
+};
 use tuf_core::{
-    automation::{Action, Applications, Restrictions},
+    automation::{Action, Applications, Decision, Evidence, Restrictions, Session},
     policy::PowerSource,
 };
+
+#[derive(Default)]
+pub(super) struct State {
+    session: Session,
+    command: Option<Scope>,
+}
+
+struct Scope {
+    socket: UnixStream,
+    revision: u64,
+    workload: String,
+}
+
+impl State {
+    fn reap(&mut self) -> Result<()> {
+        if let Some(scope) = &self.command {
+            let mut watch = [PollFd::new(&scope.socket, PollFlags::empty())];
+            if poll(&mut watch, Some(&Timespec::default()))? != 0 {
+                self.command = None;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Change<'a> {
+    Manual(&'a Action),
+    Command(&'a str, &'a UnixStream),
+}
 
 fn source(data: &Value) -> Option<PowerSource> {
     PowerSource::parse(data["power"]["source"].as_str()?)
@@ -28,11 +62,14 @@ fn restrictions(data: &Value) -> Restrictions {
 
 impl Controller {
     pub(super) fn observe_source(&self, data: &Value) -> Result<()> {
-        self.automation
+        let mut state = self
+            .automation
             .lock()
-            .map_err(|_| Error::other("preview unavailable"))?
+            .map_err(|_| Error::other("preview unavailable"))?;
+        state
+            .session
             .observe(source(data), (self.paths.now)().saturating_mul(1000));
-        Ok(())
+        state.reap()
     }
 
     pub(super) fn application_rules(&self) -> Result<Value> {
@@ -50,7 +87,7 @@ impl Controller {
     pub(super) fn explain(
         &self,
         data: &Value,
-        action: Option<&Action>,
+        action: Option<Change<'_>>,
         apps: Option<&Applications>,
     ) -> Result<Value> {
         if apps.is_some() && !self.paths.display {
@@ -71,20 +108,51 @@ impl Controller {
             .automation
             .lock()
             .map_err(|_| Error::other("preview unavailable"))?;
-        let mut session = current.clone();
-        if let Some(action) = action {
-            session
-                .update(action, &store, source, now)
-                .map_err(Error::other)?;
+        current.reap()?;
+        let mut session = current.session.clone();
+        let mut command = current
+            .command
+            .as_ref()
+            .filter(|c| c.revision == store.revision)
+            .map(|c| c.workload.clone());
+        match &action {
+            Some(Change::Manual(a)) => session
+                .update(a, &store, source, now)
+                .map_err(Error::other)?,
+            Some(Change::Command(id, _)) => {
+                if command.is_some() {
+                    return Err(Error::other("another command preview is active"));
+                }
+                command = Some((*id).to_owned());
+            }
+            None => (),
         }
+        let evidence = Evidence {
+            applications: apps,
+            command: command.as_deref(),
+        };
         let decision = session
-            .explain(&store, source, now, battery, restrictions(data), apps)
+            .explain(&store, source, now, battery, restrictions(data), evidence)
             .map_err(Error::other)?;
-        if action.is_some() {
-            *current = session.clone();
+        match action {
+            Some(Change::Command(id, socket)) => {
+                if !matches!(decision.decision, Decision::Command { .. }) {
+                    return Err(Error::other(
+                        "command preview blocked by recovery, exclusive session or override",
+                    ));
+                }
+                current.command = Some(Scope {
+                    socket: socket.try_clone()?,
+                    revision: store.revision,
+                    workload: id.to_owned(),
+                });
+            }
+            Some(Change::Manual(_)) => current.session = session.clone(),
+            None => (),
         }
         drop(current);
         let mut report = json!(decision);
+        report["command_preview"] = json!(command);
         report["application_sample"] = json!(apps.is_some());
         report["application_rules"] =
             json!(self.paths.display && !Applications::configured(&store).is_empty());
@@ -102,7 +170,16 @@ impl Controller {
         Ok(report)
     }
 
-    pub(super) fn preview_action(&self, action: &Action) -> Result<Value> {
+    pub(crate) fn command_preview(&self, id: &str, socket: &UnixStream) -> Result<Value> {
+        if rustix::net::sockopt::socket_peercred(socket)?.uid.is_root() || !tuf_core::valid_id(id) {
+            return Err(Error::other(
+                "expected an unprivileged command preview and valid workload ID",
+            ));
+        }
+        self.preview_action(Change::Command(id, socket))
+    }
+
+    pub(super) fn preview_action(&self, action: Change<'_>) -> Result<Value> {
         if self.mode != "managed" {
             return Err(Error::other("this deployment is read-only"));
         }

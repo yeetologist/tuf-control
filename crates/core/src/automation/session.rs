@@ -41,6 +41,12 @@ impl Applications {
     }
 }
 
+#[derive(Default, Clone, Copy)]
+pub struct Evidence<'a> {
+    pub applications: Option<&'a Applications>,
+    pub command: Option<&'a str>,
+}
+
 #[derive(Default, Clone)]
 pub struct Session {
     paused: bool,
@@ -117,8 +123,12 @@ impl Session {
         now_ms: u64,
         battery_percent: Option<u8>,
         restrictions: Restrictions,
-        applications: Option<&Applications>,
+        evidence: Evidence<'_>,
     ) -> Result<Simulation, String> {
+        let Evidence {
+            applications,
+            command,
+        } = evidence;
         if applications.is_some_and(|apps| !apps.valid(store)) {
             return Err("invalid application evidence or stale policy revision".into());
         }
@@ -138,7 +148,7 @@ impl Session {
             rules: store.rules.clone(),
             focused: applications.and_then(|a| a.focused.clone()),
             running: applications.map(|a| a.running.clone()),
-            command: None,
+            command: command.map(str::to_owned),
         }
         .simulate(store)
     }

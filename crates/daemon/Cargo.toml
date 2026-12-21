@@ -10,7 +10,7 @@ tuf-hardware = { workspace = true, features = ["nvml-wrapper"] }
 serde_json.workspace=true
 serde.workspace=true
 zbus = "5.19"
-rustix = { version = "1.1", features = ["time", "net", "process"] }
+rustix = { version = "1.1", features = ["time", "net", "process", "event"] }
 
 [lints]
 workspace = true
