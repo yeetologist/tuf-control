@@ -24,6 +24,7 @@ fn inspect() -> Value {
         after,
         &v["graphics"]
     ));
+    v["nvidia_audio_clients"] = json!(graphics::nvidia_audio_clients(sys));
     v["battery"] = match battery::discover(sys) {
         Ok(device) => {
             json!({"name":device.name(),"threshold_percent":device.threshold().ok(),"telemetry":device.telemetry()})

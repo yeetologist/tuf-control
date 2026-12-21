@@ -5771,6 +5771,7 @@ name = "tuf-hardware"
 version = "0.1.0"
 dependencies = [
  "nvml-wrapper",
+ "rustix 1.1.6",
  "serde_json",
  "tuf-core",
 ]

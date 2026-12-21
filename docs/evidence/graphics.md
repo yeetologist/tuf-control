@@ -861,6 +861,20 @@ NVIDIA audio at `01:00.1` shares `snd_hda_intel` with `66:00.1` and `66:00.6` on
 
 This demonstrates why the disappearance of a control node is not proof of completed removal. It does not establish a timing bound on the laptop or reproduce the NVIDIA codec, firmware or wake path. No real audio session or device was changed. A physical experiment must not force clients to exit or unload the common driver.
 
+### Visible NVIDIA audio clients
+
+The [open control descriptor](#open-control-descriptor-in-a-recovery-guest) can block removal even with no playback. `tuf-recover inspect` reports `nvidia_audio_clients` separately from `graphics.nvidia_audio` and `dgpu_return`. It is a point-in-time observation, not clearance to detach. A matching driver or runtime suspension is not evidence that the client has closed.
+
+`crates/hardware/src/graphics/audio.rs` checks the FA507UI board and `01:00.1` NVIDIA HD Audio identity, driver and a single ALSA card. It maps that card's character devices by major/minor from sysfs, requires its control interface, and compares the set and card inode before and after the scan. It does not open audio nodes. The bounded scan reads visible `/proc` descriptor metadata, not command lines or descriptor contents. Output includes no client names, paths, PIDs or recording data.
+
+- `in_use`: at least one visible descriptor matches the card. This takes priority over incomplete visibility elsewhere.
+- `incomplete`: identity unavailable, ambiguous or changed, a directory or descriptor could not be read, or the scan reached its limit (8,192 process-tree entries or 65,536 descriptors) without a positive match.
+- `none_observed`: no matching descriptor was observed in a completed scan. Namespaces, permissions, races, thread-specific descriptor tables and references not held through ordinary open descriptors limit coverage. It is **not** a lease or a guarantee that unbind will complete.
+
+`test-hda-return` uses two real emulated sound controllers and a synthetic NVIDIA identity backed by the target controller's ALSA sysfs subtree. It distinguishes the other card's open handle, a target handle while runtime reports suspended, a restricted user's incomplete view and release followed by rebind. The holder, unbind and rebind exist only in the guest test. No additional reads are part of the ordinary GUI poll or `tuf-recover safe`.
+
+**Dedicated desktop, 2026-12-21.** Three normal-user release and three packaged samples reported `in_use` while the NVIDIA audio function was suspended. An independent device-number scan before and after each observation saw at least one matching descriptor. No observed runtime change. A separate comparison of the three running audio services’ main processes found a matching descriptor on WirePlumber, not on PipeWire or its PulseAudio service. This does not exclude other clients. No client was interrupted. In the VM the first plain bind mount hid the nested HDA tree under the fixture; switching the test to a recursive bind exposed the actual guest ALSA devices. The resulting sequence was `none_observed`, `incomplete` for the restricted user, `none_observed` with only the peer open, `in_use` with the target held, and `none_observed` after release and explicit rebind.
+
 ### Hybrid switch fallback
 
 `core::graphics::Switching::preview` previously showed no blocker for Integrated → Hybrid with no graphical sessions and default logout handling. The forward route does not kill GPU clients, but the failure path can. In supergfxctl 5.2.7 `controller.rs::set_gfx_mode`, a failed staged switch clears the pending fields and can attempt the reverse route. `actions.rs::action_list_for_switch` for Hybrid → Integrated can stop the display manager and NVIDIA power service, invoke `KillNvidia`, unload drivers and remove PCI devices. `lib.rs::kill_nvidia_lsof` can forcibly terminate clients of `/dev/nvidia0` when its prerequisites are present. A logind session count is not a client inventory.
