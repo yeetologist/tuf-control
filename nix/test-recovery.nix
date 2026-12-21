@@ -71,12 +71,13 @@ pkgs.testers.runNixOSTest {
     assert sleeping['asus_graphics'] == dict(mux_optimus=True, dgpu_disabled=False)
     assert sleeping['graphics']['active_nvidia'] is None and sleeping['graphics']['devices'][0]['edp'] is None
     radeon = sys + "/bus/pci/devices/0000:66:00.0"
-    internal = radeon + "/drm/card0/card0-eDP-1"
+    internal = radeon + "/drm/card2/card2-eDP-2"
     external = gpu + "/drm/card1/card1-DP-1"
     machine.succeed(f"mkdir -p {internal} {external} {radeon}/power; ln -s amdgpu {radeon}/driver")
     machine.succeed(f"echo 0x030000 >{radeon}/class; echo 0x1002 >{radeon}/vendor; echo 0x1900 >{radeon}/device")
     machine.succeed(f"echo active >{radeon}/power/runtime_status; echo 0x030200 >{gpu}/class")
-    machine.succeed(f"cp {panel}/{{status,enabled}} {internal}/; cp {panel}/{{status,enabled}} {external}/; rm -r {panel}")
+    machine.succeed(f"cp {panel}/{{status,enabled}} {internal}/; cp {panel}/{{status,enabled}} {external}/")
+    machine.succeed(f"echo disconnected >{panel}/status; echo disabled >{panel}/enabled")
     def routes(optimus, adapter, runtime):
         data = observe()
         assert data['supported'] and data['recovery_boot'] and data['asus_graphics'] == dict(mux_optimus=optimus,dgpu_disabled=False),data
@@ -84,13 +85,20 @@ pkgs.testers.runNixOSTest {
         assert [(c['vendor'],c['device'],c['driver'],c['runtime']) for c in cards] == [('10de','2860','nvidia',runtime),('1002','1900','amdgpu','active')],cards
         enabled = [(c['address'], p['connector']) for c in cards for p in c['edp'] or [] if p['enabled'] and p['status']=='connected']
         assert enabled == [adapter],enabled
+        if runtime=='active':
+            inactive = cards[0 if optimus else 1]['edp']
+            name = 'card1-eDP-1' if optimus else 'card2-eDP-2'
+            assert inactive == [dict(connector=name,status='disconnected',enabled=False)],inactive
         dp = cards[0]['external']
         assert dp == (None if runtime=='suspended' else [dict(connector='card1-DP-1',status='connected',enabled=True)]),dp
         machine.fail('systemctl is-active supergfxd.service')
-    routes(True, ('0000:66:00.0','card0-eDP-1'), 'suspended')
+    routes(True, ('0000:66:00.0','card2-eDP-2'), 'suspended')
     machine.succeed(f"echo active >{gpu}/power/runtime_status")
-    routes(True, ('0000:66:00.0','card0-eDP-1'), 'active')
-    machine.succeed(f"echo 0 >{wmi}/gpu_mux_mode; echo 0x030000 >{gpu}/class; mv {internal} {panel}")
+    routes(True, ('0000:66:00.0','card2-eDP-2'), 'active')
+    machine.succeed(f"echo 0x030000 >{gpu}/class")
+    routes(True, ('0000:66:00.0','card2-eDP-2'), 'active')
+    machine.succeed(f"echo 0 >{wmi}/gpu_mux_mode; echo connected >{panel}/status; echo enabled >{panel}/enabled")
+    machine.succeed(f"echo disconnected >{internal}/status; echo disabled >{internal}/enabled")
     routes(False, ('0000:01:00.0','card1-eDP-1'), 'active')
     machine.succeed(f"echo 1 >{wmi}/gpu_mux_mode; echo suspended >{gpu}/power/runtime_status")
     machine.succeed(f"rm {gpu}/class")

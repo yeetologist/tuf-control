@@ -10,21 +10,20 @@
           assert machine.succeed('systemctl show -p LoadState --value '+unit).strip()=='masked',unit
           machine.fail('systemctl start '+unit)
       unchanged()
-  def inspect(optimus,adapter):
+  def inspect(optimus,amd_panel):
       sample=json.loads(machine.succeed('unshare -m --propagation private sh -ec "mount --bind /run/gfx/sys /sys; mount --bind /run/gfx/cpuinfo /proc/cpuinfo; exec runuser -u operator -- tuf-recover inspect"'))
       assert sample['recovery_boot'] and sample['supported'],sample
       assert sample['asus_graphics']==dict(mux_optimus=optimus,dgpu_disabled=False),sample
-      routes=[gpu['address'] for gpu in sample['graphics']['devices'] for port in gpu['edp'] or [] if port['enabled'] and port['status']=='connected']
-      assert routes==[adapter],routes
+      check_routes(sample['graphics']['devices'],amd_panel)
   isolated()
   boot=read(boot_id)
-  inspect(True,'0000:66:00.0')
+  inspect(True,True)
   machine.succeed('systemctl start fixture-return')
   arm('AsusMuxDgpu')
   machine.succeed('rm '+permit)
   machine.fail(call()+'SetMode u 5')
   machine.succeed('test ! -e /run/tuf-mux/attempted')
-  inspect(True,'0000:66:00.0')
+  inspect(True,True)
   arm('AsusMuxDgpu')
   def withdraw(replace):
       machine.succeed('rm -f '+mirror+' /run/gfx/result; mkfifo '+mirror)
@@ -37,14 +36,14 @@
       unchanged()
   withdraw(False)
   machine.succeed('test ! -e /run/tuf-mux/attempted')
-  inspect(True,'0000:66:00.0')
+  inspect(True,True)
   arm('AsusMuxDgpu')
   assert machine.succeed(call()+'SetMode u 5').strip()=='u 1'
   machine.succeed('test ! -e '+permit+' && test -f /run/tuf-mux/attempted')
   machine.fail('rm '+permit)
   assert machine.succeed(call()+'PendingMode').strip()=='u 5'
   assert read(mirror)==read(mux)=='0'
-  inspect(False,'0000:66:00.0')
+  inspect(False,True)
   machine.succeed('systemctl stop fixture-return')
   machine.fail('systemctl start fixture-return')
   unchanged()
@@ -52,7 +51,7 @@
   machine.reboot()
   isolated()
   assert read(boot_id)!=boot
-  inspect(False,'0000:01:00.0')
+  inspect(False,False)
   machine.fail('systemctl is-active fixture-return')
   unchanged()
   machine.succeed('echo 1 >/var/lib/fake-mux')
@@ -65,5 +64,5 @@
   machine.fail(call()+'Mode')
   machine.fail(call()+'SetMode u 5')
   machine.fail('systemctl restart fixture-return')
-  inspect(True,'0000:66:00.0')
+  inspect(True,True)
 ''

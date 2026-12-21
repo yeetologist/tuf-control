@@ -56,16 +56,24 @@ in pkgs.testers.runNixOSTest {
         device 0000:66:00.0 0x1002 0x1900 0x030000 amdgpu
         device 0000:01:00.1 0x10de 0x22bd 0x040300 snd_hda_intel
         device 0000:01:00.0 0x10de 0x2860 0x030000 nvidia
-        mode=AsusMuxDgpu
+        port() {
+          mkdir -p "$1"
+          echo "$2" >"$1/status"
+          echo "$3" >"$1/enabled"
+        }
+        port "$d/drm/card1/card1-DP-1" connected enabled
+        nv_panel=$d/drm/card1/card1-eDP-1
+        amd_panel=devices/pci0000:00/0000:66:00.0/drm/card2/card2-eDP-2
         if test "$(cat /var/lib/fake-mux)" = 1; then
           mode=Hybrid
-          echo 0x030200 >"$d/class"
-          d=devices/pci0000:00/0000:66:00.0
+          ${pkgs.lib.optionalString (!console) ''echo 0x030200 >"$d/class"''}
+          port "$nv_panel" disconnected disabled
+          port "$amd_panel" connected enabled
+        else
+          mode=AsusMuxDgpu
+          port "$nv_panel" connected enabled
+          port "$amd_panel" disconnected disabled
         fi
-        panel=$d/drm/card1/card1-eDP-1
-        mkdir -p "$panel"
-        echo connected >"$panel/status"
-        echo enabled >"$panel/enabled"
         echo 'model name: AMD Ryzen 9 8945H' >/run/gfx/cpuinfo
         echo '{"mode":"'"$mode"'","vfio_enable":false,"vfio_save":false,"always_reboot":false,"no_logind":false,"logout_timeout_s":180,"hotplug_type":"None"}' >/run/gfx/config
       '';
@@ -119,6 +127,11 @@ in pkgs.testers.runNixOSTest {
         assert read('/run/gfx/commands')==""
         assert read(nv+'power/control')==read(audio+'power/control')==read(amd+'power/control')=='on'
         assert read('/run/gfx/sys/bus/pci/rescan')=='untouched' and read(wmi+'dgpu_disable')=='0'
+    def check_routes(cards,amd_panel):
+        active=[(a['address'],p['connector']) for a in cards for p in a['edp'] or [] if p['enabled'] and p['status']=='connected']
+        assert active==([('0000:66:00.0','card2-eDP-2')] if amd_panel else [('0000:01:00.0','card1-eDP-1')]),active
+        external=[(a['address'],p['connector']) for a in cards for p in a['external'] or [] if p['enabled'] and p['status']=='connected']
+        assert external==[('0000:01:00.0','card1-DP-1')],external
     def owner():
         value=machine.succeed('busctl call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus GetNameOwner s org.supergfxctl.Daemon')
         return value.split('"')[1]
@@ -144,8 +157,7 @@ in pkgs.testers.runNixOSTest {
         assert not any('dGPU vendor' in reason for p in sample['previews'] for reason in p['blockers'])
         assert gfx['supported']==['Hybrid','AsusMuxDgpu'],gfx
         unchanged()
-        routes=[(a['address'],p['connector']) for a in sample['devices'] for p in a['edp'] or [] if p['enabled']]
-        assert routes==([('0000:01:00.0','card1-eDP-1')] if mode=='AsusMuxDgpu' else [('0000:66:00.0','card1-eDP-1')]),routes
+        check_routes(sample['devices'],mode=='Hybrid')
     def stage(mode,flag):
         boot=read(boot_id)
         source='AsusMuxDgpu' if flag else 'Hybrid'
@@ -169,6 +181,7 @@ in pkgs.testers.runNixOSTest {
         assert gfx['reported']==gfx['configured']==source and gfx['pending']==mode and gfx['required']=='Reboot',gfx
         assert sample['asus_graphics']['mux_optimus']==(flag==1) and not sample['can_probe']
         assert sample['last_transition']==dict(target=mode,action='Reboot',progress='pending')
+        check_routes(sample['devices'],source=='Hybrid')
         machine.fail(command)
         machine.fail('systemctl restart supergfxd')
         machine.succeed('test -f /run/tuf-mux/attempted')

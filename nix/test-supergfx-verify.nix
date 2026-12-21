@@ -30,8 +30,7 @@
       if preview['target']!='AsusMuxDgpu':
           assert 'Target not advertised in the current mode' in preview['blockers'],preview
   assert data['asus_graphics']==dict(mux_optimus=False,dgpu_disabled=False)
-  routes=[a['address'] for a in data['devices'] for p in a['edp'] or [] if p['enabled'] and p['status']=='connected']
-  assert routes==['0000:01:00.0'],routes
+  check_routes(data['devices'],False)
   arm('Hybrid')
   methods=machine.succeed('busctl introspect '+owner()+' /org/supergfxctl/Gfx org.supergfxctl.Daemon')
   assert '.Mode' in methods and '.Set' not in methods,methods
