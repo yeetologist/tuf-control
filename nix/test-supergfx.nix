@@ -148,7 +148,7 @@ in pkgs.testers.runNixOSTest {
         machine.succeed(f'echo "{read(boot_id)} {owner()} {mode}" >{permit}')
     def call():
         return 'busctl call '+owner()+' /org/supergfxctl/Gfx org.supergfxctl.Daemon '
-  '' + (if verify then import ./test-supergfx-verify.nix { inherit verifyMode; } else if console then import ./test-supergfx-return.nix else ''
+  '' + (if verify then import ./test-supergfx-verify.nix { inherit verifyMode; } else if console then import ./test-supergfx-return.nix { fixture = pkgs.callPackage ./supergfxctl/enable-fixture.nix {}; } else ''
     machine.wait_for_unit('tuf-controld.service')
     status="su -s /bin/sh operator -c 'tufctl gpu status --json'"
     def start(mode):

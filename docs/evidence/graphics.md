@@ -794,6 +794,24 @@ A readable `dgpu_disable=0` does not establish that the display and audio functi
 
 The packaged recovery guest checks partial removal, missing firmware mirrors, split readings, both functions absent, disable clear before re-enumeration, missing driver and lost panel. Rust tests also cover changes across the inventory and audio runtime states. The old `safe` repair scope and command set are unchanged. On the returned generation 66 desktop, a normal-user packaged inspection reported `dedicated_mux`; direct WMI and Armoury values were both 0/0. NVIDIA display remained active and audio suspended. No physical Hybrid or disable action was run with this reader.
 
+### Guest re-enable and failed rescan
+
+**Reproduced on synthetic files only.** In supergfxctl 5.2.7 `special_asus.rs::asus_dgpu_set_disabled(false)`, an already clear flag returns success immediately. Otherwise the action waits 500 ms, clears the flag, waits 50 ms and calls `pci_device.rs::rescan_pci_bus`. That function writes `1` to the global PCI rescan attribute. Neither call verifies a returned PCI function or driver. `controller.rs::do_boot_tasks` can run `asus_boot_safety_check` and additional actions, including driver and runtime PM changes. `daemon.rs` also has a resume path that can reassert disable. Starting the stock daemon is not a standalone repair. The patched FA507UI identity check intentionally needs both functions already present and disable clear; the guest MUX service could not start with them absent.
+
+`nix/supergfxctl/enable-fixture.nix` builds only a test entry point to the pinned upstream action, checking the two source hashes and substituting `/run/gfx/sys` paths for both the disable attribute and PCI bus. It supplies MPL-2.0 license and modified sources with the fixture. Only `test-supergfx-return` references it. No recovery command, host module, activation unit or general-purpose write interface was added.
+
+| Synthetic case | Upstream result | Independent normal-user `tuf-recover inspect` |
+|---|---|---|
+| Both functions missing, disable set, AMD panel enabled | Before request | `disabled_absent` |
+| Rescan endpoint replaced by a directory | Error **after** clearing disable | `incomplete_pci_pair` |
+| Retry with endpoint restored but flag already clear | Success; rescan sentinel untouched | `incomplete_pci_pair` |
+| Split WMI and Armoury values | Success, rescan requested | `firmware_conflict` |
+| Both views clear, rescan accepted, neither function or only display visible | Success | `incomplete_pci_pair` |
+| Both visible, audio driver missing | No further request | `bindings_unconfirmed` |
+| Both expected drivers, audio runtime suspended | No further request | `hybrid_bindings_observed` |
+
+The test driver supplies PCI rediscovery and driver links; the action does not create them. The AMD panel, MUX, configuration and PM policy remained intact. Success does not establish hardware recovery. Before any physical disable trial, a separate guarded recovery route must handle a clear flag with missing functions **without replaying the firmware write**. A global PCI rescan can affect unrelated devices and is not authorized by this test.
+
 ### Hybrid switch fallback
 
 `core::graphics::Switching::preview` previously showed no blocker for Integrated → Hybrid with no graphical sessions and default logout handling. The forward route does not kill GPU clients, but the failure path can. In supergfxctl 5.2.7 `controller.rs::set_gfx_mode`, a failed staged switch clears the pending fields and can attempt the reverse route. `actions.rs::action_list_for_switch` for Hybrid → Integrated can stop the display manager and NVIDIA power service, invoke `KillNvidia`, unload drivers and remove PCI devices. `lib.rs::kill_nvidia_lsof` can forcibly terminate clients of `/dev/nvidia0` when its prerequisites are present. A logind session count is not a client inventory.

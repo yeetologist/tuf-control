@@ -1,3 +1,4 @@
+{ fixture }:
 ''
   def isolated():
       machine.wait_for_unit('multi-user.target',timeout=45)
@@ -10,12 +11,61 @@
           assert machine.succeed('systemctl show -p LoadState --value '+unit).strip()=='masked',unit
           machine.fail('systemctl start '+unit)
       unchanged()
-  def inspect(optimus,amd_panel):
+  def observe():
       sample=json.loads(machine.succeed('unshare -m --propagation private sh -ec "mount --bind /run/gfx/sys /sys; mount --bind /run/gfx/cpuinfo /proc/cpuinfo; exec runuser -u operator -- tuf-recover inspect"'))
       assert sample['recovery_boot'] and sample['supported'],sample
+      return sample
+  def inspect(optimus,amd_panel):
+      sample=observe()
       assert sample['asus_graphics']==dict(mux_optimus=optimus,dgpu_disabled=False),sample
       check_routes(sample['graphics']['devices'],amd_panel)
   isolated()
+  enable='${fixture}/bin/enable-fixture'
+  disabled=wmi+'dgpu_disable'
+  disabled_mirror=mirror.replace('gpu_mux_mode','dgpu_disable')
+  rescan='/run/gfx/sys/bus/pci/rescan'
+  panel=amd+'drm/card2/card2-eDP-2/'
+  def return_evidence(expected):
+      sample=observe()
+      assert sample['dgpu_return']==expected,sample
+      assert read(mux)==read(mirror)=='1'
+      assert read(panel+'status')=='connected' and read(panel+'enabled')=='enabled'
+      assert read('/run/gfx/commands')=="" and read(amd+'power/control')=='on'
+      machine.succeed('sha256sum --quiet -c /run/gfx/checkpoint && test -z "$(ls -A /run/gfx/modprobe)"')
+      machine.fail('systemctl is-active fixture-return')
+      machine.fail('systemctl is-active supergfxd')
+      machine.fail('systemctl is-active nvidia-powerd')
+  machine.succeed(f'mv {nv.rstrip("/")} /run/gfx/display; mv {audio.rstrip("/")} /run/gfx/sound; echo 1 >{disabled}')
+  return_evidence('disabled_absent')
+  machine.fail('systemctl start fixture-return')
+  machine.succeed(f'test ! -e {journal} && test ! -e {permit}')
+  machine.succeed(f'rm {rescan}; mkdir {rescan}')
+  machine.fail(enable)
+  assert read(disabled)==read(disabled_mirror)=='0'
+  return_evidence('incomplete_pci_pair')
+  machine.succeed(f'rmdir {rescan}; echo untouched >{rescan}')
+  machine.succeed(enable)
+  assert read(rescan)=='untouched'
+  return_evidence('incomplete_pci_pair')
+  machine.succeed(f'echo 1 >{disabled}; rm {disabled_mirror}; echo 1 >{disabled_mirror}')
+  return_evidence('disabled_absent')
+  machine.succeed(enable)
+  assert read(disabled)=='0' and read(disabled_mirror)=='1' and read(rescan)=='1'
+  return_evidence('firmware_conflict')
+  machine.succeed(f'rm {disabled_mirror}; ln {disabled} {disabled_mirror}; echo untouched >{rescan}; echo 1 >{disabled}')
+  return_evidence('disabled_absent')
+  machine.succeed(enable)
+  assert read(disabled)==read(disabled_mirror)=='0' and read(rescan)=='1'
+  return_evidence('incomplete_pci_pair')
+  machine.succeed(f'mv /run/gfx/display {nv.rstrip("/")}')
+  return_evidence('incomplete_pci_pair')
+  machine.succeed(f'mv /run/gfx/sound {audio.rstrip("/")}; rm {audio}driver')
+  return_evidence('bindings_unconfirmed')
+  machine.succeed(f'ln -s snd_hda_intel {audio}driver; echo suspended >{audio}power/runtime_status')
+  return_evidence('hybrid_bindings_observed')
+  assert read(rescan)=='1'
+  machine.succeed(f'echo untouched >{rescan}')
+  unchanged()
   boot=read(boot_id)
   inspect(True,True)
   machine.succeed('systemctl start fixture-return')
