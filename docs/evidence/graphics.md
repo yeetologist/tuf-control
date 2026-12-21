@@ -545,6 +545,14 @@ A synthetic active/exited `asus-shutdown.service` appeared in `services`, but no
 
 **Verification.** Before the change the graphics guest returned only the advertisement blocker on a dedicated → Hybrid preview despite a simulated AMD vendor. The packaged CLI now reports the conflict for Hybrid and Integrated but not the currently selected mode. An unrecognized vendor produces an unconfirmed blocker without echoing the reply. No helper or mode request was issued during these checks. On the physical boot at 12:05 WIB, three isolated Observe samples matched direct `Vendor` calls, `supergfxctl --vendor`, both firmware settings and independent display reads. The new blocker appeared on both change previews. The earlier saved snapshot without vendor still compared successfully across the five existing categories; those categories do not compare backend vendor identity. No activation or host change. The installed legacy executable predates these checks.
 
+### Legacy vendor refusal
+
+Central previews cannot protect the separate legacy `tufctl gpu mode` and GUI **GPU MODE** path. Both call `tuf_hardware::execute(Action::Graphics)`, previously forwarding `-m` directly. In supergfxctl 5.2.7 `src/cli.rs::do_gfx`, `--vendor` reads the vendor but `--mode` calls `set_mode` independently. The installed `--vendor` returned `AMD` on the dedicated boot. No live `--mode` call was made.
+
+The legacy action now checks `--vendor` before forwarding a mode request. It uses the same `tuf_core::graphics::BackendVendor` parser and blocker as the central preview. A missing, disabled, failed, unrecognized or non-NVIDIA response refuses the request. This conservative difference can block a legacy request to leave Integrated if the backend cannot identify the disabled GPU. A `Nvidia` response only passes this particular check. Separate helper calls cannot pin an owner, prevent a backend replacement or verify that the selected device is safe. No automatic retries or direct firmware fallback.
+
+`nix/test-legacy-order.nix` ran the packaged CLI as a normal operator through the legacy socket. The pre-change client forwarded Hybrid despite the simulated AMD reply. The guarded version left the fake mode marker absent for AMD, Unknown, ASUS dGPU disabled, malformed or failed lookups. Only `Nvidia` reached the marker-only mode handler. This did not use a real switch or exercise the physical GUI.
+
 ### MUX actions before reboot
 
 `Reboot` is the user action reported for a MUX transition, not a promise that supergfxd defers changes until reboot. In supergfxctl 5.2.7 `controller.rs::set_gfx_mode` stages work asynchronously. `actions.rs::action_list_for_switch` includes no `WaitLogout` for either direction. On the NVIDIA paths, `StagedAction::perform`, `config.rs::{check_vulkan_icd,create_modprobe_conf}` and `lib.rs::toggle_nvidia_powerd` show these differences:

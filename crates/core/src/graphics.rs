@@ -135,6 +135,22 @@ pub enum BackendVendor {
     Unknown,
 }
 
+impl BackendVendor {
+    #[must_use]
+    pub fn decode(value: String) -> Option<Self> {
+        serde_json::from_value(Value::String(value)).ok()
+    }
+
+    #[must_use]
+    pub fn switch_blocker(vendor: Option<Self>) -> Option<&'static str> {
+        match vendor {
+            Some(Self::Nvidia) => None,
+            Some(Self::Amd | Self::Intel) => Some("supergfxd dGPU vendor does not match NVIDIA"),
+            _ => Some("supergfxd dGPU vendor not confirmed"),
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Switching {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -268,12 +284,8 @@ impl Switching {
         asus: AsusGraphics,
     ) -> [Preview; 3] {
         let mut blockers = switch_blockers(services, job_pending);
-        match self.vendor {
-            Some(BackendVendor::Nvidia) => (),
-            Some(BackendVendor::Amd | BackendVendor::Intel) => {
-                blockers.push("supergfxd dGPU vendor does not match NVIDIA");
-            }
-            _ => blockers.push("supergfxd dGPU vendor not confirmed"),
+        if let Some(reason) = BackendVendor::switch_blocker(self.vendor) {
+            blockers.push(reason);
         }
         [Mode::Hybrid, Mode::Integrated, Mode::AsusMuxDgpu].map(|target| {
             let mut preview = self.preview(target, sessions);

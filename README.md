@@ -261,6 +261,8 @@ Back up `/etc/asusd`, `/etc/lact` and `/var/lib/tuf-control` first. Ownership di
 
 ## Legacy workloads
 
+**GPU mode changes:** the legacy CLI and GUI now refuse a mode request unless `supergfxctl --vendor` reports `Nvidia`. This [vendor check](docs/evidence/graphics.md#legacy-vendor-refusal) is not a switch preview or a safe-return guarantee. Older deployments lack this protection. Do not issue a mode request to test it.
+
 **Upgrade note:** [Legacy restore ordering with LACT](docs/evidence/controller.md#legacy-restore-ordering-with-lact--2026-12-20) now lets a previously skipped boot or power-event restore run after the multi-user target and LACT. Review saved automation and active requests before deployment. An inactive or failed timer is not a safety lock.
 
 Run `tuf-control` or `tufctl --help`. Silent, Balanced, Compile, Gaming, Render and AI are **starting points**, not verified stable tuning. Preview a slot, adjust the draft, then save or apply. Simple power changes all three limits. Advanced exposes STAPM, slow PPT and fast PPT individually. Factory fans disable custom curves for that mode. Shared fan presets affect all referencing workloads on next apply. A GPU setting of null means leave LACT alone, not stock. Create and verify named GPU profiles in LACT; refresh Monitor to discover names. Display changes require a Niri desktop client. GPU mode changes may require logout or reboot.

@@ -76,7 +76,7 @@ fn switching(proxy: &Proxy<'_>) -> Option<Switching> {
     let vendor = proxy
         .call::<_, _, String>("Vendor", &())
         .ok()
-        .and_then(|value| serde_json::from_value::<BackendVendor>(Value::String(value)).ok());
+        .and_then(BackendVendor::decode);
     Some(Switching {
         vendor,
         reported,

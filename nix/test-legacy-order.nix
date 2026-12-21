@@ -3,7 +3,16 @@ pkgs.testers.runNixOSTest {
   name = "tuf-legacy-order";
   nodes.machine = { lib, ... }: {
     imports = [ ./module.nix ];
-    services.tuf-control = { enable = true; mode = "legacy"; inherit package; };
+    services.tuf-control = { enable = true; mode = "legacy"; users = [ "operator" ]; inherit package; };
+    users.users.operator.isNormalUser = true;
+    environment.systemPackages = [ (pkgs.writeShellScriptBin "supergfxctl" ''
+      case "$*" in
+        --vendor) cat /run/fixture/vendor ;;
+        "-m Hybrid") touch /tmp/mode-request ;;
+        *) exit 1 ;;
+      esac
+    '') ];
+    systemd.services."tuf-controld@".serviceConfig.BindReadOnlyPaths = [ "/run/fixture/sys:/sys" ];
     services.asusd.enable = lib.mkForce false;
     services.supergfxd.enable = lib.mkForce false;
     services.lact.enable = lib.mkForce false;
@@ -17,6 +26,7 @@ pkgs.testers.runNixOSTest {
       };
     };
     systemd.tmpfiles.rules = [
+      "f /run/fixture/sys/devices/system/cpu/cpufreq/boost 0444 root root - 1"
       "d /run/fixture/ACAD 0755 root root -"
       "f /run/fixture/ACAD/online 0644 root root - 1"
     ];
@@ -41,6 +51,17 @@ pkgs.testers.runNixOSTest {
     machine.wait_until_succeeds('test $(wc -l </run/restores) = 2',timeout=15)
     assert machine.succeed('journalctl -b -u tuf-restore.service -o cat').count('no automatic policy')==2
     machine.succeed('test ! -e /run/tuf-control.active && test ! -e /var/lib/tuf-control/config.json')
+    switch='su -s /bin/sh operator -c "tufctl gpu mode Hybrid"'
+    machine.succeed('echo AMD >/run/fixture/vendor')
+    assert 'supergfxd dGPU vendor does not match NVIDIA' in machine.fail(switch+' 2>&1')
+    for value in ['Unknown','ASUS dGPU disabled','Nvidia extra','unrecognized']:
+        machine.succeed(f'echo "{value}" >/run/fixture/vendor')
+        assert 'supergfxd dGPU vendor not confirmed' in machine.fail(switch+' 2>&1')
+    machine.succeed('rm /run/fixture/vendor')
+    assert 'supergfxd dGPU vendor not confirmed' in machine.fail(switch+' 2>&1')
+    machine.succeed('test ! -e /tmp/mode-request && echo Nvidia >/run/fixture/vendor')
+    machine.succeed(switch)
+    machine.succeed('test -e /tmp/mode-request')
     machine.succeed('touch /var/lib/tuf-control/interrupted')
     machine.fail('systemctl start tuf-restore.service')
     machine.succeed('test -e /var/lib/tuf-control/interrupted && test $(wc -l </run/restores) = 2')

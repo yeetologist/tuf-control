@@ -1,4 +1,7 @@
 use std::{fs, process::Command};
+use tuf_core::graphics::BackendVendor;
+
+const SUPERGFXCTL: &str = "/run/current-system/sw/bin/supergfxctl";
 fn read(p: &str) -> String {
     fs::read_to_string(p).unwrap_or_default().trim().into()
 }
@@ -68,8 +71,7 @@ fn run(bin: &str, args: &[String]) -> Result<String, String> {
 }
 #[must_use]
 pub fn gpu() -> String {
-    run("/run/current-system/sw/bin/supergfxctl", &["-g".into()])
-        .unwrap_or_else(|_| "Unavailable".into())
+    run(SUPERGFXCTL, &["-g".into()]).unwrap_or_else(|_| "Unavailable".into())
 }
 fn panel(json: &str) -> Result<String, String> {
     let outputs: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
@@ -124,10 +126,13 @@ pub fn execute(a: Action) -> Result<String, String> {
             Ok(format!("Panel set to {hz} Hz"))
         }
         Graphics(mode) => {
-            let s = run(
-                "/run/current-system/sw/bin/supergfxctl",
-                &["-m".into(), mode.into()],
-            )?;
+            let vendor = run(SUPERGFXCTL, &["--vendor".into()])
+                .ok()
+                .and_then(BackendVendor::decode);
+            if let Some(reason) = BackendVendor::switch_blocker(vendor) {
+                return Err(format!("GPU mode request blocked: {reason}"));
+            }
+            let s = run(SUPERGFXCTL, &["-m".into(), mode.into()])?;
             Ok(format!(
                 "{mode} requested. Logout or reboot may be required. {s}"
             ))
