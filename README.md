@@ -94,6 +94,8 @@ tufctl automation preview resume
 
 **No workload is applied.** `explain` reads the central decision; Managed also offers shared preview controls in **Quick settings → Automation preview**. Select a workload and then its duration. `pause` holds back ordinary rules and defaults, not overrides; `release` drops the override. A controller restart clears the preview. These requests never fall back to the legacy socket. See [saved rules and limitations](docs/evidence/automation.md#central-preview).
 
+`tufctl explain` and Quick settings show [required blockers and unavailable optional actions](docs/evidence/automation.md#cached-domain-coverage) for the selected workload. These use cached observations. An empty blocker list does **not** mean a workload was applied or can be activated automatically.
+
 With `niriSession` enabled and saved `running` or `focused` conditions, use `tufctl explain --apps` or **Check Niri windows once**. Plain status and explanations never request window lists. The sample reports window matches, not headless processes. Clicking the button or running a terminal command can itself move focus. See [privacy and limits](docs/evidence/automation.md#one-window-sample).
 
 ### Run a command with a workload preview

@@ -134,6 +134,16 @@ in pkgs.testers.runNixOSTest {
     machine.wait_until_succeeds(op('cpu workload balanced'),timeout=15)
     assert decision() == "disabled"
     assert len(cpu("status")["frequency"]["policies"]) == 16
+    def select(workload):
+        return json.loads(machine.succeed(op('automation preview pin '+workload)))
+    ready = select('balanced')
+    assert not ready['coverage']['activation_available'] and ready['coverage']['blockers']==[] and not ready['applied'],ready
+    gaming = select('gaming')
+    assert gaming['coverage']['blockers']==['cpu: backend unavailable'],gaming
+    assert 'Blocked: cpu: backend unavailable' in gaming['lines']
+    assert json.loads(machine.succeed(op('status')))['automation']['coverage']==gaming['coverage']
+    machine.succeed(op('automation preview release'))
+    assert decision()=='disabled'
     preview = cpu("workload balanced")
     assert not preview["applied"] and preview["preview"]["settings"]["slow_ppt_w"] == 20
     machine.fail(op("cpu workload gaming --apply"))

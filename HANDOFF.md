@@ -34,6 +34,8 @@ Proceed through automation, benchmarks, selective backend retirement and [M12 ce
 
 [M9 sampling under contention](docs/evidence/automation.md#sampling-during-a-transaction): reproduced a consumed sample returning early during a writer. One sample now waits, restores a synthetic 80% limit on unplug and clears the source-scoped override. Source, fmt, strict Clippy, 232 workspace tests, release, flake, packages and controller (96.75 s), powerd (72.84 s) and render (95.22 s) guests passed. No other guest reruns or host changes. Logs in ignored `target/m9/contention/`. This is not proof of physical event delivery or continuous power monitoring.
 
+[M9 cached coverage](docs/evidence/automation.md#cached-domain-coverage): CLI and Quick settings explain missing required and optional actions without new probes. The CPU guest distinguishes Balanced and Gaming without running the fake SMU tool. Source, fmt, strict Clippy, 233 workspace tests, release, flake, packages and session (30.70 s), CPU (81.04 s) and controller (95.93 s) guests passed. Logs in ignored `target/m9/readiness/`. No live changes or other guests. No automatic execution or hardware ownership implied.
+
 ## Phase 0 and first M1–M3 slice
 
 Branch `central-control` starts at `06788a0` (local main one commit beyond the host lock at `bcb8917`). Source check, formatting, strict Clippy and 15 workspace tests passed before implementation. At that starting revision, CLI/GUI directly invoked ASUS helpers and the socket service could modify recovery markers during status. The old power timer hit its systemd start limit. See [baseline](docs/evidence/fa507ui-baseline.md). Private backups are outside Git. Recheck deployment before testing; no assumption that the temporary masks persist.

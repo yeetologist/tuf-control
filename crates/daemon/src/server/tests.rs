@@ -1232,6 +1232,42 @@ fn audit_rejects_shared_access_and_transaction_contention() -> Result<()> {
 }
 
 #[test]
+fn preview_reports_cached_domain_blockers_without_probing() -> Result<()> {
+    use tuf_core::automation::Action;
+    let f = Fixture::new("preview-coverage")?;
+    let c = Controller::new(cpu_fixture(&f)?, "managed");
+    let pin = |id: &str| {
+        c.handle(&Request::AutomationPreview {
+            change: Action::Pin {
+                workload: id.into(),
+            },
+        })
+    };
+    assert!(c.handle(&Request::Explain {})?["coverage"].is_null());
+    let balanced = pin("balanced")?;
+    assert_eq!(balanced["coverage"]["blockers"], json!([]));
+    assert_eq!(balanced["applied"], false);
+    assert_eq!(balanced["coverage"]["activation_available"], false);
+    let gaming = pin("gaming")?;
+    assert_eq!(
+        gaming["coverage"]["blockers"],
+        json!(["cpu: backend unavailable"])
+    );
+    assert!(
+        gaming["lines"]
+            .to_string()
+            .contains("cpu: backend unavailable")
+    );
+    assert_eq!(
+        c.handle(&Request::Status)?["automation"]["coverage"],
+        gaming["coverage"]
+    );
+    assert!(!f.0.join("cpu.json").exists());
+    assert!(!f.0.join("cooling.json").exists());
+    Ok(())
+}
+
+#[test]
 fn preview_uses_controller_samples_and_never_applies() -> Result<()> {
     use tuf_core::automation::Action;
     let f = Fixture::new("preview")?;

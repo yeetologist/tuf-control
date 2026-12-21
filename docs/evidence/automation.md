@@ -37,6 +37,14 @@ In Managed, preview actions update one in-memory controller session only. A pin 
 
 `crates/daemon/src/server/tests.rs::preview_*` uses a synthetic AC → battery Gaming pin with a 60 Hz battery variant, missing app facts, source changes, changed revisions and a broken charge journal. The threshold, saved fixture and broken journal remain unchanged. `nix/test.nix` exercises the packaged CLI and shared dashboard response, restart, timed selection, saved AC rule and power-event fallback. This is not live activation, event delivery proof on the laptop, or verification of an applied workload.
 
+## Cached domain coverage
+
+Previously the controller could select Gaming without explaining that its CPU change had no eligible preview under the current cooling profile. The separate manual `policy plan` path reads hardware and resolves manual permissions. Calling it on every dashboard refresh would add device reads and could evaluate a different CO request. Instead `controller/automation.rs::coverage` uses the same `PolicyStore::plan_workload` with automatic safety restrictions and the decision's policy and supply. No additional hardware queries or state files are needed for this step.
+
+When there is a selection, `coverage.blockers` lists missing required actions and preconditions; `optional_unavailable` is separate. `unchanged` lists domains with no requested action. Matched cooling ownership, a writable paired target and CPU preview settings are taken from the existing sample, requiring the same revision and power source. A missing or mismatched preview is not permission to act. GPU tuning and session display actions remain unmanaged by workload automation. Dynamic Boost remains manual. `coverage` is null when no workload wins. Both the dashboard and CLI use `central_lines`.
+
+These are cached limitations, **not** a fresh execution plan or exclusive ownership check. An empty required-blocker list still has `activation_available: false`. The synthetic Managed CPU fixture selects Balanced with no required blocker, but Gaming has `cpu: backend unavailable` because the current cooling does not satisfy the CPU preview. The VM checks both explanations, matching dashboard data, and no SMU invocation or tuning journal. This does not grant command previews permission to change hardware or affect whether the unprivileged child can run.
+
 ## Sampling during a transaction
 
 Legacy `nix/module.nix` restarts a four-second timer for power changes. The central udev and resume hooks in `nix/central.nix` instead notify `server::sample`, which coalesces bursts and rereads current facts. Previously `Controller::sample` returned success without doing anything if another request held the writer mutex. A consumed wakeup could then leave a source-scoped manual preview or a [one-time charge override](controller.md#one-time-full-charge) waiting for the periodic fallback.

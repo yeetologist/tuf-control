@@ -7,7 +7,7 @@ use std::{
 };
 use tuf_core::{
     automation::{Action, Applications, Decision, Evidence, Restrictions, Session},
-    policy::PowerSource,
+    policy::{Access, Capabilities, PolicyStore, PowerSource, Resolved, ResolvedWorkload},
 };
 
 #[derive(Default)]
@@ -42,6 +42,49 @@ pub(super) enum Change<'a> {
 
 fn source(data: &Value) -> Option<PowerSource> {
     PowerSource::parse(data["power"]["source"].as_str()?)
+}
+
+fn coverage(data: &Value, work: &ResolvedWorkload, store: &PolicyStore) -> Result<Value> {
+    let id = &work.workload_id;
+    let cooling = &data["cooling"];
+    let cpu = &data["cpu"];
+    let matches = |cached: &Value| {
+        cached["revision"] == store.revision && cached["source"] == work.source.as_str()
+    };
+    let thermal = if data["mode"] != "managed" || cooling["owner"] == "unmanaged" {
+        Access::Unmanaged
+    } else if cooling["owner"] == "tuf-control"
+        && cooling["writable"] == true
+        && matches(cooling)
+        && cooling["workloads"][id].is_object()
+    {
+        Access::Owned
+    } else {
+        Access::Unavailable
+    };
+    let cpu_access = if data["mode"] != "managed" || cpu["backend_enabled"] != true {
+        Access::Unmanaged
+    } else if matches(cpu)
+        && matches!(work.cpu, Resolved::Set(settings) if cpu["previews"][id] == json!(settings))
+    {
+        Access::Owned
+    } else {
+        Access::Unavailable
+    };
+    let caps = Capabilities {
+        supported_hardware: data["supported"] == true,
+        platform: thermal,
+        cooling: thermal,
+        cpu: cpu_access,
+        ..Capabilities::default()
+    };
+    let plan = store
+        .plan_workload(id, None, work.source, true, caps)
+        .map_err(Error::other)?;
+    Ok(
+        json!({"activation_available":false,"blockers":plan.blockers,
+        "optional_unavailable":plan.optional_unavailable,"unchanged":plan.unchanged}),
+    )
 }
 
 fn restrictions(data: &Value) -> Restrictions {
@@ -143,6 +186,11 @@ impl Controller {
         let decision = session
             .explain(&store, source, now, battery, limits, evidence)
             .map_err(Error::other)?;
+        let coverage = decision
+            .snapshot
+            .as_ref()
+            .map(|work| coverage(data, work, &store))
+            .transpose()?;
         match action {
             Some(Change::Command(id, socket)) => {
                 if !matches!(decision.decision, Decision::Command { .. }) {
@@ -161,6 +209,7 @@ impl Controller {
         }
         drop(current);
         let mut report = json!(decision);
+        report["coverage"] = json!(coverage);
         if let Some(error) = blocker {
             report["benchmark_blocker"] = json!(error.to_string());
         }

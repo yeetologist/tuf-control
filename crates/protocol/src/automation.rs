@@ -124,6 +124,22 @@ pub fn central_lines(result: &Simulation, report: &Value) -> Vec<String> {
         ));
     }
     rows.extend(details(result));
+    if report["coverage"].is_object() {
+        rows.push("Cached checks only · Whole-workload activation unavailable".into());
+        for (key, label) in [
+            ("blockers", "Blocked"),
+            ("optional_unavailable", "Optional action unavailable"),
+        ] {
+            for message in report["coverage"][key]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+            {
+                rows.push(format!("{label}: {message}"));
+            }
+        }
+    }
     rows
 }
 
