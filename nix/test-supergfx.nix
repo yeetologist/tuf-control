@@ -93,6 +93,8 @@ in pkgs.testers.runNixOSTest {
         BindReadOnlyPaths = map (dir: "/run/gfx/sys/${dir}:/sys/${dir}") [ "bus" "class" "devices" ];
       } else {
         Environment = "IS_SERVICE=1";
+        StateDirectory = "tuf-mux";
+        StateDirectoryMode = "0700";
         Type = "dbus";
         BusName = "org.supergfxctl.Daemon";
         ExecStart = pkgs.writeShellScript "fixture-supergfxd" ''
@@ -139,6 +141,7 @@ in pkgs.testers.runNixOSTest {
         return value.split('"')[1]
     boot_id='/proc/sys/kernel/random/boot_id'
     permit='/run/tuf-mux/permit'
+    journal='/var/lib/tuf-mux/unresolved.json'
     mux=wmi+'gpu_mux_mode'
     mirror='/run/gfx/sys/class/firmware-attributes/asus-armoury/attributes/gpu_mux_mode/current_value'
     def arm(mode):
@@ -176,7 +179,12 @@ in pkgs.testers.runNixOSTest {
         assert read(mux)==str(1-flag)
         machine.succeed('test ! -e /run/tuf-mux/attempted')
         unchanged()
+        machine.succeed('test ! -e '+journal)
         assert machine.succeed(command).strip()=='u 1'
+        record=dict(boot=boot,source=source,target=mode,stage='attempted')
+        assert json.loads(read(journal))==record
+        machine.succeed(f'test "$(stat -c %u:%a {journal})" = 0:600')
+        machine.fail('su -s /bin/sh operator -c "cat '+journal+'"')
         assert read(mux)==read(mirror)==str(flag)
         sample=json.loads(machine.succeed(status))
         gfx=sample['supergfxd']
@@ -211,6 +219,12 @@ in pkgs.testers.runNixOSTest {
         assert read(mux)==str(flag)
         start(mode)
         assert json.loads(machine.succeed(status))['last_transition'] is None
+        arm(source)
+        machine.fail(call()+'SetMode u '+('5' if flag else '0'))
+        assert read(mux)==read(mirror)==str(flag)
+        machine.succeed('test ! -e /run/tuf-mux/attempted && rm '+permit)
+        assert json.loads(read(journal))==record
+        machine.succeed(f'mv {journal} {journal}.{boot}')
     check_boot()
     start('AsusMuxDgpu')
     arm('Hybrid')
@@ -218,6 +232,13 @@ in pkgs.testers.runNixOSTest {
     start('AsusMuxDgpu')
     machine.fail(call()+'SetMode u 0')
     machine.succeed('rm '+permit)
+    arm('Hybrid')
+    machine.succeed('chmod 755 /var/lib/tuf-mux')
+    machine.fail(call()+'SetMode u 0')
+    machine.succeed('chmod 700 /var/lib/tuf-mux; echo broken >'+journal)
+    machine.fail(call()+'SetMode u 0')
+    assert read(journal)=='broken' and read(mux)=='0'
+    machine.succeed('test ! -e /run/tuf-mux/attempted && rm '+journal+' '+permit)
     stage('Hybrid',1)
     stage('AsusMuxDgpu',0)
     machine.succeed('systemctl stop supergfxd')
@@ -246,9 +267,20 @@ in pkgs.testers.runNixOSTest {
     machine.succeed('test ! -e /run/tuf-mux/attempted && echo 0 >'+mirror)
     machine.fail(call()+'SetMode u 0')
     assert read(mux)=='1' and read(mirror)=='0'
+    interrupted=dict(boot=read(boot_id),source='AsusMuxDgpu',target='Hybrid',stage='attempted')
+    assert json.loads(read(journal))==interrupted
     machine.fail(call()+'Mode')
     machine.fail(call()+'SetMode u 0')
     machine.fail('systemctl restart supergfxd')
+    unchanged()
+    machine.succeed('cp '+mux+' /var/lib/fake-mux')
+    machine.reboot()
+    machine.wait_for_unit('tuf-controld.service',timeout=45)
+    check_boot()
+    start('Hybrid')
+    arm('AsusMuxDgpu')
+    machine.fail(call()+'SetMode u 5')
+    assert read(mux)==read(mirror)=='1' and json.loads(read(journal))==interrupted
     unchanged()
   '');
 }

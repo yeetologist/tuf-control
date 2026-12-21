@@ -35,6 +35,7 @@
       assert read(mux)==read(mirror)=='1'
       unchanged()
   withdraw(False)
+  machine.succeed('test ! -e '+journal)
   machine.succeed('test ! -e /run/tuf-mux/attempted')
   inspect(True,True)
   arm('AsusMuxDgpu')
@@ -52,6 +53,8 @@
   isolated()
   assert read(boot_id)!=boot
   inspect(False,False)
+  assert json.loads(read(journal))==dict(boot=boot,source='Hybrid',target='AsusMuxDgpu',stage='attempted')
+  machine.succeed(f'mv {journal} {journal}.{boot}')
   machine.fail('systemctl is-active fixture-return')
   unchanged()
   machine.succeed('echo 1 >/var/lib/fake-mux')

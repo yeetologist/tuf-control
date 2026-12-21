@@ -3,12 +3,40 @@ use crate::{
     controller::CtrlGraphics,
 };
 use std::{
-    io::Read,
+    io::{Read, Write},
+    os::unix::fs::OpenOptionsExt,
     sync::{atomic::AtomicBool, Arc},
 };
 use zbus::{message::Header, Connection};
 
 const PERMIT: &str = "/run/tuf-mux/permit";
+
+const STATE: &str = "/var/lib/tuf-mux";
+const JOURNAL: &str = "/var/lib/tuf-mux/unresolved.json";
+
+fn writable_state() -> Result<(), GfxError> {
+    let dir = fs::symlink_metadata(STATE)?;
+    require(dir.is_dir() && dir.uid() == 0 && dir.mode() & 0o777 == 0o700)?;
+    require(!Path::new(JOURNAL).try_exists()?)
+}
+
+fn record_attempt(boot: &str, source: GfxMode, target: GfxMode) -> Result<(), GfxError> {
+    let record = serde_json::json!({
+        "boot": boot,
+        "source": source,
+        "target": target,
+        "stage": "attempted",
+    });
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(JOURNAL)?;
+    file.write_all(record.to_string().as_bytes())?;
+    file.sync_all()?;
+    fs::File::open(STATE)?.sync_all()?;
+    Ok(())
+}
 
 fn check_permit(file: &fs::File, expected: &str) -> Result<(), GfxError> {
     let meta = file.metadata()?;
@@ -56,7 +84,10 @@ pub(crate) async fn stage(
     check_permit(&permit, &expected)?;
     let mut gpu = ctrl.dgpu.lock().await;
     require(config.pending_mode.is_none() && load()?.mode == config.mode)?;
+    writable_state()?;
     claim(&permit, &expected)?;
+    record_attempt(boot.trim(), config.mode, target)?;
+    verify(config.mode)?;
     action
         .perform(target, &mut gpu, Arc::new(AtomicBool::new(false)))
         .await?;
