@@ -161,6 +161,8 @@ The CLI and GUI compare idle mode, PCI identities, runtime power states, cached 
 
 [Switch previews](docs/evidence/graphics.md#switch-ownership-checks) flag potential conflicts with ASUS shutdown settings, LACT reapplication, NVIDIA power services and pending systemd jobs. An [unexpected supergfxd dGPU vendor](docs/evidence/graphics.md#discrete-gpu-vendor-conflict) also blocks mode changes. On the FA507UI, the backend can report AMD as the discrete GPU while the RTX 4070 Laptop drives both displays. A clear preview is not permission to switch or proof of a safe return route.
 
+An [Integrated preview](docs/evidence/graphics.md#integrated-and-nvidia-external-displays) flags an enabled external display on NVIDIA that may lose its signal. In Hybrid the internal panel can run on AMD while DisplayPort still uses NVIDIA. Missing connector data does not mean switching is safe.
+
 Even with zero graphical sessions, an [Integrated → Hybrid failure](docs/evidence/graphics.md#hybrid-switch-fallback) can make supergfxd attempt the reverse switch and forcibly terminate GPU clients. The preview flags this as a blocker. TUF Control does not request the switch.
 
 [Configured dGPU hotplug](docs/evidence/graphics.md#configured-dgpu-hotplug-policy) is supergfxd’s policy, not the GPU’s power state. Previews distinguish PCI slot power (`Std`), ASUS firmware (`Asus`) and no hotplug step (`None`). `None` does not rule out driver changes or PCI removal.

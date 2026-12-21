@@ -161,6 +161,8 @@ in pkgs.testers.runNixOSTest {
         assert sample['active_nvidia']=='0000:01:00.0' and not sample['writable']
         assert not any('dGPU vendor' in reason for p in sample['previews'] for reason in p['blockers'])
         assert gfx['supported']==['Hybrid','AsusMuxDgpu'],gfx
+        for preview in sample['previews']:
+            assert any('external display on NVIDIA' in b for b in preview['blockers'])==(preview['target']=='Integrated'),preview
         unchanged()
         check_routes(sample['devices'],mode=='Hybrid')
     def stage(mode,flag):

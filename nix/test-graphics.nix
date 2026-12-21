@@ -433,10 +433,16 @@ in pkgs.testers.runNixOSTest {
     machine.succeed('rm /run/fixture/hotplug; echo busy >/run/fixture/state')
     port='/run/fixture/sys/bus/pci/devices/0000:02:00.0/drm/card7/card7-DP-1'
     machine.succeed(f'mkdir {port}; echo connected >{port}/status; echo enabled >{port}/enabled')
-    assert run()['devices'][0]['external']==[dict(connector='card7-DP-1',status='connected',enabled=True)]
+    attached=run()
+    assert attached['devices'][0]['external']==[dict(connector='card7-DP-1',status='connected',enabled=True)]
+    loss='Integrated may disconnect an enabled external display on NVIDIA'
+    for preview in attached['previews']:
+        assert (loss in preview['blockers'])==(preview['target']=='Integrated'),preview
+    assert 'Blocked: '+loss in machine.succeed(terminal)
     assert 'card7-DP-1 · connected · Encoder enabled (cached DRM)' in machine.succeed(terminal)
     machine.succeed(f'echo disconnected >{port}/status; echo disabled >{port}/enabled')
     assert 'card7-DP-1 · disconnected · Encoder disabled (cached DRM)' in machine.succeed(terminal)
+    assert loss not in run()['previews'][1]['blockers']
     assert accepted()==0
     s = run()
     assert s['supergfxd']['pending'] == 'Integrated' and s['supergfxd']['required'] == 'Logout',s

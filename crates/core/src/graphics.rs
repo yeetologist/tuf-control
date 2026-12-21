@@ -267,6 +267,19 @@ fn switch_blockers(services: &Value, job_pending: Option<bool>) -> Vec<&'static 
     blockers
 }
 
+fn nvidia_external_enabled(devices: &Value) -> bool {
+    devices.as_array().is_some_and(|cards| {
+        cards.iter().any(|card| {
+            card["vendor"] == "10de"
+                && card["external"].as_array().is_some_and(|ports| {
+                    ports
+                        .iter()
+                        .any(|port| port["status"] == "connected" && port["enabled"] == true)
+                })
+        })
+    })
+}
+
 impl Switching {
     #[must_use]
     pub fn idle(&self) -> bool {
@@ -282,6 +295,7 @@ impl Switching {
         services: &Value,
         job_pending: Option<bool>,
         asus: AsusGraphics,
+        devices: &Value,
     ) -> [Preview; 3] {
         let mut blockers = switch_blockers(services, job_pending);
         if let Some(reason) = BackendVendor::switch_blocker(self.vendor) {
@@ -296,6 +310,11 @@ impl Switching {
             }
             if self.reported != target || self.configured != target {
                 preview.blockers.extend_from_slice(&blockers);
+                if target == Mode::Integrated && nvidia_external_enabled(devices) {
+                    preview
+                        .blockers
+                        .push("Integrated may disconnect an enabled external display on NVIDIA");
+                }
             }
             preview
         })
@@ -444,7 +463,8 @@ mod tests {
             Some(BackendVendor::Nvidia),
         ] {
             s.vendor = vendor;
-            let [same, integrated, dedicated] = s.previews(Some(0), &Value::Null, None, asus);
+            let [same, integrated, dedicated] =
+                s.previews(Some(0), &Value::Null, None, asus, &Value::Null);
             assert_eq!(same.blockers, Vec::<&str>::new());
             for p in [integrated, dedicated] {
                 assert_eq!(
@@ -452,6 +472,28 @@ mod tests {
                     vendor != Some(BackendVendor::Nvidia)
                 );
             }
+        }
+    }
+
+    #[test]
+    fn external_display_dependency_is_specific_to_connected_enabled_nvidia_ports() {
+        let mut devices = serde_json::json!([
+            {"vendor":"1002","external":[{"status":"connected","enabled":true}]},
+            {"vendor":"10de","edp":[{"status":"connected","enabled":true}],"external":null}
+        ]);
+        assert!(!nvidia_external_enabled(&devices));
+        for (status, enabled, expected) in [
+            ("connected", Some(true), true),
+            ("connected", Some(false), false),
+            ("disconnected", Some(true), false),
+            ("unknown", Some(true), false),
+            ("connected", None, false),
+        ] {
+            devices[1]["external"] = serde_json::json!([
+                {"connector":"card2-DP-1","status":"disconnected","enabled":false},
+                {"connector":"card2-HDMI-A-1","status":status,"enabled":enabled}
+            ]);
+            assert_eq!(nvidia_external_enabled(&devices), expected);
         }
     }
 
@@ -477,7 +519,7 @@ mod tests {
             mux_optimus: Some(true),
             dgpu_disabled: Some(false),
         };
-        let clean = s.previews(Some(0), &units, Some(false), asus);
+        let clean = s.previews(Some(0), &units, Some(false), asus, &Value::Null);
         assert_eq!(clean[2].blockers, Vec::<&str>::new());
         for (name, state, label) in [
             ("supergfxd.service", "deactivating", "supergfxd"),
@@ -489,7 +531,7 @@ mod tests {
         ] {
             let mut busy = units.clone();
             busy[name] = serde_json::json!(state);
-            let previews = s.previews(Some(0), &busy, Some(false), asus);
+            let previews = s.previews(Some(0), &busy, Some(false), asus, &Value::Null);
             assert_eq!(previews[0].blockers, Vec::<&str>::new());
             for (p, baseline) in previews.iter().zip(&clean).skip(1) {
                 assert_eq!(p.action, baseline.action);
@@ -498,7 +540,7 @@ mod tests {
             }
         }
         assert!(
-            s.previews(Some(0), &Value::Null, None, asus)[2]
+            s.previews(Some(0), &Value::Null, None, asus, &Value::Null)[2]
                 .blockers
                 .contains(&"Graphics service state unavailable")
         );
@@ -506,7 +548,7 @@ mod tests {
         s.reported = AsusMuxDgpu;
         s.configured = AsusMuxDgpu;
         asus.mux_optimus = Some(false);
-        let out = s.previews(Some(0), &units, Some(true), asus);
+        let out = s.previews(Some(0), &units, Some(true), asus, &Value::Null);
         assert_eq!(out[2].blockers, Vec::<&str>::new());
         for p in &out[..2] {
             assert!(p.blockers.contains(&"Graphics service job pending"));

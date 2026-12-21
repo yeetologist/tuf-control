@@ -460,8 +460,9 @@ impl Controller {
         v["supergfxd"] = json!(backend_state);
         let asus = asus_graphics(&self.paths.sys);
         v["asus_graphics"] = json!(asus);
-        v["previews"] =
-            json!(backend_state.map(|s| s.previews(open, &v["services"], pending, asus)));
+        let previews =
+            backend_state.map(|s| s.previews(open, &v["services"], pending, asus, &v["devices"]));
+        v["previews"] = json!(previews);
         let eligible = self.eligible_gpu(&v, backend_state, asus);
         let can_probe = enabled && eligible;
         let can_curve = vf && eligible && pending == Some(false) && v["lact"].is_object();

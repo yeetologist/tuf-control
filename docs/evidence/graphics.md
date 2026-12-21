@@ -724,6 +724,12 @@ Reference: `config.rs::GfxConfigDbus`, `pci_device.rs::HotplugType`, `actions.rs
 
 Rust tests cover the three policies and nine source/target pairs, plus conflicting reports. `nix/test-graphics.nix` checks JSON and packaged terminal output, unknown policy refusal and no unexpected mode request or probe. `nix/test-lact.nix` changes `None` to `Asus` with stable reported/configured modes. Both inspections fail before a LACT clock request or helper connection, release the lock and regain eligibility after cleanup. No new D-Bus call or physical operation. This detects observed drift only, not an exclusive reservation or a guarantee that a backend action would succeed.
 
+### Integrated and NVIDIA external displays
+
+On both [physical Hybrid console runs](#physical-hybrid-daemon-readback-and-return--2026-12-21), the panel moved to AMD but DP-1 remained enabled on NVIDIA. In supergfxctl 5.2.7 `actions.rs::action_list_for_switch` the Hybrid → Integrated path can unload and remove the NVIDIA device. Leaving Dedicated for Integrated can reach the same removal at startup. Neither an AMD panel nor zero graphical sessions guarantees that an external monitor can keep its signal.
+
+Before the change, the graphics VM showed an enabled NVIDIA DP-1 but only generic pending and driver-removal blockers for Integrated. `Switching::previews` now uses the existing PCI-local `external` observations from `Controller::graphics`. A connected, enabled DP or HDMI-A on NVIDIA adds an Integrated-only display-loss blocker in JSON and the shared CLI/GPUI rows. Missing or stale data is not proof of safety. The rule does not treat Radeon connectors or internal eDP as NVIDIA external displays, predict an actual disconnect or change the backend action. No extra reads or mode requests.
+
 ### Hybrid switch fallback
 
 `core::graphics::Switching::preview` previously showed no blocker for Integrated → Hybrid with no graphical sessions and default logout handling. The forward route does not kill GPU clients, but the failure path can. In supergfxctl 5.2.7 `controller.rs::set_gfx_mode`, a failed staged switch clears the pending fields and can attempt the reverse route. `actions.rs::action_list_for_switch` for Hybrid → Integrated can stop the display manager and NVIDIA power service, invoke `KillNvidia`, unload drivers and remove PCI devices. `lib.rs::kill_nvidia_lsof` can forcibly terminate clients of `/dev/nvidia0` when its prerequisites are present. A logind session count is not a client inventory.
