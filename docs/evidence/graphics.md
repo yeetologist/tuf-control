@@ -553,6 +553,16 @@ The legacy action now checks `--vendor` before forwarding a mode request. It use
 
 `nix/test-legacy-order.nix` ran the packaged CLI as a normal operator through the legacy socket. The pre-change client forwarded Hybrid despite the simulated AMD reply. The guarded version left the fake mode marker absent for AMD, Unknown, ASUS dGPU disabled, malformed or failed lookups. Only `Nvidia` reached the marker-only mode handler. This did not use a real switch or exercise the physical GUI.
 
+### FA507UI backend identity experiment
+
+`nix/supergfxctl/default.nix` builds `.#supergfxctl-fa507ui` separately from TUF Control. No module or overlay selects it. It modifies the pinned Nixpkgs supergfxctl 5.2.7 (same `src` as reference `a86383e`, MPL-2.0). The package supplies the patched source, manifests and upstream license under `share/doc/supergfxctl/`. The original TUF Control sources remain MIT. This is a hardware-specific experiment, **not a replacement to start on the laptop**.
+
+Instead of assuming that a connected panel belongs to an iGPU, `Device::find` and `DiscreetGpu::new` use `nix/supergfxctl/fa507ui.rs`. Require ASUS FA507UI DMI, a recognized WMI MUX state, clear dGPU-disable, and the sibling NVIDIA display `0000:01:00.0` (10de:2860, VGA or 3D) and audio `.1` (10de:22bd, HDA), both ASUS 1043:35a8. Reject missing, additional slot or other NVIDIA functions; never fall back to AMD. No PCI rescan during identification. `daemon.rs` checks before configuration loading and propagates controller construction failures. Integrated with a removed device is intentionally unsupported.
+
+**Physical read-only evidence, 2026-12-21 12:53 WIB.** On the same generation 66 boot, the regular user's `supergfx-identify` invoked the packaged `Device::find` without starting a daemon. It returned exactly the NVIDIA display and audio functions. Before and after: both GPUs active, audio suspended, MUX and disable both 0. This does not change the installed daemon's wrong selection.
+
+**Initial VM baseline.** `nix/test-supergfx.nix` used the modified daemon and CLI with a real guest system bus, isolated synthetic sysfs and configuration, and recording substitutes for system and driver commands. TUF Observe reported NVIDIA with eDP first on NVIDIA, then AMD in simulated Hybrid, then NVIDIA again. The guest exercised both D-Bus MUX requests and service restarts, not firmware or a physical reboot. Wrong board, WMI, adapter or audio attributes, missing audio and extra NVIDIA hardware failed identification. Ambiguous inventory stopped startup before configuration, driver commands or rescan. With valid identity, upstream boot and switch behavior still requested four powerd starts, changed NVIDIA runtime policies and rescanned PCI in Hybrid. Correct identity alone does **not** isolate a MUX trial or prove recovery.
+
 ### MUX actions before reboot
 
 `Reboot` is the user action reported for a MUX transition, not a promise that supergfxd defers changes until reboot. In supergfxctl 5.2.7 `controller.rs::set_gfx_mode` stages work asynchronously. `actions.rs::action_list_for_switch` includes no `WaitLogout` for either direction. On the NVIDIA paths, `StagedAction::perform`, `config.rs::{check_vulkan_icd,create_modprobe_conf}` and `lib.rs::toggle_nvidia_powerd` show these differences:

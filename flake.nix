@@ -4,6 +4,7 @@
   outputs = {self, nixpkgs}: let
     system = "x86_64-linux";
     pkgs = nixpkgs.legacyPackages.${system};
+    backend = pkgs.callPackage ./nix/supergfxctl {};
     app = pkgs.callPackage ./nix/package.nix {};
     recovery = pkgs.callPackage ./nix/recovery-package.nix {};
     testHost = options: (nixpkgs.lib.nixosSystem {
@@ -24,6 +25,8 @@
   in {
     packages.${system} = {
       tuf-recover = recovery;
+      supergfxctl-fa507ui = backend;
+      test-supergfx = import ./nix/test-supergfx.nix { inherit pkgs backend; package = app; };
       tuf-session = app;
       default = app; tuf-control = app; tufctl = app; tuf-controld = app;
       test-legacy-order = import ./nix/test-legacy-order.nix { inherit pkgs; package = app; };
