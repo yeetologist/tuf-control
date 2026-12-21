@@ -82,3 +82,11 @@ Plan for the ASUS TUF A15 FA507UI (Ryzen 9 8945H) on x86_64 NixOS. Milestones de
 - Revisit retained backends individually only for a demonstrated need. Keep adaptive tuning experimental, opt-in and bounded by validated ranges. Provide a stop action, failure quarantine and a known recovery path.
 - **Offline gate:** Replay recorded scenarios with synthetic faults, stale sensors and interrupted trials. Require bounded actions, no automatic retry of quarantined settings and a working backend rollback.
 - **Live gate:** Apply the retirement criteria per capability. For adaptive trials, use M10 comparisons against fixed policy and verify stop and recovery before expanding scope. Keep experiments separate from defaults.
+
+## M12 — Central command and deployment acceptance
+
+- **One decision-maker, not zero dependencies.** Audit each advertised capability against the [control map](../../CONTROL_MAP.md). Document the policy owner, executor, other writers, verification and rollback. Retain justified executors, not independent policy. Mark shared, unavailable or unverified domains honestly; never enable them through automation.
+- **Integration gate:** Verify that the GUI and CLI use the same controller, settings and safety checks. Exercise startup, power changes, suspend/resume, shutdown, interrupted operations and rollback. No legacy workload scripts, independent restores or temporary boot masks may be required by the final NixOS deployment.
+- **Live gate:** Close or explicitly exclude remaining capability gates, including M8 graphics switching, before advertising support. Verify a clean installation, exclusive ownership, independent readback and recovery to a known working generation with explicit authorization. Do not retire a backend merely to close a milestone.
+
+M9 and M10 can progress while earlier live gates remain open. M11 retirement is per capability; M12 is the integrated acceptance gate, not permission to skip those checks.
