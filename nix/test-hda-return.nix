@@ -17,7 +17,7 @@ pkgs.testers.runNixOSTest {
   };
   testScript = ''
     import json
-    machine.start()
+    machine.start(allow_reboot=True)
     machine.wait_for_unit('multi-user.target')
     machine.fail('systemctl is-active graphical.target')
     machine.fail('systemctl is-active supergfxd')
@@ -69,5 +69,18 @@ pkgs.testers.runNixOSTest {
     machine.succeed(f'echo {target} >{driver}/bind')
     assert control(target)!=control(peer)
     assert observe()=='none_observed'
+    boot=machine.succeed('cat /proc/sys/kernel/random/boot_id').strip()
+    machine.succeed(f'echo {target} >{driver}/unbind')
+    machine.succeed(f'test ! -L /sys/bus/pci/devices/{target}/driver && test ! -e /sys/bus/pci/devices/{target}/sound')
+    assert control(peer)==other
+    machine.reboot()
+    machine.wait_for_unit('multi-user.target',timeout=60)
+    assert machine.succeed('cat /proc/sys/kernel/random/boot_id').strip()!=boot
+    machine.fail('systemctl is-active graphical.target')
+    machine.fail('systemctl is-active supergfxd')
+    machine.fail('systemctl is-active nvidia-powerd')
+    assert control(target)!=control(peer)
+    for addr in [target,peer]:
+        machine.wait_until_succeeds(f'test -f /sys/bus/pci/devices/{addr}/sound/card*/pcmC*D0p/dev',timeout=10)
   '';
 }
