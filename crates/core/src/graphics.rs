@@ -101,6 +101,29 @@ impl Hotplug {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct AsusGraphics {
+    pub mux_optimus: Option<bool>,
+    pub dgpu_disabled: Option<bool>,
+}
+
+impl AsusGraphics {
+    #[must_use]
+    pub fn blocker(self, reported: Mode) -> Option<&'static str> {
+        let (Some(optimus), Some(disabled)) = (self.mux_optimus, self.dgpu_disabled) else {
+            return Some("ASUS MUX or dGPU disable reading unavailable");
+        };
+        match reported {
+            Mode::AsusMuxDgpu if optimus => Some("ASUS MUX does not report dedicated graphics"),
+            Mode::Hybrid | Mode::Integrated if !optimus => {
+                Some("ASUS MUX still reports dedicated graphics")
+            }
+            Mode::Hybrid | Mode::AsusMuxDgpu if disabled => Some("ASUS reports the dGPU disabled"),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Switching {
     pub reported: Mode,
@@ -229,10 +252,16 @@ impl Switching {
         sessions: Option<usize>,
         services: &Value,
         job_pending: Option<bool>,
+        asus: AsusGraphics,
     ) -> [Preview; 3] {
         let blockers = switch_blockers(services, job_pending);
         [Mode::Hybrid, Mode::Integrated, Mode::AsusMuxDgpu].map(|target| {
             let mut preview = self.preview(target, sessions);
+            if let Some(reason) = asus.blocker(self.reported) {
+                preview.blockers.push(reason);
+                preview.action = None;
+                preview.warnings.clear();
+            }
             if self.reported != target || self.configured != target {
                 preview.blockers.extend_from_slice(&blockers);
             }
@@ -334,6 +363,30 @@ mod tests {
     use Mode::{AsusMuxDgpu, Hybrid, Integrated};
 
     #[test]
+    fn optimus_alone_does_not_distinguish_hybrid_from_integrated() {
+        for mux_optimus in [None, Some(false), Some(true)] {
+            for dgpu_disabled in [None, Some(false), Some(true)] {
+                let flags = AsusGraphics {
+                    mux_optimus,
+                    dgpu_disabled,
+                };
+                assert_eq!(
+                    flags.blocker(AsusMuxDgpu).is_none(),
+                    mux_optimus == Some(false) && dgpu_disabled == Some(false)
+                );
+                assert_eq!(
+                    flags.blocker(Hybrid).is_none(),
+                    mux_optimus == Some(true) && dgpu_disabled == Some(false)
+                );
+                assert_eq!(
+                    flags.blocker(Integrated).is_none(),
+                    mux_optimus == Some(true) && dgpu_disabled.is_some()
+                );
+            }
+        }
+    }
+
+    #[test]
     fn switch_previews_require_quiet_writers_but_keep_backend_actions() {
         let mut s = Switching {
             reported: Hybrid,
@@ -350,7 +403,11 @@ mod tests {
             "asus-shutdown.service":"not_loaded", "lactd.service":"inactive",
             "nvidia-powerd.service":"inactive"
         });
-        let clean = s.previews(Some(0), &units, Some(false));
+        let mut asus = AsusGraphics {
+            mux_optimus: Some(true),
+            dgpu_disabled: Some(false),
+        };
+        let clean = s.previews(Some(0), &units, Some(false), asus);
         assert_eq!(clean[2].blockers, Vec::<&str>::new());
         for (name, state, label) in [
             ("supergfxd.service", "deactivating", "supergfxd"),
@@ -362,7 +419,7 @@ mod tests {
         ] {
             let mut busy = units.clone();
             busy[name] = serde_json::json!(state);
-            let previews = s.previews(Some(0), &busy, Some(false));
+            let previews = s.previews(Some(0), &busy, Some(false), asus);
             assert_eq!(previews[0].blockers, Vec::<&str>::new());
             for (p, baseline) in previews.iter().zip(&clean).skip(1) {
                 assert_eq!(p.action, baseline.action);
@@ -371,14 +428,15 @@ mod tests {
             }
         }
         assert!(
-            s.previews(Some(0), &Value::Null, None)[2]
+            s.previews(Some(0), &Value::Null, None, asus)[2]
                 .blockers
                 .contains(&"Graphics service state unavailable")
         );
         units["asusd.service"] = serde_json::json!("active");
         s.reported = AsusMuxDgpu;
         s.configured = AsusMuxDgpu;
-        let out = s.previews(Some(0), &units, Some(true));
+        asus.mux_optimus = Some(false);
+        let out = s.previews(Some(0), &units, Some(true), asus);
         assert_eq!(out[2].blockers, Vec::<&str>::new());
         for p in &out[..2] {
             assert!(p.blockers.contains(&"Graphics service job pending"));

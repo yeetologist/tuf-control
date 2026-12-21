@@ -46,7 +46,7 @@ pub fn supported(sys: &Path, cpuinfo: &Path) -> bool {
         && fs::read_to_string(cpuinfo).is_ok_and(|info| cpu_matches(&info))
 }
 
-fn flag(path: &Path) -> Option<bool> {
+pub(super) fn flag(path: &Path) -> Option<bool> {
     match attribute(path)?.as_str() {
         "0" => Some(false),
         "1" => Some(true),

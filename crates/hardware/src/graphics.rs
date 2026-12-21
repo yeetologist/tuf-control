@@ -1,4 +1,4 @@
-use crate::discovery::attribute;
+use crate::discovery::{attribute, flag};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -6,12 +6,25 @@ use std::{
     os::unix::fs::MetadataExt,
     path::Path,
 };
+use tuf_core::graphics::AsusGraphics;
 
 #[cfg(feature = "nvml-wrapper")]
 mod nvidia;
 mod panels;
 #[cfg(feature = "nvml-wrapper")]
 pub use nvidia::{audit, probe};
+
+#[must_use]
+pub fn asus_graphics(sys: &Path) -> AsusGraphics {
+    if attribute(&sys.join("class/dmi/id/board_name")).as_deref() != Some("FA507UI") {
+        return AsusGraphics::default();
+    }
+    let wmi = sys.join("devices/platform/asus-nb-wmi");
+    AsusGraphics {
+        mux_optimus: flag(&wmi.join("gpu_mux_mode")),
+        dgpu_disabled: flag(&wmi.join("dgpu_disable")),
+    }
+}
 
 #[derive(Debug, PartialEq, Eq)]
 struct Adapter {

@@ -29,6 +29,7 @@ in {
     hw=devices/platform/asus-nb-wmi/hwmon/hwmon5
     cpu=devices/system/cpu
     mkdir -p class/hwmon/{hwmon2,hwmon4} class/power_supply/ACAD firmware/acpi $hw $cpu/{amd_pstate,cpufreq}
+    echo 0 >devices/platform/asus-nb-wmi/gpu_mux_mode
     echo 1 >class/power_supply/ACAD/online
     echo balanced >firmware/acpi/platform_profile
     echo quiet balanced performance >firmware/acpi/platform_profile_choices
@@ -114,6 +115,15 @@ in {
         machine.succeed('systemctl list-jobs --no-legend | grep "tuf-clean-shutdown.service .*start .*waiting"')
         machine.succeed('systemctl stop tuf-clean-shutdown writer-gate')
     preview=trial('trial')['preview']
+    mux='/run/fixture/sys/devices/platform/asus-nb-wmi/gpu_mux_mode'
+    machine.succeed('echo 1 >'+mux)
+    for args in ['powerd trial','powerd trial --apply']:
+        assert 'ASUS MUX does not report dedicated graphics' in machine.fail(op(args)+' 2>&1')
+    machine.succeed('echo 0 >'+mux)
+    disabled='/run/fixture/sys/devices/platform/asus-nb-wmi/dgpu_disable'
+    machine.succeed('echo 1 >'+disabled)
+    assert 'ASUS reports the dGPU disabled' in machine.fail(op('powerd trial')+' 2>&1')
+    machine.succeed('echo 0 >'+disabled)
     queue_writer()
     for args in ['powerd trial','powerd trial --apply']:
         assert 'power service job pending' in machine.fail(op(args)+' 2>&1')
@@ -157,6 +167,10 @@ in {
     machine.succeed('tuf-controld power-event')
     assert restored()['reason']=='power service job pending'
     release_writer()
+    trial('trial --apply')
+    machine.succeed('echo 1 >'+mux+'; tuf-controld power-event')
+    assert restored()['reason']=='ASUS MUX does not report dedicated graphics'
+    machine.succeed('test $(cat '+mux+') = 1 && echo 0 >'+mux)
     trial('trial --apply')
     machine.succeed('systemctl kill --kill-whom=main --signal=STOP tuf-controld.service')
     machine.succeed('systemd-run --unit=tuf-clean-shutdown --remain-after-exit --service-type=oneshot /run/current-system/sw/bin/true')

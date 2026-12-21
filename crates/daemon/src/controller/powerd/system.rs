@@ -251,6 +251,9 @@ pub(super) fn isolated(paths: &Paths, c: &Connection, trial: Option<&str>) -> Re
     if !s.idle() || s.reported != Mode::AsusMuxDgpu || !s.supported.contains(&s.reported) {
         return Err(Error::other("requires stable dedicated graphics"));
     }
+    if let Some(reason) = tuf_hardware::graphics::asus_graphics(&paths.sys).blocker(s.reported) {
+        return Err(Error::other(reason));
+    }
     Ok(key)
 }
 

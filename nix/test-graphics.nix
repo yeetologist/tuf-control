@@ -48,6 +48,8 @@ let
                     Path('/run/fixture/inspected').touch()
                     info = dict(version='0.10.1' if fault!='old' else '0.9.0')
                 elif request == {'command':'get_gpu_config','args':target}:
+                    if not sampled and fault=='mux-change':
+                        Path('/run/fixture/sys/devices/platform/asus-nb-wmi/gpu_mux_mode').write_text('0')
                     if not sampled and fault=='hotplug-change':
                         Path('/run/fixture/hotplug').write_text('1')
                     if not sampled and fault=='sleep-during-mode-check':
@@ -245,6 +247,9 @@ in pkgs.testers.runNixOSTest {
         echo FA507UI >$d/class/dmi/id/product_name
         echo FA507UI >$d/class/dmi/id/board_name
         echo hybrid >/run/fixture/state
+        mkdir -p $d/devices/platform/asus-nb-wmi
+        echo 1 >$d/devices/platform/asus-nb-wmi/gpu_mux_mode
+        echo 0 >$d/devices/platform/asus-nb-wmi/dgpu_disable
         cd $d/bus/pci/devices
         gpu() {
           mkdir -p "$1/power"
@@ -279,7 +284,7 @@ in pkgs.testers.runNixOSTest {
       environment = lib.optionalAttrs render { TUF_RENDER = "${workload.launcher}"; };
       after = [ "fixture.service" ];
       requires = [ "fixture.service" ];
-      serviceConfig.BindReadOnlyPaths = if trial then [ "/run/fixture/sys:/sys" "/run/fixture/cpuinfo:/proc/cpuinfo" ] else bindings;
+      serviceConfig.BindReadOnlyPaths = if trial then [ "/run/fixture/sys:/sys" "/run/fixture/cpuinfo:/proc/cpuinfo" ] else bindings ++ [ "/run/fixture/sys/devices/platform:/sys/devices/platform" ];
     };
     systemd.services."tuf-nvml@" = lib.mkIf config.services.tuf-control.nvmlProbe {
       serviceConfig.BindReadOnlyPaths = bindings ++ [ "${nvml}:/run/opengl-driver" ];
@@ -451,9 +456,10 @@ in pkgs.testers.runNixOSTest {
             output=machine.succeed(terminal)
             assert 'Preview only · AsusMuxDgpu → Unavailable' in output and 'Blocked: Reported and configured modes disagree' in output,output
         machine.fail(op('probe'))
-    machine.succeed('echo mux >/run/fixture/state')
+    mux='/run/fixture/sys/devices/platform/asus-nb-wmi/gpu_mux_mode'
+    machine.succeed('echo 0 >'+mux+'; echo mux >/run/fixture/state')
     assert run()['last_transition']['progress']=='target_reported'
-    machine.succeed('echo busy >/run/fixture/state')
+    machine.succeed('echo 1 >'+mux+'; echo busy >/run/fixture/state')
     assert run()['last_transition']['progress']=='pending'
     machine.succeed('echo hybrid >/run/fixture/state; systemctl restart supergfxd')
     assert run()['last_transition']['progress']=='observation_interrupted'
@@ -463,7 +469,20 @@ in pkgs.testers.runNixOSTest {
         assert s['supergfxd'] is None and s['last_transition']['progress']=='backend_unavailable',s
         machine.fail(op('probe'))
     machine.succeed('echo mux >/run/fixture/state')
+    conflict=run()
+    assert conflict['supergfxd']['reported']==conflict['supergfxd']['configured']=='AsusMuxDgpu'
+    assert conflict['asus_graphics']==dict(mux_optimus=True,dgpu_disabled=False) and not conflict['can_probe']
+    for preview in conflict['previews']:
+        assert preview['action'] is None and 'ASUS MUX does not report dedicated graphics' in preview['blockers'],preview
+    machine.fail(op('probe'))
+    machine.succeed('rm '+mux)
+    missing=run()
+    assert missing['asus_graphics']['mux_optimus'] is None and not missing['can_probe']
+    assert 'ASUS MUX · Unavailable' in machine.succeed(terminal)
+    machine.succeed('echo 0 >'+mux)
     s = run()
+    assert s['asus_graphics']==dict(mux_optimus=False,dgpu_disabled=False)
+    assert 'ASUS MUX · Dedicated · dGPU disabled: No' in machine.succeed(terminal)
     assert s['can_probe'] and s['supergfxd']['supported'] == ['AsusMuxDgpu'],s
     assert s['previews'][0]['action']=='Reboot' and s['previews'][0]['blockers'],s
     hybrid,integrated,dedicated=s['previews']
@@ -496,7 +515,7 @@ in pkgs.testers.runNixOSTest {
     machine.succeed('test ! -e /run/fixture/unexpected')
     machine.succeed('systemctl restart tuf-controld')
     machine.wait_until_succeeds(op('status'), timeout=20)
-    machine.succeed('echo action >/run/fixture/state')
+    machine.succeed('echo 1 >'+mux+'; echo action >/run/fixture/state')
     action = run()
     assert action['last_transition']==dict(target=None,action='Reboot',progress='action_pending'),action
     output=machine.succeed(terminal)

@@ -6,7 +6,8 @@ use std::{
     os::unix::net::UnixStream,
     time::Duration,
 };
-use tuf_core::graphics::{Action, Hotplug, Mode, Switching};
+use tuf_core::graphics::{Action, AsusGraphics, Hotplug, Mode, Switching};
+use tuf_hardware::graphics::asus_graphics;
 use tuf_protocol::{Request, curve::UniqueValue};
 use zbus::{
     blocking::{Connection, Proxy, connection::Builder, fdo::DBusProxy},
@@ -313,15 +314,19 @@ fn read_sample(socket: &mut UnixStream, address: &str, audit: bool) -> Result<Va
 }
 
 impl Controller {
-    fn eligible_gpu(&self, v: &Value, backend_state: Option<&Switching>) -> bool {
+    fn eligible_gpu(
+        &self,
+        v: &Value,
+        backend_state: Option<&Switching>,
+        asus: AsusGraphics,
+    ) -> bool {
         v["active_nvidia"].is_string()
             && backend_state.is_some_and(|s| {
                 s.idle()
+                    && asus.blocker(s.reported).is_none()
                     && s.supported.contains(&s.reported)
                     && matches!(s.reported, Mode::Hybrid | Mode::AsusMuxDgpu)
             })
-            && std::fs::read_to_string(self.paths.sys.join("class/dmi/id/board_name"))
-                .is_ok_and(|name| name.trim() == "FA507UI")
             && tuf_hardware::discovery::supported(&self.paths.sys, &self.paths.cpuinfo)
     }
 
@@ -448,8 +453,11 @@ impl Controller {
             json!(tracker.observe(observation.as_ref().map(|(owner, s)| (owner.as_str(), s))));
         let backend_state = observation.as_ref().map(|(_, state)| state);
         v["supergfxd"] = json!(backend_state);
-        v["previews"] = json!(backend_state.map(|s| s.previews(open, &v["services"], pending)));
-        let eligible = self.eligible_gpu(&v, backend_state);
+        let asus = asus_graphics(&self.paths.sys);
+        v["asus_graphics"] = json!(asus);
+        v["previews"] =
+            json!(backend_state.map(|s| s.previews(open, &v["services"], pending, asus)));
+        let eligible = self.eligible_gpu(&v, backend_state, asus);
         let can_probe = enabled && eligible;
         let can_curve = vf && eligible && pending == Some(false) && v["lact"].is_object();
         v["lact_curve_enabled"] = json!(vf);
@@ -468,7 +476,7 @@ impl Controller {
                     ));
                 }
                 let current = c.as_ref().and_then(backend);
-                if current != observation {
+                if current != observation || asus_graphics(&self.paths.sys) != asus {
                     tracker.observe(current.as_ref().map(|(owner, s)| (owner.as_str(), s)));
                     return Err(Error::other("graphics mode changed during inspection"));
                 }

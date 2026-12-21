@@ -25,6 +25,31 @@ impl Drop for Fixture {
     }
 }
 #[test]
+fn asus_readback_is_board_specific_and_strictly_binary() -> Result<()> {
+    let f = Fixture::new("asus-flags")?;
+    let dmi = f.0.join("class/dmi/id");
+    let wmi = f.0.join("devices/platform/asus-nb-wmi");
+    fs::create_dir_all(&dmi)?;
+    fs::create_dir_all(&wmi)?;
+    fs::write(wmi.join("gpu_mux_mode"), "0\n")?;
+    fs::write(wmi.join("dgpu_disable"), "0")?;
+    fs::write(dmi.join("board_name"), "FA507UI-other")?;
+    assert_eq!(asus_graphics(&f.0), AsusGraphics::default());
+    fs::write(dmi.join("board_name"), "FA507UI\n")?;
+    let dedicated = asus_graphics(&f.0);
+    assert_eq!(dedicated.mux_optimus, Some(false));
+    assert_eq!(dedicated.dgpu_disabled, Some(false));
+    fs::write(wmi.join("gpu_mux_mode"), "1")?;
+    assert_eq!(asus_graphics(&f.0).mux_optimus, Some(true));
+    fs::remove_file(wmi.join("gpu_mux_mode"))?;
+    for bad in ["2", "01", "1\n0", "", " 0"] {
+        fs::write(wmi.join("dgpu_disable"), bad)?;
+        assert_eq!(asus_graphics(&f.0), AsusGraphics::default());
+    }
+    Ok(())
+}
+
+#[test]
 fn pci_inventory_distinguishes_absence_and_invalid_input() -> Result<()> {
     let f = Fixture::new("inventory")?;
     assert_eq!(inventory(&f.0)?["devices"], json!([]));

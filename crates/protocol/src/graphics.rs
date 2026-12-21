@@ -101,6 +101,20 @@ fn connector_rows(ports: &Value, label: &str, kind: &str) -> Vec<String> {
         .collect()
 }
 
+fn asus_row(asus: &Value) -> String {
+    let mux = match asus["mux_optimus"].as_bool() {
+        Some(true) => "Optimus",
+        Some(false) => "Dedicated",
+        None => "Unavailable",
+    };
+    let disabled = match asus["dgpu_disabled"].as_bool() {
+        Some(true) => "Yes",
+        Some(false) => "No",
+        None => "Unavailable",
+    };
+    format!("ASUS MUX · {mux} · dGPU disabled: {disabled} · Display routing unverified")
+}
+
 fn transitions(v: &Value) -> Vec<String> {
     let s = &v["supergfxd"];
     if !s.is_object() {
@@ -362,6 +376,7 @@ pub fn rows(v: &Value) -> Vec<String> {
     if let Some(draft) = crate::curve::decode(v) {
         rows.extend(crate::curve::review::summary(&draft));
     }
+    rows.extend(v.get("asus_graphics").map(asus_row));
     rows.extend(transition_row(&v["last_transition"]));
     rows.extend(transitions(v));
     rows
