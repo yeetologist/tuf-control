@@ -12,6 +12,16 @@ Starts across **all** runs must span at most 3 °C. A failed, cancelled, interru
 
 Open: supervised collection with warm-up, alternating order, correctness, cancellation, durable interruption handling, independent environment checks, restoration and bounded history. No native CPU benchmark execution or legacy backend retirement is implied.
 
+## Ordered session reports
+
+The [version 2 example](../examples/benchmark-session.json) reports the **same** six measurements as the grouped example, plus one 15 s warm-up per configuration. Use the same `bench compare` and `--bench-compare` commands for either file. Version 1 cannot establish order or restoration; both clients label that limitation. The output version identifies the input format, not a new run or a replayable session.
+
+`crates/core/src/benchmark/session.rs` requires `outcome: completed` and `restoration: verified` for version 2. Each side names one configuration. `sequence` must start with a baseline and candidate warm-up, then alternate baseline and candidate for exactly `repetitions` measured pairs (3–31). Each entry carries `side`, `warmup`, a monotonic `start_ms` on one session clock and the same `run` fields as version 1. No overlap, timestamp overflow or gap longer than 120,000 ms after the preceding run is accepted. A missing final pair cannot be hidden by matching counts on both sides while keeping the original repetition target.
+
+Unlike the single baseline → candidate pass in `tuf-bench.py::main`, the 120 s cooldown bound applies between every pair of consecutive runs, and the 3 °C starting window applies in both directions across the whole sequence. Warm-ups must pass the same correctness, meter and thermal checks, but do not enter the reported statistics. `Experiment::compare` still checks matched configurations and measured runs. Interrupted, cancelled or incomplete sessions produce no comparison, even when all available measurements look good.
+
+This validates the **report**, not the machine. A file can misreport its measurements, ordering or restoration. Neither client clears recovery state, changes settings, starts a workload or verifies that an actual exclusive session occurred. The missing runner, independent readbacks and recovery gates above remain open.
+
 ## Interrupted legacy benchmark
 
 `../tuf-control-sources/tuf-bench/{tuf-bench.py,benchlog.py}`: the privileged entry point takes `/run/tuf-control.lock` for its lifetime. `BenchLog.begin` creates `/var/lib/tuf-bench/active.json` before the first comparison CO write. `finish` removes it only after logging completion or an explicit reset. Killing the process releases the lock **without** proving CO zero, clearing the marker or restoring a previous request. The marker is separate from `/var/lib/tuf-control/{interrupted,undervolted}`. Unprivileged baseline history is not hardware recovery state.

@@ -1,6 +1,7 @@
 { pkgs, package }:
 let
   benchmark = ../docs/examples/benchmark.json;
+  ordered = ../docs/examples/benchmark-session.json;
   example = ../docs/examples/automation.json;
   gui = pkgs.writeShellScript "automation-gui" ''
     set -euo pipefail
@@ -25,14 +26,14 @@ let
     timeout 3 xclip -o -sel clipboard | jq -e '.decision.reason=="paused" and .snapshot==null and .applied==false'
     xdotool key Escape
     wait "$app"
-    tuf-control --bench-compare ${benchmark} &
+    tuf-control --bench-compare ${ordered} &
     comparison=$!
     window=$(timeout 12 xdotool search --sync --onlyvisible --name 'Offline benchmark comparison')
     xdotool windowfocus "$window"
     sleep .5
     xdotool key ctrl+c
     sleep .4
-    timeout 3 xclip -o -sel clipboard | jq -e --slurpfile expected <(tufctl bench compare ${benchmark} --json) '. == $expected[0].lines'
+    timeout 3 xclip -o -sel clipboard | jq -e --slurpfile expected <(tufctl bench compare ${ordered} --json) '. == $expected[0].lines'
     xdotool key Escape
     wait "$comparison"
   '';
@@ -75,6 +76,17 @@ in pkgs.testers.runNixOSTest {
     assert report['offline'] and not report['writable'] and report['repetitions']==3
     assert report['changed_cpu_settings']==['sustained_power_w']
     assert round(report['elapsed_ms']['delta_percent'],2)==-10 and report['package_mj']['delta_percent']==12.5
+    ordered = json.loads(machine.succeed(user('tufctl bench compare ${ordered} --json')))
+    assert ordered['version']==2 and 'warm-ups excluded' in ordered['lines'][-1]
+    assert report['version']==1 and 'restoration unknown' in report['lines'][-1]
+    for key in ['elapsed_ms','package_mj','peak_mc','start_mc','repetitions']:
+        assert ordered[key]==report[key],key
+    for field,value in [('restoration','pending'),('outcome','interrupted'),('repetitions',4)]:
+        bad=json.loads(machine.succeed('cat ${ordered}'))
+        bad[field]=value
+        sample(json.dumps(bad))
+        machine.fail(user('tufctl bench compare /tmp/scenario.json'))
+        machine.fail(user('tuf-control --bench-compare /tmp/scenario.json'))
     machine.fail(user(bench+' --apply'))
     experiment = json.loads(machine.succeed('cat ${benchmark}'))
     experiment['candidate']['runs'][1]['outcome']='incorrect'

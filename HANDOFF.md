@@ -22,6 +22,8 @@ Proceed through automation, benchmarks, selective backend retirement and [M12 ce
 
 [M10 legacy restore admission](docs/evidence/benchmarks.md#legacy-restore-and-manual-requests): the legacy-order guest reproduced the missing marker check and passed with the shared guard (31.15 s). Source, fmt, strict Clippy, 226 workspace tests, release, flake and package builds passed. No live activity or deployment changes. Logs in ignored `target/m10/legacy/`. Next: validate interrupted and misordered session evidence before accepting a comparison.
 
+[M10 ordered reports](docs/evidence/benchmarks.md#ordered-session-reports): CLI and GPUI distinguish grouped v1 data from v2 ordered sessions. Require both warm-ups, alternating complete pairs, bounded gaps and reported completion and restoration. Source, fmt, strict Clippy, 229 workspace tests, release, flake, packages and 77 isolated CLI cases passed. Automation guest passed (33.86 s) before a test-only digit separator change. The preceding legacy fix also passed the CPU guest (81.03 s). Logs in ignored `target/m10/ordered/`. No live benchmarks or machine changes. A report is not a runner or verified physical restoration.
+
 ## Phase 0 and first M1–M3 slice
 
 Branch `central-control` starts at `06788a0` (local main one commit beyond the host lock at `bcb8917`). Source check, formatting, strict Clippy and 15 workspace tests passed before implementation. At that starting revision, CLI/GUI directly invoked ASUS helpers and the socket service could modify recovery markers during status. The old power timer hit its systemd start limit. See [baseline](docs/evidence/fa507ui-baseline.md). Private backups are outside Git. Recheck deployment before testing; no assumption that the temporary masks persist.

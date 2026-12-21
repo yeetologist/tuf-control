@@ -1,0 +1,164 @@
+{
+  "version": 2,
+  "baseline": {
+    "workload": "compile",
+    "revision": 1,
+    "cpu": {
+      "sustained_power_w": 20,
+      "slow_ppt_w": 30,
+      "fast_ppt_w": 35,
+      "temperature_limit_c": 85,
+      "curve_optimizer_steps": 0,
+      "boost": true,
+      "epp": "balance_performance"
+    },
+    "conditions": {
+      "machine": "FA507UI-8945H-synthetic",
+      "bios": "fixture",
+      "kernel": "test-1",
+      "gpu_driver": "fixture",
+      "source": "ac",
+      "platform": "balanced",
+      "gpu_mode": "Hybrid",
+      "cooling": "factory",
+      "gpu_policy": "default",
+      "display": "internal-60",
+      "fixture": "synthetic-fixed-work-v1",
+      "charging": false,
+      "meter": "cpu_package_counter",
+      "threads": 4,
+      "batches": 20
+    }
+  },
+  "candidate": {
+    "workload": "compile",
+    "revision": 6,
+    "cpu": {
+      "sustained_power_w": 25,
+      "slow_ppt_w": 30,
+      "fast_ppt_w": 35,
+      "temperature_limit_c": 85,
+      "curve_optimizer_steps": 0,
+      "boost": true,
+      "epp": "balance_performance"
+    },
+    "conditions": {
+      "machine": "FA507UI-8945H-synthetic",
+      "bios": "fixture",
+      "kernel": "test-1",
+      "gpu_driver": "fixture",
+      "source": "ac",
+      "platform": "balanced",
+      "gpu_mode": "Hybrid",
+      "cooling": "factory",
+      "gpu_policy": "default",
+      "display": "internal-60",
+      "fixture": "synthetic-fixed-work-v1",
+      "charging": false,
+      "meter": "cpu_package_counter",
+      "threads": 4,
+      "batches": 20
+    }
+  },
+  "repetitions": 3,
+  "sequence": [
+    {
+      "side": "baseline",
+      "warmup": true,
+      "start_ms": 0,
+      "run": {
+        "outcome": "correct",
+        "elapsed_ms": 15000,
+        "start_mc": 44000,
+        "peak_mc": 72000,
+        "package_mj": 300000
+      }
+    },
+    {
+      "side": "candidate",
+      "warmup": true,
+      "start_ms": 45000,
+      "run": {
+        "outcome": "correct",
+        "elapsed_ms": 15000,
+        "start_mc": 44000,
+        "peak_mc": 72500,
+        "package_mj": 300000
+      }
+    },
+    {
+      "side": "baseline",
+      "warmup": false,
+      "start_ms": 90000,
+      "run": {
+        "outcome": "correct",
+        "elapsed_ms": 10100,
+        "start_mc": 44000,
+        "peak_mc": 72000,
+        "package_mj": 202000
+      }
+    },
+    {
+      "side": "candidate",
+      "warmup": false,
+      "start_ms": 130100,
+      "run": {
+        "outcome": "correct",
+        "elapsed_ms": 9000,
+        "start_mc": 44000,
+        "peak_mc": 72500,
+        "package_mj": 225000
+      }
+    },
+    {
+      "side": "baseline",
+      "warmup": false,
+      "start_ms": 169100,
+      "run": {
+        "outcome": "correct",
+        "elapsed_ms": 10000,
+        "start_mc": 44500,
+        "peak_mc": 72500,
+        "package_mj": 198000
+      }
+    },
+    {
+      "side": "candidate",
+      "warmup": false,
+      "start_ms": 209100,
+      "run": {
+        "outcome": "correct",
+        "elapsed_ms": 8900,
+        "start_mc": 44500,
+        "peak_mc": 73000,
+        "package_mj": 220000
+      }
+    },
+    {
+      "side": "baseline",
+      "warmup": false,
+      "start_ms": 248000,
+      "run": {
+        "outcome": "correct",
+        "elapsed_ms": 9900,
+        "start_mc": 45000,
+        "peak_mc": 73000,
+        "package_mj": 200000
+      }
+    },
+    {
+      "side": "candidate",
+      "warmup": false,
+      "start_ms": 287900,
+      "run": {
+        "outcome": "correct",
+        "elapsed_ms": 9100,
+        "start_mc": 45000,
+        "peak_mc": 73500,
+        "package_mj": 230000
+      }
+    }
+  ],
+  "outcome": "completed",
+  "restoration": "verified"
+}

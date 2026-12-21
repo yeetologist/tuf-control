@@ -1,9 +1,11 @@
+mod session;
 use crate::{
     graphics::Mode,
     policy::{CpuSettings, Epp, PlatformProfile, PowerSource},
     valid_id,
 };
 use serde::{Deserialize, Serialize};
+pub use session::Session;
 
 #[derive(Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -154,6 +156,24 @@ pub struct Comparison<'a> {
     pub peak_mc: [u32; 2],
 }
 
+impl Run {
+    fn validate(&self, meter: bool) -> Result<(), &'static str> {
+        if self.outcome != Outcome::Correct {
+            return Err("failed or interrupted run invalidates the experiment");
+        }
+        if self.elapsed_ms == 0
+            || self.start_mc == 0
+            || self.peak_mc < self.start_mc
+            || self.peak_mc >= 92_000
+            || self.package_mj == Some(0)
+            || (self.package_mj.is_some() && !meter)
+        {
+            return Err("invalid measurement, missing meter identity or thermal cutoff reached");
+        }
+        Ok(())
+    }
+}
+
 impl Series {
     fn validate(&self) -> Result<(), &'static str> {
         let config = &self.configuration;
@@ -168,20 +188,7 @@ impl Series {
             return Err("expected 3–31 measured runs per configuration");
         }
         for run in &self.runs {
-            if run.outcome != Outcome::Correct {
-                return Err("failed or interrupted run invalidates the experiment");
-            }
-            if run.elapsed_ms == 0
-                || run.start_mc == 0
-                || run.peak_mc < run.start_mc
-                || run.peak_mc >= 92_000
-                || run.package_mj == Some(0)
-                || (run.package_mj.is_some() && config.conditions.meter.is_none())
-            {
-                return Err(
-                    "invalid measurement, missing meter identity or thermal cutoff reached",
-                );
-            }
+            run.validate(config.conditions.meter.is_some())?;
         }
         Ok(())
     }
@@ -250,6 +257,73 @@ mod tests {
             "cooling":"factory","gpu_policy":"default","display":"internal","fixture":"example-v1","charging":false,"meter":"cpu_package_counter","threads":4,"batches":1
         }},"runs":[run,run,run]});
         serde_json::from_value(json!({"version":1,"baseline":series,"candidate":series})).unwrap()
+    }
+
+    fn ordered() -> serde_json::Value {
+        let grouped = experiment();
+        let sequence: Vec<_> = (0..8)
+            .map(|i| {
+                let side = if i % 2 == 0 { "baseline" } else { "candidate" };
+                json!({"side":side,"warmup":i<2,"start_ms":i*1000,
+                "run":{"elapsed_ms":if i<2 { 900 } else { 100 },"start_mc":41000,
+                       "peak_mc":77000,"outcome":"correct","package_mj":2000}})
+            })
+            .collect();
+        json!({"version":2,"baseline":grouped.baseline.configuration,
+            "candidate":grouped.candidate.configuration,"repetitions":3,
+            "sequence":sequence,"outcome":"completed","restoration":"verified"})
+    }
+
+    fn ordered_result(input: serde_json::Value) -> Result<Experiment, &'static str> {
+        let session: Session = serde_json::from_value(input).unwrap();
+        session.try_into()
+    }
+
+    #[test]
+    fn warmups_are_checked_but_never_counted() {
+        let mut input = ordered();
+        input["sequence"][0]["run"]["package_mj"] = json!(null);
+        input["sequence"][1]["run"]["start_mc"] = json!(44000);
+        let session = ordered_result(input.clone()).unwrap();
+        let comparison = session.compare().unwrap();
+        assert_eq!(comparison.repetitions, 3);
+        assert_eq!(comparison.elapsed_ms.baseline.max, 100);
+        assert_eq!(comparison.start_mc.max, 41000);
+        assert!(comparison.package_mj.is_some());
+        input["sequence"][1]["run"]["start_mc"] = json!(44001);
+        assert!(ordered_result(input).is_err());
+    }
+
+    #[test]
+    fn session_rejects_partial_failed_or_misordered_reports() {
+        for (path, change) in [
+            ("/repetitions", json!(4)),
+            ("/version", json!(1)),
+            ("/outcome", json!("cancelled")),
+            ("/restoration", json!("pending")),
+            ("/sequence/0/run/outcome", json!("incorrect")),
+            ("/sequence/1/run/peak_mc", json!(92000)),
+            ("/sequence/3/run/outcome", json!("environment_changed")),
+            ("/sequence/7/run/outcome", json!("interrupted")),
+            ("/sequence/5/side", json!("baseline")),
+            ("/sequence/2/warmup", json!(true)),
+            ("/sequence/1/start_ms", json!(899)),
+            ("/sequence/0/start_ms", json!(u64::MAX)),
+            ("/sequence/7/start_ms", json!(126_101)),
+        ] {
+            let mut input = ordered();
+            *input.pointer_mut(path).unwrap() = change;
+            assert!(ordered_result(input).is_err(), "{path}");
+        }
+    }
+
+    #[test]
+    fn inclusive_cooldown_and_shared_configuration_checks() {
+        let mut input = ordered();
+        input["sequence"][7]["start_ms"] = json!(126_100);
+        assert!(ordered_result(input.clone()).unwrap().compare().is_ok());
+        input["candidate"]["conditions"]["charging"] = json!(true);
+        assert!(ordered_result(input).unwrap().compare().is_err());
     }
 
     #[test]

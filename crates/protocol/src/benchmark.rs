@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 use std::path::Path;
-use tuf_core::benchmark::{Experiment, Metric};
+use tuf_core::benchmark::{Experiment, Metric, Session};
 
 pub struct Report {
     pub data: Value,
@@ -24,8 +24,14 @@ fn metric(name: &str, units: &str, m: &Metric) -> String {
 pub fn load(path: &Path) -> Result<Report, &'static str> {
     let input = crate::snapshot::load(path)
         .ok_or("expected a local experiment JSON file with unique keys")?;
-    let experiment: Experiment =
-        serde_json::from_value(input).map_err(|_| "invalid fixed-work experiment format")?;
+    let ordered = input["version"] == 2;
+    let experiment: Experiment = if ordered {
+        let session: Session =
+            serde_json::from_value(input).map_err(|_| "invalid ordered session format")?;
+        session.try_into()?
+    } else {
+        serde_json::from_value(input).map_err(|_| "invalid fixed-work experiment format")?
+    };
     let result = experiment.compare()?;
     let mut data = json!(result);
     let a = &data["baseline"];
@@ -80,7 +86,12 @@ pub fn load(path: &Path) -> Result<Report, &'static str> {
     );
     data["changed_cpu_settings"] = json!(changed);
     data["offline"] = json!(true);
-    data["version"] = json!(1);
+    if ordered {
+        lines.push("Reported session · alternating A/B · 2 warm-ups excluded · restoration reported verified".to_owned());
+    } else {
+        lines.push("Grouped results · run order and restoration unknown".to_owned());
+    }
+    data["version"] = json!(if ordered { 2 } else { 1 });
     data["lines"] = json!(lines);
     data["writable"] = json!(false);
     Ok(Report { data, lines })
