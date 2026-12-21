@@ -56,6 +56,7 @@
       test-pci-return = import ./nix/test-pci-return.nix { inherit pkgs; };
       test-guarded-pci = import ./nix/test-guarded-pci.nix { inherit pkgs; };
       test-hda-return = import ./nix/test-hda-return.nix { inherit pkgs; };
+      test-audio-isolation = import ./nix/test-audio-isolation.nix { inherit pkgs; };
       test-recovery = import ./nix/test-recovery.nix { inherit pkgs; };
     };
     devShells.${system}.default = import ./shell.nix { inherit pkgs; };

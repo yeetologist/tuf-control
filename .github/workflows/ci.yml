@@ -60,7 +60,7 @@ jobs:
       - name: Run controller and graphics VM tests
         run: >-
           nix build --no-link -L --print-out-paths --max-jobs 2
-          .#test-controller .#test-supergfx .#test-supergfx-return .#test-supergfx-verify .#test-supergfx-verify-hybrid .#test-legacy-order .#test-upower .#test-recovery .#test-pci-return .#test-guarded-pci .#test-hda-return .#test-cooling
+          .#test-controller .#test-supergfx .#test-supergfx-return .#test-supergfx-verify .#test-supergfx-verify-hybrid .#test-legacy-order .#test-upower .#test-recovery .#test-pci-return .#test-guarded-pci .#test-hda-return .#test-audio-isolation .#test-cooling
           .#test-cpu .#test-session .#test-accessories .#test-graphics
           .#test-lact-audit .#test-powerd .#test-powerd-replacement
           .#test-powerd-handoff .#test-gui-handoff .#test-partial-boot .#test-render .#test-render-handoff
