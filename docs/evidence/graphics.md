@@ -893,6 +893,24 @@ At 20:30:08 the original generation 66 desktop returned through `tuf-return-66.c
 
 The cleanup guard stopped after deleting the temporary entry because `bootctl list` still included an unselected, non-default `type=loader` record. `bootctl --no-variables list`, file absence and the complete on-disk menu checksums independently verified removal. The remaining helper and GC root were checked and removed. The existing six-mask entry, original generation 66 default and private backup remain. No one-shot or persistent EFI override, pending recovery or authorization for physical actions. No MUX, PCI, driver or tuning request.
 
+### Physical Hybrid audio isolation and return — 2026-12-21
+
+**Passed for audio isolation, panel routing and driver return on the FA507UI. Not a dGPU power-off or Integrated test.** The operator selected Hybrid and restored Dedicated in BIOS 313 on conventional AC. The dual-driver console `nlld…` was the temporary EFI default across setup restarts; `ivyw…` ran once with NVIDIA display modules excluded. No driver was manually detached, no device removed or rescanned, and neither the Linux MUX nor dGPU-disable setting was written by the test.
+
+| Console boot (WIB) | Firmware MUX / disable | Enabled displays | NVIDIA display binding | Privileged samples |
+|---|---|---|---|---:|
+| 20:41:38 Dedicated | 0 / 0 | NVIDIA eDP-1 and DP-1 | `nvidia` | 3 |
+| 20:44:18 Hybrid | 1 / 0 | AMD eDP-2 | `nvidia` | 4 |
+| 20:46:19 Hybrid, AMD display image | 1 / 0 | AMD eDP-1 | Unbound | 3 |
+| 20:47:26 Hybrid, normal drivers restored | 1 / 0 | AMD eDP-2 | `nvidia` | 3 |
+| 20:49:13 Dedicated restored | 0 / 0 | NVIDIA eDP-1 and DP-1 | `nvidia` | 4 |
+
+All five receipts matched the boot journal, image command lines and checksums. No partial attempts. Each had 16 excluded writer units and 18 system/user audio units masked, inactive and job-free; no checked audio socket was present. The user manager started on every boot. No PipeWire listener or multimedia session-manager startup was logged, unlike the [earlier non-isolated rehearsal](#physical-amd-display-rehearsal-and-return--2026-12-21). PCI-local driver and primary framebuffer checks before and after each observation agreed with the route. Both ASUS firmware views agreed. The monitor was disconnected for the three Hybrid boots and returned to the original NVIDIA port.
+
+All 17 samples from `tuf-recover inspect` (`5ayl…`) reported `pair_observed` and `none_observed` for audio clients. The NVIDIA display function was runtime **active throughout**, including while unbound. Audio remained bound to `snd_hda_intel` and suspended. The AMD display image correctly reported `bindings_unconfirmed`; both normal Hybrid boots reported `hybrid_bindings_observed`. Stage 4 has a complete independent return receipt this time. Observing no open audio descriptor does not prevent a later open, establish quiescence of other interfaces or prove that a physical detach would complete.
+
+**Return and cleanup.** At 20:50:49 WIB generation 66 returned through the existing six-mask entry. Both displays and Niri configuration, user audio services and sockets, legacy listener and shutdown hook, supergfxd, inactive powerd, Balanced, boost and 80% threshold matched. Audio clients returned to `in_use` on the desktop. Only battery and AMD telemetry varied in standalone inspection. The 25-entry private archive matched apart from four modification times. Cleared only the owned EFI default, verified the original generation 66 default, and removed the matching recovery entry, separate trial initrd, helper and both GC roots. The trial entry was already gone. Original on-disk menu inventory and checksums matched, including `tuf-return-66.conf`. No pending one-shot, override or rollback. The masks remain specific to this boot, not the ordinary default.
+
 ### Hybrid switch fallback
 
 `core::graphics::Switching::preview` previously showed no blocker for Integrated → Hybrid with no graphical sessions and default logout handling. The forward route does not kill GPU clients, but the failure path can. In supergfxctl 5.2.7 `controller.rs::set_gfx_mode`, a failed staged switch clears the pending fields and can attempt the reverse route. `actions.rs::action_list_for_switch` for Hybrid → Integrated can stop the display manager and NVIDIA power service, invoke `KillNvidia`, unload drivers and remove PCI devices. `lib.rs::kill_nvidia_lsof` can forcibly terminate clients of `/dev/nvidia0` when its prerequisites are present. A logind session count is not a client inventory.
