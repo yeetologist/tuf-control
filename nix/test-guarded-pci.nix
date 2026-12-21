@@ -1,5 +1,6 @@
 { pkgs }:
 let
+  flags = pkgs.callPackage ./supergfxctl/enable-fixture.nix { splitScan = true; };
   guest = (pkgs.callPackage ./recovery-package.nix {}).overrideAttrs (old: {
     pname = "tuf-pci-guest";
     cargoBuildFlags = old.cargoBuildFlags ++ [ "--features" "guest-pci" "--bin" "tuf-pci-guest" ];
@@ -134,6 +135,33 @@ in pkgs.testers.runNixOSTest {
     mixed.succeed(f'for f in {journal} {claimed} {baseline}; do mv "$f.hidden" "$f.reviewed"; done')
     rejected(mixed)
     mixed.succeed(f'test ! -e {first}')
+    flag_action='${flags}/bin/enable-fixture'
+    wmi='/run/gfx/sys/devices/platform/asus-nb-wmi'
+    attrs='/run/gfx/sys/class/firmware-attributes/asus-armoury/attributes'
+    global_scan='/run/gfx/sys/bus/pci/rescan'
+    mixed.succeed(f'mkdir -p {wmi} {attrs}/{{gpu_mux_mode,dgpu_disable}} $(dirname {global_scan}); echo untouched >{global_scan}')
+    mixed.succeed(f'echo 1 >{wmi}/gpu_mux_mode; echo 0 >{wmi}/dgpu_disable; echo 1 >{attrs}/gpu_mux_mode/current_value; echo 0 >{attrs}/dgpu_disable/current_value')
+    def flag_state(value):
+        return (read(mixed,wmi+'/gpu_mux_mode')==read(mixed,attrs+'/gpu_mux_mode/current_value')=='1'
+                and read(mixed,wmi+'/dgpu_disable')==read(mixed,attrs+'/dgpu_disable/current_value')==value)
+    def absent():
+        mixed.succeed(f'test ! -e {first} && test ! -e {second} && test ! -e {neighbor}')
+        assert sound(peer)==original_peer and read(mixed,global_scan)=='untouched'
+    mixed.fail(flag_action)
+    mixed.fail(flag_action+' enable extra')
+    assert flag_state('0')
+    absent()
+    mixed.succeed(flag_action+' disable')
+    assert not flag_state('1') and read(mixed,wmi+'/dgpu_disable')=='1'
+    mixed.succeed(f'echo 1 >{attrs}/dgpu_disable/current_value')
+    assert flag_state('1')
+    absent()
+    mixed.succeed(flag_action+' enable')
+    assert not flag_state('0') and read(mixed,wmi+'/dgpu_disable')=='0'
+    absent()
+    mixed.succeed(f'echo 0 >{attrs}/dgpu_disable/current_value')
+    assert flag_state('0')
+    absent()
     arm(mixed,fresh)
     assert mixed.succeed(action).strip()=='unbound endpoint and HDA playback observed; review required'
     attempted(mixed,fresh)
@@ -141,6 +169,7 @@ in pkgs.testers.runNixOSTest {
     mixed.succeed(f'test ! -L {first}/driver')
     assert sound(second)!=second_card
     assert sound(peer)==original_peer
+    assert flag_state('0') and read(mixed,global_scan)=='untouched'
     mixed.shutdown()
     shared.start()
     boot(shared)
