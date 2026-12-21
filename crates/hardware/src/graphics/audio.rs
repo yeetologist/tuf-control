@@ -1,5 +1,6 @@
 use super::attribute;
 use rustix::fs::makedev;
+use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
     fs,
@@ -12,6 +13,19 @@ use tuf_core::graphics::recovery::AudioClients;
 struct Card {
     inode: u64,
     devices: BTreeSet<u64>,
+    playback: BTreeSet<u32>,
+    capture: BTreeSet<u32>,
+}
+
+fn pcm(name: &str, index: u32) -> Option<(u32, bool)> {
+    let value = name.strip_prefix(&format!("pcmC{index}D"))?;
+    let (digits, playback) = if let Some(device) = value.strip_suffix('p') {
+        (device, true)
+    } else {
+        (value.strip_suffix('c')?, false)
+    };
+    let number = digits.parse::<u32>().ok()?;
+    (digits == number.to_string()).then_some((number, playback))
 }
 
 fn card(sys: &Path) -> Option<Card> {
@@ -37,6 +51,8 @@ fn card(sys: &Path) -> Option<Card> {
     }
     let mut devices = BTreeSet::new();
     let mut control = false;
+    let mut playback = BTreeSet::new();
+    let mut capture = BTreeSet::new();
     for child in fs::read_dir(node.path()).ok()? {
         let child = child.ok()?;
         let name = child.file_name().into_string().ok()?;
@@ -48,11 +64,21 @@ fn card(sys: &Path) -> Option<Card> {
         if minor >= 256 || !devices.insert(makedev(116, minor)) {
             return None;
         }
+        if name.starts_with("pcm") {
+            let (number, output) = pcm(&name, index)?;
+            if output {
+                playback.insert(number);
+            } else {
+                capture.insert(number);
+            }
+        }
         control |= name == format!("controlC{index}");
     }
     control.then_some(Card {
         inode: node.metadata().ok()?.ino(),
         devices,
+        playback,
+        capture,
     })
 }
 
@@ -104,22 +130,40 @@ fn scan(proc: &Path, devices: &BTreeSet<u64>) -> AudioClients {
 }
 
 #[must_use]
-pub fn nvidia_audio_clients(sys: &Path) -> AudioClients {
+pub fn nvidia_audio(sys: &Path) -> (AudioClients, Value) {
     let Some(before) = card(sys) else {
-        return AudioClients::Incomplete;
+        return (AudioClients::Incomplete, Value::Null);
     };
     let result = scan(Path::new("/proc"), &before.devices);
-    if card(sys).as_ref() == Some(&before) {
-        result
-    } else {
-        AudioClients::Incomplete
+    if card(sys).as_ref() != Some(&before) {
+        return (AudioClients::Incomplete, Value::Null);
     }
+    (
+        result,
+        json!({"playback":before.playback, "capture":before.capture}),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::{io::Result, os::unix::fs::symlink};
+
+    #[test]
+    fn pcm_is_card_local_and_directional() {
+        assert_eq!(pcm("pcmC12D7p", 12), Some((7, true)));
+        assert_eq!(pcm("pcmC12D0c", 12), Some((0, false)));
+        for bad in [
+            "pcmC1D7p",
+            "pcmC12D",
+            "pcmC12D7",
+            "pcmC12D01p",
+            "pcmC12D+1c",
+            "pcmC12D1pc",
+        ] {
+            assert_eq!(pcm(bad, 12), None);
+        }
+    }
 
     #[test]
     fn positive_evidence_survives_partial_visibility() -> Result<()> {

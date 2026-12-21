@@ -48,6 +48,8 @@ pkgs.testers.runNixOSTest {
         sample=json.loads(machine.succeed(command))
         print("audio client result:",sample["nvidia_audio_clients"])
         assert sample['supported'] and sample['graphics']['nvidia_audio'][0]['runtime']=='suspended'
+        endpoints=sample['nvidia_audio_endpoints']
+        assert endpoints['playback']==[0] and endpoints['capture']==[],endpoints
         return sample['nvidia_audio_clients']
     assert observe()=='none_observed'
     assert observe(True)=='incomplete'

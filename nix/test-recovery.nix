@@ -125,6 +125,16 @@ pkgs.testers.runNixOSTest {
     routes(True, ('0000:66:00.0','card2-eDP-2'), 'active')
     assert observe()['graphics']['nvidia_audio']==partial['graphics']['nvidia_audio']
     assert observe()['dgpu_return']=='hybrid_bindings_observed'
+    assert observe()['nvidia_audio_endpoints'] is None
+    card=audio+'/sound/card7'
+    machine.succeed(f'mkdir -p {card}/controlC7; echo 7 >{card}/number; echo 116:10 >{card}/controlC7/dev')
+    assert observe()['nvidia_audio_endpoints']==dict(playback=[],capture=[])
+    for minor,endpoint in enumerate(['9p','7p','8p','3p','0c']):
+        machine.succeed(f'mkdir {card}/pcmC7D{endpoint}; echo 116:{minor} >{card}/pcmC7D{endpoint}/dev')
+    assert observe()['nvidia_audio_endpoints']==dict(playback=[3,7,8,9],capture=[0])
+    machine.succeed(f'mv {card}/pcmC7D3p {card}/pcmC8D3p')
+    assert observe()['nvidia_audio_endpoints'] is None
+    machine.succeed(f'mv {card}/pcmC8D3p {card}/pcmC7D3p')
     bridge=sys+'/devices/pci0000:00/0000:00:01.1'
     branch=bridge+'/pci_bus/0000:01'
     machine.succeed(f'mkdir -p {branch} {sys}/class/pci_bus; echo untouched >{branch}/rescan')

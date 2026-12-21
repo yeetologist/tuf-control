@@ -10,7 +10,7 @@ use tuf_core::graphics::AsusGraphics;
 
 mod audio;
 mod branch;
-pub use audio::nvidia_audio_clients;
+pub use audio::nvidia_audio;
 pub use branch::dgpu_branch;
 #[cfg(feature = "nvml-wrapper")]
 mod nvidia;
