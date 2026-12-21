@@ -10,7 +10,7 @@ mod powerd;
 mod thermal;
 use crate::{
     charge::{self, Record},
-    upower::{self, Policy},
+    upower::{self, Writers},
 };
 use serde_json::{Value, json};
 use std::{
@@ -32,7 +32,7 @@ pub(super) enum LactAccess {
 
 pub(super) struct Paths {
     pub now: fn() -> u64,
-    pub policy: fn(&str) -> Policy,
+    pub policy: fn(&str) -> Writers,
     pub check_writers: fn() -> Result<()>,
     pub cooling: bool,
     pub display: bool,
@@ -133,13 +133,10 @@ impl Paths {
         };
         state["threshold_percent"] = json!(percent);
         let policy = (self.policy)(device.name());
-        state["upower"] = json!(policy);
+        state["upower"] = json!(policy.upower);
+        state["asusd_bus_owned"] = json!(policy.asusd);
         if let Some(reason) = policy.blocker() {
-            state["owner"] = json!(if policy == Policy::Unavailable {
-                "unknown"
-            } else {
-                "shared"
-            });
+            state["owner"] = json!(if policy.shared() { "shared" } else { "unknown" });
             state["ownership_conflict"] = json!(reason);
         }
         if !managed || !supported {

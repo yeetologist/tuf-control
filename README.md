@@ -39,11 +39,11 @@ The daemon queries the matching battery on the system bus, without activating UP
 | State | Meaning |
 |---|---|
 | `competing` | UPower advertises charge control. Even if currently off, it could be re-enabled. Owner is `shared`; native writes blocked. |
-| `unavailable` | UPower is expected but not running, the bus failed, or the battery could not be matched. Owner is `unknown`; native writes blocked. |
+| `unavailable` | UPower is expected but not running, the bus failed, or the battery could not be matched. Owner is `unknown` unless another writer is known; native writes blocked. |
 | `no_control` | UPower reports no threshold support. `saved_enabled` is a saved preference, not physical control. |
 | `absent` | UPower is neither running nor D-Bus activatable and is not expected by the module. |
 
-Only the last two states allow a managed transaction, subject to the other checks. This is a preflight check, not a lock on all other programs. Resolve ownership before retrying a blocked restore; do not delete the journal. Returning to the ordinary boot may restore UPower’s previous policy. See [evidence](docs/evidence/controller.md#upower-coordination).
+Only the last two states allow a managed transaction, subject to the other checks. [ASUS charge ownership](docs/evidence/controller.md#asus-charge-ownership) is checked separately: `asusd_bus_owned` must be false. A bus owner means shared control; an inconclusive check also blocks changes. A pending full-charge restore retains its unplug or timeout reason. This is a preflight check, not a lock on all other programs. Resolve ownership before retrying a blocked restore; do not delete the journal. Returning to the ordinary boot may restore UPower’s previous policy. See [evidence](docs/evidence/controller.md#upower-coordination).
 
 **Upgrade:** Set `mode = "legacy"` explicitly if you used the old workload stack without `takeOwnership`. Remove `takeOwnership = true` before selecting a central mode. Changing generations can stop or start host services: back up settings first. Use matching clients and daemon; don't run both controllers. The central service listens at `/run/tuf-control/control.sock` (trusted group only); clients fall back to the legacy socket only when the new path is absent.
 

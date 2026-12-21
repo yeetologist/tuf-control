@@ -1,10 +1,30 @@
 { pkgs, package }:
-pkgs.testers.runNixOSTest {
+let
+  python = pkgs.python3.withPackages (p: [ p.dbus-next ]);
+  writer = pkgs.writeText "charge-writer.py" ''
+    import asyncio
+    from dbus_next.aio import MessageBus
+    from dbus_next import BusType
+    async def main():
+        bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
+        await bus.request_name('xyz.ljones.Asusd')
+        await bus.wait_for_disconnect()
+    asyncio.run(main())
+  '';
+in pkgs.testers.runNixOSTest {
   name = "tuf-upower";
   nodes.machine = { lib, ... }: {
     imports = [ ./module.nix ];
     services.tuf-control = { enable = true; mode = "managed"; inherit package; };
     services.upower.enable = true;
+    services.dbus.packages = [ (pkgs.writeTextDir "share/dbus-1/system.d/test-asusd.conf" ''
+      <busconfig><policy user="root"><allow own="xyz.ljones.Asusd"/></policy></busconfig>
+    '') ];
+    systemd.services.fixture-charge-writer.serviceConfig = {
+      Type = "dbus";
+      BusName = "xyz.ljones.Asusd";
+      ExecStart = "${python}/bin/python ${writer}";
+    };
     virtualisation.memorySize = 1024;
     virtualisation.qemu.options = [ "-smbios type=2,product=FA507UI" ];
     boot.kernelModules = [ "test_power" ];
@@ -57,6 +77,12 @@ pkgs.testers.runNixOSTest {
     def ownership():
         return json.loads(machine.succeed("tufctl capabilities --json"))["control_map"]["charge"]["state"]
     assert ownership()=="managed"
+    machine.succeed('systemctl start fixture-charge-writer')
+    assert 'xyz.ljones.Asusd' in machine.fail('tufctl battery set 80 2>&1')
+    assert ownership()=="shared" and not status()["writable"]
+    assert status()["upower"]["state"]=="no_control"
+    machine.succeed('test ! -e /var/lib/tuf-control-central/battery.json && test $(cat /run/fixture/power/test_battery/charge_control_end_threshold) = 100')
+    machine.succeed('systemctl is-active fixture-charge-writer && systemctl stop fixture-charge-writer')
     machine.succeed("tufctl battery set 80")
     machine.succeed("systemctl stop upower.service")
     machine.fail("tufctl battery restore")

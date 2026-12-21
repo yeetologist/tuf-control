@@ -70,6 +70,14 @@ UPower 1.91.5 `src/linux/up-device-supply-battery.c` reads `CHARGE_LIMIT` in `up
 The host override built normal, baseline and managed variants. Only the two isolated environments contained the suppression rule. The physical follow-up below used the new service, not the original temporary deployment.
 
 
+## ASUS charge ownership
+
+ASUS 6.5.0 (`ec09e76`, MPL-2.0, inspected only) publishes `xyz.ljones.Asusd` in `asusd/src/lib.rs`. `ctrl_platform.rs::create_tasks` can restore the base threshold on shutdown and calls `restore_charge_limit` on disconnect even outside an automatic workload selection. This is **asusd**, not the separate `asus-shutdown` deferred graphics helper. The NixOS service conflict alone cannot detect a daemon running under another unit.
+
+With UPower reporting `no_control` in `nix/test-upower.nix`, the original packaged `tufctl battery set 80` succeeded while an independently named guest fixture held that ASUS bus name. `upower.rs::inspect` now asks the system bus for name ownership on the existing connection without calling or activating ASUS software. The battery report keeps the UPower assessment separate. A known competitor takes precedence over incomplete evidence. Failed inspection without a known competitor means unknown, never permission. `conservation.rs::guard` independently uses this check under the transaction lock on set, save, full charge and restoration. No changes to hardware permissions or automatic restore eligibility.
+
+The guest requires a shared, non-writable result, unchanged 100% and no journal, then tests normal operation after **the fixture** releases the name. `asusd_ownership_defers_charge_restore_without_losing_unplug` checks interruption of an existing one-time override: the unplug reason survives contention and reconnect; same-boot restoration to 80% only proceeds once ownership is clear. These checks do not exclude a later owner or a writer that does not register the name. No physical acceptance or asusd retirement.
+
 ## Physical UPower handoff — 2026-12-19
 
 **Passed on conventional AC during the same boot.** Verified backups and previewed activation, then temporarily activated the `tuf-managed` specialisation built with the `7e5e8ba` guard and `22b9a80` isolation rule. The CLI and daemon were from the same package. No bootloader or default generation change. ASUS management, LACT and legacy restore remained masked; TLP and the old socket were absent.

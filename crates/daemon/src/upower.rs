@@ -1,7 +1,7 @@
 use serde::Serialize;
 use std::{collections::HashMap, time::Duration};
 use zbus::{
-    blocking::{connection::Builder, fdo::DBusProxy},
+    blocking::{Connection, connection::Builder, fdo::DBusProxy},
     zvariant::OwnedValue,
 };
 
@@ -65,13 +65,30 @@ fn properties(name: &str, values: &HashMap<String, OwnedValue>) -> Option<Policy
     )
 }
 
-fn query(name: &str) -> Option<Policy> {
-    let connection = Builder::system()
-        .ok()?
-        .method_timeout(Duration::from_secs(1))
-        .build()
-        .ok()?;
-    let bus = DBusProxy::new(&connection).ok()?;
+#[derive(Clone, Copy)]
+pub(super) struct Writers {
+    pub upower: Policy,
+    pub asusd: Option<bool>,
+}
+
+impl Writers {
+    pub(super) fn blocker(self) -> Option<&'static str> {
+        if self.asusd == Some(true) {
+            return Some("xyz.ljones.Asusd owns its bus name and can restore charge limits");
+        }
+        self.upower.blocker().or_else(|| {
+            self.asusd
+                .is_none()
+                .then_some("Cannot verify ASUS charge ownership")
+        })
+    }
+
+    pub(super) fn shared(self) -> bool {
+        self.asusd == Some(true) || matches!(self.upower, Policy::Competing { .. })
+    }
+}
+
+fn query(connection: &Connection, bus: &DBusProxy<'_>, name: &str) -> Option<Policy> {
     let service = zbus::names::BusName::try_from(SERVICE).ok()?;
     if !bus.name_has_owner(service.clone()).ok()? {
         if std::env::var_os("TUF_UPOWER_EXPECTED").is_some()
@@ -106,8 +123,24 @@ fn query(name: &str) -> Option<Policy> {
     properties(name, &reply.body().deserialize().ok()?)
 }
 
-pub(super) fn policy(name: &str) -> Policy {
-    query(name).unwrap_or(Policy::Unavailable)
+fn inspect(name: &str) -> Option<Writers> {
+    let connection = Builder::system()
+        .ok()?
+        .method_timeout(Duration::from_secs(1))
+        .build()
+        .ok()?;
+    let bus = DBusProxy::new(&connection).ok()?;
+    let upower = query(&connection, &bus, name).unwrap_or(Policy::Unavailable);
+    let service = zbus::names::BusName::try_from("xyz.ljones.Asusd").ok()?;
+    let asusd = bus.name_has_owner(service).ok();
+    Some(Writers { upower, asusd })
+}
+
+pub(super) fn policy(name: &str) -> Writers {
+    inspect(name).unwrap_or(Writers {
+        upower: Policy::Unavailable,
+        asusd: None,
+    })
 }
 
 #[cfg(test)]

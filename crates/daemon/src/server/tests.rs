@@ -13,6 +13,13 @@ use std::{
 };
 use tuf_protocol::{Message, Request};
 
+fn without_asusd(upower: crate::upower::Policy) -> crate::upower::Writers {
+    crate::upower::Writers {
+        upower,
+        asusd: Some(false),
+    }
+}
+
 struct Fixture(PathBuf);
 impl Fixture {
     fn new(id: &str) -> Result<Self> {
@@ -57,7 +64,7 @@ impl Fixture {
             benchmark: self.0.join("benchmark"),
             units: self.0.join("units"),
             now: || 100,
-            policy: |_| crate::upower::Policy::Absent,
+            policy: |_| without_asusd(crate::upower::Policy::Absent),
             check_writers: || Ok(()),
             sys: self.0.join("sys"),
             cpuinfo: self.0.join("cpuinfo"),
@@ -229,9 +236,11 @@ fn upower_conflict_blocks_writes_and_undo_without_losing_journal() -> Result<()>
     use crate::upower::Policy;
     let f = Fixture::new("upower")?;
     let mut paths = f.paths();
-    paths.policy = |_| Policy::Competing {
-        enabled: true,
-        end_percent: Some(80),
+    paths.policy = |_| {
+        without_asusd(Policy::Competing {
+            enabled: true,
+            end_percent: Some(80),
+        })
     };
     let owner = Controller::new(paths, "managed");
     let snapshot = owner.handle(&Request::BatteryStatus)?;
@@ -252,15 +261,17 @@ fn upower_conflict_blocks_writes_and_undo_without_losing_journal() -> Result<()>
     assert!(owner.handle(&Request::Charge { percent: 60 }).is_err());
     assert!(!f.paths().journal.exists());
     let mut paths = f.paths();
-    paths.policy = |_| Policy::NoControl {
-        saved_enabled: true,
+    paths.policy = |_| {
+        without_asusd(Policy::NoControl {
+            saved_enabled: true,
+        })
     };
     let isolated = Controller::new(paths, "managed");
     isolated.handle(&Request::Charge { percent: 80 })?;
     let journal = fs::read(f.paths().journal)?;
     assert!(owner.handle(&Request::RestoreCharge).is_err());
     let mut paths = f.paths();
-    paths.policy = |_| Policy::Unavailable;
+    paths.policy = |_| without_asusd(Policy::Unavailable);
     let unknown = Controller::new(paths, "managed");
     assert_eq!(unknown.handle(&Request::BatteryStatus)?["owner"], "unknown");
     assert!(unknown.handle(&Request::Charge { percent: 70 }).is_err());
@@ -359,12 +370,51 @@ fn expiry_never_replays_another_boot_or_replacement_device() -> Result<()> {
     Ok(())
 }
 #[test]
+fn asusd_ownership_defers_charge_restore_without_losing_unplug() -> Result<()> {
+    use crate::upower::{Policy, Writers};
+    let f = Fixture::new("asusd-unplug")?;
+    full_session(&f)?;
+    let port = f.paths().sys.join("class/power_supply/ACAD/online");
+    let mut paths = f.paths();
+    paths.policy = |_| Writers {
+        upower: Policy::Absent,
+        asusd: Some(true),
+    };
+    let shared = Controller::new(paths, "managed");
+    fs::write(&port, "0")?;
+    assert!(shared.sample().is_err());
+    let state = shared.handle(&Request::BatteryStatus)?;
+    assert_eq!(state["owner"], "shared");
+    assert_eq!(state["full_once"]["end"], "unplugged");
+    assert!(shared.handle(&Request::CancelFull).is_err());
+    fs::write(port, "1")?;
+    let mut paths = f.paths();
+    paths.policy = |_| Writers {
+        upower: Policy::Absent,
+        asusd: None,
+    };
+    let unknown = Controller::new(paths, "managed");
+    assert!(unknown.sample().is_err());
+    assert_eq!(unknown.handle(&Request::BatteryStatus)?["owner"], "unknown");
+    assert!(unknown.handle(&Request::RestoreCharge).is_err());
+    assert_eq!(fs::read_to_string(f.threshold())?.trim(), "100");
+    let clear = Controller::new(f.paths(), "managed");
+    clear.sample()?;
+    assert_eq!(fs::read_to_string(f.threshold())?.trim(), "80");
+    assert_eq!(
+        clear.handle(&Request::BatteryStatus)?["journal"]["full"]["end"],
+        "unplugged"
+    );
+    Ok(())
+}
+
+#[test]
 fn unplug_is_latched_across_upower_conflict_and_reconnect() -> Result<()> {
     let f = Fixture::new("unplug")?;
     full_session(&f)?;
     let port = f.paths().sys.join("class/power_supply/ACAD/online");
     let mut p = f.paths();
-    p.policy = |_| crate::upower::Policy::Unavailable;
+    p.policy = |_| without_asusd(crate::upower::Policy::Unavailable);
     let c = Controller::new(p, "managed");
     fs::write(&port, "0")?;
     assert!(c.sample().is_err());
