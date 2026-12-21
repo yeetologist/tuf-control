@@ -16,12 +16,36 @@ supergfxctl.overrideAttrs (old: {
       /^    pub fn new()/,/^    }$/c\    pub fn new() -> Result<Self, GfxError> {\n        let devices = Device::find()?;\n        Ok(Self { vendor: GfxVendor::Nvidia, dgpu_index: 0, devices })\n    }
     ' src/pci_device.rs
     echo 'mod fa507ui;' >>src/pci_device.rs
-    substituteInPlace src/daemon.rs \
-      --replace-fail 'let config = GfxConfig::load(CONFIG_PATH.into());' 'supergfxctl::pci_device::Device::find()?;
-    let config = GfxConfig::load(CONFIG_PATH.into());' \
-      --replace-fail 'error!("Gfx control: {}", err);' 'return Err(err);'
+    echo 'de7754444f96e02832f2e9c867b37d70ace52c95764e94dffe0aafb2ba585b7d  src/daemon.rs' | sha256sum -c -
+    echo '2d76a6ecbcd08bb6c7f8494e26f8c7b57db5c6c465fd909ea0ac7e4b63642152  src/zbus_iface.rs' | sha256sum -c -
+    cp ${./staging.rs} src/staging.rs
+    echo 'pub mod staging;' >>src/lib.rs
+    sed -i '
+      s/{lock::Mutex, StreamExt}/lock::Mutex/
+      s/{error, info, trace}/{info, trace}/
+      /use logind_zbus/d
+      s/{object_server::SignalEmitter, zvariant::ObjectPath}/object_server::SignalEmitter/
+      /config::GfxConfig,/d
+      s/DiscreetGpu, GfxMode, GfxPower, HotplugType/DiscreetGpu, GfxPower/
+      /special_asus::/d
+      s/CONFIG_PATH, //
+      /async fn start_logind_tasks/,$d
+      /async fn start_daemon()/,/^}$/d
+    ' src/daemon.rs
+    cat ${./start.rs} >>src/daemon.rs
+    sed -i '
+      /async fn mode(/,/^    }$/c\    async fn mode(&self) -> zbus::fdo::Result<GfxMode> { crate::staging::reported(&*self.config.lock().await) }
+      /async fn supported(/,/^    }$/c\    async fn supported(&self) -> zbus::fdo::Result<Vec<GfxMode>> { Ok(self.get_supported_modes().await.into_iter().filter(|m| matches!(m, GfxMode::Hybrid | GfxMode::AsusMuxDgpu)).collect()) }
+      /async fn set_mode(/,/^    }$/ {
+        /mode: GfxMode,/i\        #[zbus(header)] header: zbus::message::Header<\x27_>,
+        s/self.set_gfx_mode(mode)/crate::staging::stage(self, ctxt.connection(), header, mode)/
+        /Self::notify_gfx(&ctxt, &mode)/,/unwrap_or_else/d
+      }
+      /async fn set_config(/,/^    }$/c\    async fn set_config(&mut self, _config: GfxConfigDbus) -> zbus::fdo::Result<()> { Err(zbus::fdo::Error::AccessDenied("Configuration locked".into())) }
+    ' src/zbus_iface.rs
   '';
-  postInstall = old.postInstall + ''
+  postInstall = ''
+    install -Dm444 -t $out/share/dbus-1/system.d/ data/org.supergfxctl.Daemon.conf
     mkdir -p $out/share/doc/supergfxctl
     cp -r LICENSE Cargo.toml Cargo.lock src $out/share/doc/supergfxctl/
     test -x $out/bin/supergfx-identify
