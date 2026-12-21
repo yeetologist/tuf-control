@@ -54,6 +54,7 @@
       test-accessories = import ./nix/test-accessories.nix { inherit pkgs; package = app; };
       test-upower = import ./nix/test-upower.nix { inherit pkgs; package = app; };
       test-pci-return = import ./nix/test-pci-return.nix { inherit pkgs; };
+      test-guarded-pci = import ./nix/test-guarded-pci.nix { inherit pkgs; };
       test-recovery = import ./nix/test-recovery.nix { inherit pkgs; };
     };
     devShells.${system}.default = import ./shell.nix { inherit pkgs; };

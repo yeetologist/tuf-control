@@ -12,3 +12,11 @@ rustix = { version = "1.1", features = ["process"] }
 
 [lints]
 workspace = true
+
+[features]
+guest-pci = ["tuf-hardware/guest-pci"]
+
+[[bin]]
+name = "tuf-pci-guest"
+path = "src/pci_guest.rs"
+required-features = ["guest-pci"]

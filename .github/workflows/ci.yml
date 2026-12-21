@@ -30,6 +30,8 @@ jobs:
       - run: nix develop -c cargo fmt --all -- --check
       - run: nix develop -c rustfmt --edition 2021 --check nix/supergfxctl/*.rs
       - run: nix develop -c cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: nix develop -c cargo clippy --locked -p tuf-hardware -p tuf-recover --features guest-pci --all-targets -- -D warnings
+      - run: nix develop -c cargo test --locked -p tuf-hardware -p tuf-recover --features guest-pci
       - run: nix develop -c cargo test --locked --workspace
       - run: nix develop -c cargo build --release --locked --workspace
 
@@ -58,7 +60,7 @@ jobs:
       - name: Run controller and graphics VM tests
         run: >-
           nix build --no-link -L --print-out-paths --max-jobs 2
-          .#test-controller .#test-supergfx .#test-supergfx-return .#test-supergfx-verify .#test-supergfx-verify-hybrid .#test-legacy-order .#test-upower .#test-recovery .#test-pci-return .#test-cooling
+          .#test-controller .#test-supergfx .#test-supergfx-return .#test-supergfx-verify .#test-supergfx-verify-hybrid .#test-legacy-order .#test-upower .#test-recovery .#test-pci-return .#test-guarded-pci .#test-cooling
           .#test-cpu .#test-session .#test-accessories .#test-graphics
           .#test-lact-audit .#test-powerd .#test-powerd-replacement
           .#test-powerd-handoff .#test-gui-handoff .#test-partial-boot .#test-render .#test-render-handoff

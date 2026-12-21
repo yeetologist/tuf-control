@@ -10,3 +10,6 @@ nvml-wrapper = { version = "0.13", optional = true }
 
 [lints]
 workspace = true
+
+[features]
+guest-pci = []

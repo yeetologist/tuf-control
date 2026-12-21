@@ -147,4 +147,6 @@ pub mod cooling;
 pub mod cpu;
 pub mod discovery;
 pub mod graphics;
+#[cfg(feature = "guest-pci")]
+pub mod guest_pci;
 pub mod recovery;
