@@ -1,4 +1,5 @@
 mod endpoint;
+mod journal;
 mod profiles;
 use endpoint::Endpoint;
 use profiles::Metadata;
@@ -280,7 +281,7 @@ impl Session {
         sys: &Path,
         address: &str,
         services: &Value,
-        audit: Option<&Path>,
+        audit: Option<(&Path, &Path)>,
         mut recheck: impl FnMut() -> Result<()>,
     ) -> Result<Value> {
         let identity = lact_identity(sys)?;
@@ -308,8 +309,9 @@ impl Session {
         let clocks = ask(socket, &read_clocks)?;
         let mut result = compare(&before, &clocks)?;
         let table = &clocks["table"]["value"];
-        result["evidence"] = json!(evidence(&before, table, &self.profiles, services));
-        if let Some(path) = audit {
+        let ev = evidence(&before, table, &self.profiles, services);
+        result["evidence"] = json!(&ev);
+        if let Some((path, state_dir)) = audit {
             stable(socket)?;
             if !self.endpoint.private {
                 return Err(Error::other("private LACT session required"));
@@ -325,8 +327,12 @@ impl Session {
             if ask(socket, &read_clocks)?["table"] != clocks["table"] {
                 return Err(Error::other("LACT clocks changed during audit"));
             }
+            let boot = journal::current_boot_id(Path::new("/proc/sys/kernel/random/boot_id"));
+            let unresolved =
+                journal::JournalStore::new(state_dir.to_path_buf()).has_unresolved(&boot);
             result["audit"] = tuf_core::vf::audit::coverage(&before, table, &data["settings"]);
             result["audit"]["private_transport"] = json!(true);
+            result["audit"]["write_readiness"] = journal::write_readiness(&ev, unresolved);
         }
         if ask(socket, &config)? != before {
             return Err(Error::other(

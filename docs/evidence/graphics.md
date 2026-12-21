@@ -1362,3 +1362,11 @@ Implemented the offline core state machine in `tuf_core::vf::session` (`crates/c
 - **Verify the outcome:** `TuningSession::verify_restoration` checks config presence, config contents, and per-domain independent `Readback` (`ZeroAmbiguous`, `Cached`, `Missing`, and mismatched values all fail restoration and keep the session `Unresolved`).
 
 Verified offline with `cargo clippy --locked --workspace --all-targets -- -D warnings`, `cargo test --locked --workspace`, and `python3 .github/check-source.py`. No live LACT write endpoint is enabled yet.
+
+### Durable V/F session journal and write-readiness guard
+
+Wired `crates/daemon/src/controller/lact/journal.rs` into private LACT audits (`Session::curve`) and shared CLI/GPUI `audit_rows` (`crates/protocol/src/graphics.rs`):
+
+- `JournalStore` reads `/var/lib/tuf-control-central/vf-tuning-session.json` (bounded non-symlink regular file, fail-closed on corrupt/unreadable journals) and evaluates `TuningSession::on_restart` against `/proc/sys/kernel/random/boot_id`.
+- `write_readiness` reports `eligible: false`, `unresolved_session`, and explicit blockers (unresolved V/F session, LACT auto-switch, profile hooks, competing GPU services, unrecoverable/untracked GPU settings, missing P0 bounds, and LACT 0.10.1 lacking an exclusive write lease and scoped confirmation).
+- Verified offline with unit tests (atomic save/load, restart blocking, corrupt fail-closed, terminal-only archive), `nix flake check`, and the packaged `test-lact-audit` VM (confirming clean readiness and fail-closed `unresolved_session: true` detection when a corrupt/unresolved journal is present). No live V/F write endpoint is enabled.

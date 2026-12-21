@@ -206,6 +206,9 @@ fn audit_rows(v: &Value) -> Vec<String> {
         "No independent V/F, clock-lock, voltage-boost or full fan readback · Writes blocked"
             .to_owned(),
     ];
+    if audit["write_readiness"]["unresolved_session"] == true {
+        rows.push("V/F tuning session · Unresolved session requires review".to_owned());
+    }
     for (key, domain) in [
         ("graphics_offsets", "Graphics"),
         ("memory_offsets", "Memory"),

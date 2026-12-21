@@ -291,11 +291,16 @@ in {
     assert 'GPU changed during NVML read' in machine.fail(op('probe')+' 2>&1')
     machine.succeed('rm /run/fixture/changed-subsystem; flock -n /run/tuf-control.lock true')
     assert 'GPU_IDLE' in run('probe')['nvml']['throttle_reasons']
-    assert not run('audit')['vf_curve']['audit']['writable']
+    clean_audit=run('audit')['vf_curve']['audit']
+    assert not clean_audit['writable'] and clean_audit['write_readiness']['eligible'] is False and clean_audit['write_readiness']['unresolved_session'] is False,clean_audit
+    machine.succeed('umask 077; echo "{corrupt" >/var/lib/tuf-control-central/vf-tuning-session.json')
+    blocked_audit=run('audit')['vf_curve']['audit']
+    assert blocked_audit['write_readiness']['unresolved_session'] is True and 'unresolved V/F tuning session requires review' in blocked_audit['write_readiness']['blockers'],blocked_audit
+    machine.succeed('rm /var/lib/tuf-control-central/vf-tuning-session.json')
     machine.succeed('systemctl stop lactd')
     assert not run()['can_audit']
     machine.fail(op('audit'))
     machine.fail('systemctl is-active lactd')
-    assert accepted()==23
+    assert accepted()==24
   '';
 }

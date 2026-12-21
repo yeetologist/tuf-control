@@ -371,12 +371,16 @@ impl Controller {
             let c = bus.ok_or_else(|| Error::other("missing system bus"))?;
             let session = session.ok_or_else(|| Error::other("missing LACT session"))?;
             let helper = if audit {
-                Some(
+                Some((
                     self.paths
                         .nvml
                         .as_deref()
                         .ok_or_else(|| Error::other("NVML disabled"))?,
-                )
+                    self.paths
+                        .journal
+                        .parent()
+                        .ok_or_else(|| Error::other("missing controller state dir"))?,
+                ))
             } else {
                 None
             };
