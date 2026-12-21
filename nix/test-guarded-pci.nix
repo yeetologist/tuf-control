@@ -93,7 +93,7 @@ in pkgs.testers.runNixOSTest {
     assert sound(peer)==original_peer
     token=issue(mixed)
     mixed.succeed(action+' capture')
-    assert read(mixed,baseline)+' rescan-pair'==token
+    assert read(mixed,baseline)==token
     assert read(mixed,neighbor+'/vendor')=='0x1b36' and read(mixed,neighbor+'/device')=='0x0005'
     detach(mixed)
     mixed.succeed(f'echo 1 >{first}/remove; test ! -e {first}')
@@ -111,15 +111,27 @@ in pkgs.testers.runNixOSTest {
     mixed.fail(action)
     assert read(mixed,journal)==token
     mixed.succeed(f'mv {journal} {journal}.reviewed; mv {claimed} {claimed}.reviewed; mv {baseline} {baseline}.reviewed')
+    mixed.succeed(f'mv {claimed}.reviewed {claimed}.missing')
+    mixed.fail(action+' capture')
+    mixed.succeed(f'test ! -e {baseline}; mv {claimed}.missing {claimed}.reviewed; cp -p {journal}.reviewed {journal}.saved; echo corrupt >{journal}.reviewed')
+    mixed.fail(action+' capture')
+    mixed.succeed(f'test ! -e {baseline}; mv {journal}.saved {journal}.reviewed')
     second_card=sound(second)
-    fresh=issue(mixed)
-    assert fresh.split()[0]==token.split()[0] and fresh!=token
+    same_leg=issue(mixed)
+    assert same_leg.split()[0]==token.split()[0] and same_leg!=token
+    fresh=same_leg.removesuffix('rescan-pair')+'rescan-after-enable'
     mixed.succeed(action+' capture')
-    assert read(mixed,baseline)+' rescan-pair'==fresh
+    assert read(mixed,baseline)==fresh
     mixed.succeed(f'echo 1 >{second}/remove; test ! -e {second} && test -d {first}')
     assert sound(peer)==original_peer
     mixed.succeed(f'echo 1 >{first}/remove; test ! -e {first}')
     arm(mixed,token)
+    rejected(mixed)
+    mixed.succeed(f'test ! -e {first}')
+    arm(mixed,same_leg)
+    mixed.succeed(f'for f in {journal} {claimed} {baseline}; do mv "$f.reviewed" "$f.hidden"; done')
+    rejected(mixed)
+    mixed.succeed(f'for f in {journal} {claimed} {baseline}; do mv "$f.hidden" "$f.reviewed"; done')
     rejected(mixed)
     mixed.succeed(f'test ! -e {first}')
     arm(mixed,fresh)
@@ -159,7 +171,7 @@ in pkgs.testers.runNixOSTest {
     isolated.succeed(f'echo 0000:01:01.1 >{driver}/bind')
     assert link(first)==link(second)==driver
     isolated.succeed(action+' capture')
-    assert read(isolated,baseline)+' rescan-pair'==token
+    assert read(isolated,baseline)==token
     isolated.fail(action+' capture')
     arm(isolated,token)
     isolated.fail(action)

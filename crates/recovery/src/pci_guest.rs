@@ -35,7 +35,8 @@ fn read_private(path: &Path) -> Result<(fs::Metadata, String)> {
     let meta = file.metadata()?;
     require(meta.ino() == before.ino() && meta.dev() == before.dev())?;
     let mut contents = String::new();
-    file.take(256).read_to_string(&mut contents)?;
+    file.take(257).read_to_string(&mut contents)?;
+    require(contents.len() <= 256)?;
     Ok((meta, contents))
 }
 
@@ -51,6 +52,46 @@ fn claim(session: &Path, expected: &str) -> Result<()> {
     require(
         attempted.symlink_metadata()?.nlink() == 1 && fs::read_to_string(attempted)? == expected,
     )
+}
+
+fn trial_leg(
+    session: &Path,
+    state: &Path,
+    fixture: GuestPair,
+    boot: &str,
+    binding: &str,
+) -> Result<&'static str> {
+    if fixture != GuestPair::MixedHda {
+        return Ok("rescan-pair");
+    }
+    let baseline = session.join("baseline.reviewed");
+    let claim = session.join("claimed.reviewed");
+    let record = state.join("unresolved.reviewed");
+    if [&baseline, &claim, &record].iter().all(|path| {
+        path.symlink_metadata()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    }) {
+        return Ok("rescan-pair");
+    }
+    let (_, saved) = read_private(&baseline)?;
+    let (bus, _) = binding
+        .split_once(' ')
+        .ok_or_else(|| Error::other("missing PCI baseline"))?;
+    let ids = saved
+        .strip_prefix(&format!("{boot} {bus} "))
+        .and_then(|s| s.strip_suffix(" rescan-pair\n"))
+        .ok_or_else(|| Error::other("wrong reviewed boot or bus"))?;
+    let (a, b) = ids
+        .split_once(' ')
+        .ok_or_else(|| Error::other("missing reviewed identities"))?;
+    require(
+        [a, b]
+            .iter()
+            .all(|id| id.parse::<u64>().is_ok_and(|value| value > 0)),
+    )?;
+    let expected = format!("{boot} {bus} {ids} rescan-pair\n");
+    require(read_private(&claim)?.1 == expected && read_private(&record)?.1 == expected)?;
+    Ok("rescan-after-enable")
 }
 
 fn main() -> Result<()> {
@@ -77,31 +118,36 @@ fn main() -> Result<()> {
     let journal = state.join("unresolved");
     require(!journal.try_exists()?)?;
     let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
+    let boot = boot.trim();
     let baseline = session.join("baseline");
     if capture {
         let binding = GuestScan::baseline(fixture)?;
+        let leg = trial_leg(session, state, fixture, boot, &binding)?;
         let mut file = File::options()
             .write(true)
             .create_new(true)
             .mode(0o600)
             .open(baseline)?;
-        writeln!(file, "{} {binding}", boot.trim())?;
+        writeln!(file, "{boot} {binding} {leg}")?;
         return Ok(());
     }
     let (_, saved) = read_private(&baseline)?;
     let binding = saved
-        .strip_prefix(&format!("{} ", boot.trim()))
+        .strip_prefix(&format!("{boot} "))
         .and_then(|s| s.strip_suffix('\n'))
         .ok_or_else(|| Error::other("wrong guest boot"))?;
+    let (binding, leg) = binding
+        .rsplit_once(' ')
+        .ok_or_else(|| Error::other("missing trial leg"))?;
+    require(leg == trial_leg(session, state, fixture, boot, binding)?)?;
     let action = GuestScan::prepare(fixture, binding)?;
-    let expected = format!("{} rescan-pair\n", saved.trim_end());
-    claim(session, &expected)?;
+    claim(session, &saved)?;
     let mut record = File::options()
         .write(true)
         .create_new(true)
         .mode(0o600)
         .open(journal)?;
-    record.write_all(expected.as_bytes())?;
+    record.write_all(saved.as_bytes())?;
     record.sync_all()?;
     File::open(state)?.sync_all()?;
     action.execute()?;
