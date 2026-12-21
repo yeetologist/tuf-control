@@ -1,0 +1,43 @@
+''
+  def isolated():
+      machine.wait_for_unit('multi-user.target',timeout=45)
+      check_boot()
+      machine.fail('systemctl is-active graphical.target')
+      machine.fail('systemctl is-active fixture-return')
+      machine.fail('command -v tuf-controld')
+      machine.succeed('test ! -e /run/tuf-control.sock && test ! -e /run/tuf-control/control.sock')
+      for unit in ['supergfxd.service','nvidia-powerd.service','tuf-controld.service','tuf-controld.socket','tuf-clean-shutdown.service']:
+          assert machine.succeed('systemctl show -p LoadState --value '+unit).strip()=='masked',unit
+          machine.fail('systemctl start '+unit)
+      unchanged()
+  def inspect(optimus,adapter):
+      sample=json.loads(machine.succeed('unshare -m --propagation private sh -ec "mount --bind /run/gfx/sys /sys; mount --bind /run/gfx/cpuinfo /proc/cpuinfo; exec runuser -u operator -- tuf-recover inspect"'))
+      assert sample['recovery_boot'] and sample['supported'],sample
+      assert sample['asus_graphics']==dict(mux_optimus=optimus,dgpu_disabled=False),sample
+      routes=[gpu['address'] for gpu in sample['graphics']['devices'] for port in gpu['edp'] or [] if port['enabled'] and port['status']=='connected']
+      assert routes==[adapter],routes
+  isolated()
+  boot=read(boot_id)
+  inspect(True,'0000:66:00.0')
+  machine.succeed('systemctl start fixture-return')
+  arm('AsusMuxDgpu')
+  machine.succeed('rm '+permit)
+  machine.fail(call()+'SetMode u 5')
+  machine.succeed('test ! -e /run/tuf-mux/attempted')
+  inspect(True,'0000:66:00.0')
+  arm('AsusMuxDgpu')
+  assert machine.succeed(call()+'SetMode u 5').strip()=='u 1'
+  assert machine.succeed(call()+'PendingMode').strip()=='u 5'
+  assert read(mirror)==read(mux)=='0'
+  inspect(False,'0000:66:00.0')
+  machine.succeed('systemctl stop fixture-return')
+  machine.fail('systemctl start fixture-return')
+  unchanged()
+  machine.succeed('cp '+mux+' /var/lib/fake-mux')
+  machine.reboot()
+  isolated()
+  assert read(boot_id)!=boot
+  inspect(False,'0000:01:00.0')
+  machine.fail('systemctl is-active fixture-return')
+  unchanged()
+''

@@ -1,4 +1,4 @@
-{ pkgs, package, backend }:
+{ pkgs, package, backend, console ? false }:
 let
   masks = [ "asusd.service" "asus-shutdown.service" "lactd.service" "tuf-initialize.service" "tuf-restore.service" "tuf-power.timer" ];
   fake = pkgs.runCommand "supergfx-test-commands" {} ''
@@ -10,15 +10,16 @@ let
     done
   '';
 in pkgs.testers.runNixOSTest {
-  name = "tuf-supergfx";
+  name = if console then "tuf-supergfx-return" else "tuf-supergfx";
   nodes.machine = { ... }: {
     boot.kernelParams = map (unit: "systemd.mask=${unit}") masks;
     imports = [ ./module.nix ];
-    services.tuf-control = { enable = true; mode = "observe"; users = [ "operator" ]; inherit package; };
+    services.tuf-control = { enable = true; mode = if console then "recovery" else "observe"; users = [ "operator" ]; inherit package; };
     users.users.operator.isNormalUser = true;
     services.dbus.packages = [ backend ];
-    environment.systemPackages = [ backend ];
+    environment.systemPackages = [ backend pkgs.util-linux ];
     systemd.services.fixture = {
+      wantedBy = pkgs.lib.optional console "multi-user.target";
       serviceConfig = { Type = "oneshot"; RemainAfterExit = true; };
       script = ''
         set -eu
@@ -30,7 +31,7 @@ in pkgs.testers.runNixOSTest {
         echo FA507UI >class/dmi/id/board_name
         echo 'ASUSTeK COMPUTER INC.' >class/dmi/id/sys_vendor
         echo FA507UI >class/dmi/id/product_name
-        if ! test -f /var/lib/fake-mux; then echo 0 >/var/lib/fake-mux; fi
+        if ! test -f /var/lib/fake-mux; then echo ${if console then "1" else "0"} >/var/lib/fake-mux; fi
         cp /var/lib/fake-mux devices/platform/asus-nb-wmi/gpu_mux_mode
         echo 0 >devices/platform/asus-nb-wmi/dgpu_disable
         for attr in gpu_mux_mode dgpu_disable; do
@@ -69,12 +70,12 @@ in pkgs.testers.runNixOSTest {
         echo '{"mode":"'"$mode"'","vfio_enable":false,"vfio_save":false,"always_reboot":false,"no_logind":false,"logout_timeout_s":180,"hotplug_type":"None"}' >/run/gfx/config
       '';
     };
-    systemd.services.tuf-controld = {
+    systemd.services.tuf-controld = pkgs.lib.mkIf (!console) {
       after = [ "fixture.service" ];
       requires = [ "fixture.service" ];
       serviceConfig.BindReadOnlyPaths = [ "/run/gfx/sys:/sys" "/run/gfx/cpuinfo:/proc/cpuinfo" ];
     };
-    systemd.services.supergfxd = {
+    systemd.services.${if console then "fixture-return" else "supergfxd"} = {
       after = [ "fixture.service" ];
       requires = [ "fixture.service" ];
       unitConfig.StartLimitIntervalSec = 0;
@@ -96,8 +97,6 @@ in pkgs.testers.runNixOSTest {
   testScript = ''
     import json
     machine.start(allow_reboot=True)
-    machine.wait_for_unit('tuf-controld.service')
-    status="su -s /bin/sh operator -c 'tufctl gpu status --json'"
     pci='/run/gfx/sys/bus/pci/devices/'
     wmi='/run/gfx/sys/devices/platform/asus-nb-wmi/'
     nv=pci+'0000:01:00.0/'
@@ -118,6 +117,20 @@ in pkgs.testers.runNixOSTest {
         assert read('/run/gfx/commands')==""
         assert read(nv+'power/control')==read(audio+'power/control')==read(amd+'power/control')=='on'
         assert read('/run/gfx/sys/bus/pci/rescan')=='untouched' and read(wmi+'dgpu_disable')=='0'
+    def owner():
+        value=machine.succeed('busctl call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus GetNameOwner s org.supergfxctl.Daemon')
+        return value.split('"')[1]
+    boot_id='/proc/sys/kernel/random/boot_id'
+    permit='/run/tuf-mux/permit'
+    mux=wmi+'gpu_mux_mode'
+    mirror='/run/gfx/sys/class/firmware-attributes/asus-armoury/attributes/gpu_mux_mode/current_value'
+    def arm(mode):
+        machine.succeed(f'echo "{read(boot_id)} {owner()} {mode}" >{permit}')
+    def call():
+        return 'busctl call '+owner()+' /org/supergfxctl/Gfx org.supergfxctl.Daemon '
+  '' + (if console then import ./test-supergfx-return.nix else ''
+    machine.wait_for_unit('tuf-controld.service')
+    status="su -s /bin/sh operator -c 'tufctl gpu status --json'"
     def start(mode):
         machine.succeed('systemctl start supergfxd')
         machine.wait_until_succeeds('test "$(supergfxctl --vendor)" = Nvidia',timeout=10)
@@ -131,17 +144,6 @@ in pkgs.testers.runNixOSTest {
         unchanged()
         routes=[(a['address'],p['connector']) for a in sample['devices'] for p in a['edp'] or [] if p['enabled']]
         assert routes==([('0000:01:00.0','card1-eDP-1')] if mode=='AsusMuxDgpu' else [('0000:66:00.0','card1-eDP-1')]),routes
-    def owner():
-        value=machine.succeed('busctl call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus GetNameOwner s org.supergfxctl.Daemon')
-        return value.split('"')[1]
-    boot_id='/proc/sys/kernel/random/boot_id'
-    permit='/run/tuf-mux/permit'
-    mux=wmi+'gpu_mux_mode'
-    mirror='/run/gfx/sys/class/firmware-attributes/asus-armoury/attributes/gpu_mux_mode/current_value'
-    def arm(mode):
-        machine.succeed(f'echo "{read(boot_id)} {owner()} {mode}" >{permit}')
-    def call():
-        return 'busctl call '+owner()+' /org/supergfxctl/Gfx org.supergfxctl.Daemon '
     def stage(mode,flag):
         boot=read(boot_id)
         source='AsusMuxDgpu' if flag else 'Hybrid'
@@ -216,5 +218,5 @@ in pkgs.testers.runNixOSTest {
     machine.fail(call()+'SetMode u 0')
     machine.fail('systemctl restart supergfxd')
     unchanged()
-  '';
+  '');
 }

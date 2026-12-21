@@ -26,6 +26,7 @@
     packages.${system} = {
       tuf-recover = recovery;
       supergfxctl-fa507ui = backend;
+      test-supergfx-return = import ./nix/test-supergfx.nix { inherit pkgs backend; package = app; console = true; };
       test-supergfx = import ./nix/test-supergfx.nix { inherit pkgs backend; package = app; };
       tuf-session = app;
       default = app; tuf-control = app; tufctl = app; tuf-controld = app;

@@ -577,6 +577,12 @@ The console recovery boot intentionally has no central socket, graphical session
 
 On generation 66 (not the recovery boot), the unprivileged release executable reported both flags false and connected, enabled eDP-1 and DP-1 on `0000:01:00.0`. Both Armoury values were 0; both GPUs were active before and after. No daemon request, driver probe or host change.
 
+### Console-only Dedicated return rehearsal
+
+`test-supergfx-return` boots the recovery module on simulated Hybrid hardware with no graphical target, controller or stock graphics services. The test adds the modified backend under a **guest-only** unit, not to the installed recovery image. It has no automatic start. A normal-user `tuf-recover inspect` sees Optimus and AMD eDP before the request. Removing the permit before `SetMode` blocks the request without creating an attempt marker. This verifies withdrawal **before submission**, not cancellation of an in-flight switch.
+
+With a new permit for Dedicated, the owner-addressed request returns `Reboot`. Before reboot the firmware bit changes but the panel still appears on AMD. Stopping the daemon and trying to restart it cannot replay the request. After guest reboot, the synthetic panel appears on NVIDIA without launching either backend. All six early masks, the stock daemon, NVIDIA power service, legacy listener, shutdown hook and central controller were checked on both boots. The fixture, not firmware, supplies the simulated card and connector changes. `tuf-recover safe` was not used for the return. No live service handoff, console visibility, physical cancellation, or hardware return is established.
+
 ### MUX actions before reboot
 
 `Reboot` is the user action reported for a MUX transition, not a promise that supergfxd defers changes until reboot. In supergfxctl 5.2.7 `controller.rs::set_gfx_mode` stages work asynchronously. `actions.rs::action_list_for_switch` includes no `WaitLogout` for either direction. On the NVIDIA paths, `StagedAction::perform`, `config.rs::{check_vulkan_icd,create_modprobe_conf}` and `lib.rs::toggle_nvidia_powerd` show these differences:
