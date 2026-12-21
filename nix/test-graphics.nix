@@ -393,6 +393,8 @@ in pkgs.testers.runNixOSTest {
     assert s['devices'][0]['edp'] is None and s['last_transition']['progress']=='cleared_without_target',s
     assert s['services']['supergfxd.service'] == 'active' and s['supergfxd']['reported'] == 'Hybrid', s
     assert s['previews'][1]['action'] == 'Logout' and s['previews'][1]['blockers'], s
+    panel_block='Hybrid to Integrated requires a connected, enabled internal panel on AMD'
+    assert panel_block in s['previews'][1]['blockers'],s['previews'][1]
     for source in ['hybrid','integrated']:
         machine.succeed('echo '+source+' >/run/fixture/state')
         previews=run()['previews']
@@ -420,6 +422,16 @@ in pkgs.testers.runNixOSTest {
             assert (label in ' '.join(preview['warnings']))==(preview['target']!='Integrated'),preview
         assert 'Configured dGPU hotplug · '+label in machine.succeed(terminal)
     machine.succeed('rm /run/fixture/hotplug; echo hybrid >/run/fixture/state; test ! -e /run/fixture/unexpected')
+    assert 'Blocked: '+panel_block in machine.succeed(terminal)
+    panel='/run/fixture/sys/bus/pci/devices/0000:03:00.0/drm/card3/card3-eDP-2'
+    machine.succeed(f'mkdir -p {panel}; echo connected >{panel}/status; echo enabled >{panel}/enabled')
+    routed=run()
+    assert routed['devices'][0]['runtime']=='suspended'
+    assert panel_block not in routed['previews'][1]['blockers']
+    assert any('Backend can kill GPU clients' in b for b in routed['previews'][1]['blockers'])
+    machine.succeed(f'echo disabled >{panel}/enabled')
+    assert panel_block in run()['previews'][1]['blockers']
+    machine.succeed(f'rm -r {panel}')
     assert accepted()==0
     machine.fail(op('probe'))
     machine.fail(op('mode Integrated'))
@@ -435,6 +447,7 @@ in pkgs.testers.runNixOSTest {
     machine.succeed(f'mkdir {port}; echo connected >{port}/status; echo enabled >{port}/enabled')
     attached=run()
     assert attached['devices'][0]['external']==[dict(connector='card7-DP-1',status='connected',enabled=True)]
+    assert panel_block in attached['previews'][1]['blockers']
     loss='Integrated may disconnect an enabled external display on NVIDIA'
     for preview in attached['previews']:
         assert (loss in preview['blockers'])==(preview['target']=='Integrated'),preview
@@ -562,6 +575,7 @@ in pkgs.testers.runNixOSTest {
     assert fresh['supergfxd']['reported']==fresh['supergfxd']['configured']=='Hybrid'
     assert fresh['last_transition'] is None and not fresh['can_probe'] and not fresh['writable']
     assert fresh['devices'][0]['runtime']=='suspended' and fresh['devices'][0]['external'] is None
+    assert panel_block in fresh['previews'][1]['blockers']
     assert fresh['devices'][1]['external']==[dict(connector='card3-DP-1',status='connected',enabled=True)]
     machine.succeed(op('status')+' >/tmp/after.json')
     machine.succeed('systemctl stop tuf-controld && test ! -S /run/tuf-control/control.sock')

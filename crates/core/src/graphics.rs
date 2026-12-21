@@ -267,6 +267,27 @@ fn switch_blockers(services: &Value, job_pending: Option<bool>) -> Vec<&'static 
     blockers
 }
 
+fn amd_panel_enabled(devices: &Value) -> bool {
+    let mut found = false;
+    for card in devices.as_array().into_iter().flatten() {
+        for port in card["edp"].as_array().into_iter().flatten() {
+            if port["enabled"] != true {
+                continue;
+            }
+            if found
+                || port["status"] != "connected"
+                || card["vendor"] != "1002"
+                || card["driver"] != "amdgpu"
+                || card["runtime"] != "active"
+            {
+                return false;
+            }
+            found = true;
+        }
+    }
+    found
+}
+
 fn nvidia_external_enabled(devices: &Value) -> bool {
     devices.as_array().is_some_and(|cards| {
         cards.iter().any(|card| {
@@ -310,6 +331,14 @@ impl Switching {
             }
             if self.reported != target || self.configured != target {
                 preview.blockers.extend_from_slice(&blockers);
+                if target == Mode::Integrated
+                    && self.reported == Mode::Hybrid
+                    && !amd_panel_enabled(devices)
+                {
+                    preview.blockers.push(
+                        "Hybrid to Integrated requires a connected, enabled internal panel on AMD",
+                    );
+                }
                 if target == Mode::Integrated && nvidia_external_enabled(devices) {
                     preview
                         .blockers
@@ -473,6 +502,36 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn integrated_needs_one_observed_amd_panel_regardless_of_connector_number() {
+        let port =
+            serde_json::json!({"connector":"card2-eDP-2","status":"connected","enabled":true});
+        let mut devices = serde_json::json!([
+            {"vendor":"10de","runtime":"suspended","edp":null},
+            {"vendor":"1002","driver":"amdgpu","runtime":"active","edp":[port]}
+        ]);
+        assert!(amd_panel_enabled(&devices));
+        for (field, value) in [
+            ("driver", "other"),
+            ("runtime", "suspended"),
+            ("vendor", "10de"),
+        ] {
+            let mut invalid = devices.clone();
+            invalid[1][field] = serde_json::json!(value);
+            assert!(!amd_panel_enabled(&invalid));
+        }
+        devices[0]["edp"] = serde_json::json!([port]);
+        assert!(!amd_panel_enabled(&devices));
+        devices[0]["edp"][0]["enabled"] = serde_json::json!(false);
+        assert!(amd_panel_enabled(&devices));
+        devices[1]["edp"][0]["status"] = Value::Null;
+        assert!(!amd_panel_enabled(&devices));
+        devices[1]["edp"] = serde_json::json!([port, port]);
+        assert!(!amd_panel_enabled(&devices));
+        devices[1]["edp"] = Value::Null;
+        assert!(!amd_panel_enabled(&devices));
     }
 
     #[test]
