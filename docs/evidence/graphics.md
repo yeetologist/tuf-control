@@ -1351,3 +1351,14 @@ A future LACT backend would need to enforce all of the following, not just the T
 4. **Verify the outcome.** Compare configuration presence and contents, persistence and independent hardware observations separately for V/F, graphics and memory offsets, locks, power, PowerMizer, voltage boost, fan settings and thermal targets. An ambiguous zero, cached value, missing sample, fallback to defaults or partial match is not a restoration receipt. Keep unresolved state blocked across restart. Require fault tests for every transition and an independent recovery route before any physical trial.
 
 No such write session, confirm/cancel request, journal replay or automatic recovery action is implemented by this audit.
+
+### Exclusive V/F session and rollback state machine
+
+Implemented the offline core state machine in `tuf_core::vf::session` (`crates/core/src/vf/session.rs`) enforcing the four write-ownership and recovery invariants before any backend write route is exposed:
+
+- **Reserve before capture:** `TuningSession::reserve` binds a single-use session to `boot_id`, authenticated `client_uid`/`client_pid`, backend `MainPID`/`InvocationID`, socket `(dev, ino)`, exact `adapter_id`, selected profile and revision, and monotonic expiry; refuses if an unresolved attempt exists.
+- **Prepare before writing:** `TuningSession::prepare` requires an internally consistent `BeforeImage` (preserving exact absence vs. presence of the GPU entry), independent observations and verified recovery routes for every affected domain, and offsets within verified `Limits`.
+- **Scope the decision:** `TuningSession::confirm` is single-use and rejects wrong session ID, wrong client/GPU/backend/profile/revision, expiry, or post-revocation state. `TuningSession::revoke` transitions immediately to `Unresolved`; `TuningSession::on_restart` blocks every non-terminal state across restarts without replaying proposals.
+- **Verify the outcome:** `TuningSession::verify_restoration` checks config presence, config contents, and per-domain independent `Readback` (`ZeroAmbiguous`, `Cached`, `Missing`, and mismatched values all fail restoration and keep the session `Unresolved`).
+
+Verified offline with `cargo clippy --locked --workspace --all-targets -- -D warnings`, `cargo test --locked --workspace`, and `python3 .github/check-source.py`. No live LACT write endpoint is enabled yet.
