@@ -3,6 +3,7 @@ let
   benchmark = ../docs/examples/benchmark.json;
   ordered = ../docs/examples/benchmark-session.json;
   example = ../docs/examples/automation.json;
+  replay = ../docs/examples/automation-replay.json;
   gui = pkgs.writeShellScript "automation-gui" ''
     set -euo pipefail
     [[ $EUID != 0 ]]
@@ -36,6 +37,16 @@ let
     timeout 3 xclip -o -sel clipboard | jq -e --slurpfile expected <(tufctl bench compare ${ordered} --json) '. == $expected[0].lines'
     xdotool key Escape
     wait "$comparison"
+    tuf-control --automation-replay ${replay} &
+    timeline=$!
+    window=$(timeout 12 xdotool search --sync --onlyvisible --name 'Offline automation replay')
+    xdotool windowfocus "$window"
+    sleep .5
+    xdotool key ctrl+c
+    sleep .4
+    timeout 3 xclip -o -sel clipboard | jq -e --slurpfile expected <(tufctl automation replay ${replay} --json) '. == $expected[0].lines'
+    xdotool key Escape
+    wait "$timeline"
   '';
 in pkgs.testers.runNixOSTest {
   name = "tuf-automation";
@@ -71,6 +82,18 @@ in pkgs.testers.runNixOSTest {
     sample(json.dumps(dict(source='battery',automatic=True,now_ms=50,manual=dict(workload='gaming',lifetime=dict(until_ms=50)))))
     result=json.loads(machine.succeed(user('tufctl automation simulate /tmp/scenario.json --json')))
     assert result['manual_expired'] and result['decision']==dict(reason='source_default',workload='silent')
+    timeline=json.loads(machine.succeed(user('tufctl automation replay ${replay} --json')))
+    assert timeline['offline'] and not timeline['applied'] and not timeline['writable']
+    assert 'org.test.Writer' not in json.dumps(timeline)
+    steps=timeline['steps']
+    assert [step['result']['decision']['reason'] for step in steps]==['rule','manual','source_default','command','manual','command','source_default','pinned','exclusive','recovery','pinned','paused','rule']
+    assert steps[0]['result']['decision']['rule']=='editor' and steps[-1]['result']['decision']['rule']=='on-ac'
+    assert steps[6]['command_event']=='failed' and steps[6]['command'] is None
+    assert steps[10]['paused'] and steps[10]['result']['source']=='battery'
+    machine.fail(user('tufctl automation replay ${replay} --apply'))
+    sample(json.dumps(dict(version=1,events=[dict(at_ms=1,source='ac',command='exited')])))
+    machine.fail(user('tufctl automation replay /tmp/scenario.json'))
+    machine.fail(user('tuf-control --automation-replay /tmp/scenario.json'))
     bench = 'tufctl bench compare ${benchmark}'
     report = json.loads(machine.succeed(user(bench+' --json')))
     assert report['offline'] and not report['writable'] and report['repetitions']==3

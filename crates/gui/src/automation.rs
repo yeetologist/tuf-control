@@ -104,14 +104,33 @@ impl Render for Preview {
     }
 }
 
-pub(super) fn open(args: &[OsString]) {
-    let simulator = match args {
-        [file] => Simulator::load(file.as_ref(), None),
-        [file, flag, store] if flag == "--policy" => {
-            Simulator::load(file.as_ref(), Some(store.as_ref()))
-        }
+fn inputs(args: &[OsString]) -> Option<(&std::path::Path, Option<&std::path::Path>)> {
+    match args {
+        [file] => Some((file.as_ref(), None)),
+        [file, flag, store] if flag == "--policy" => Some((file.as_ref(), Some(store.as_ref()))),
         _ => None,
-    };
+    }
+}
+
+pub(super) fn replay(args: &[OsString]) {
+    let result = inputs(args)
+        .ok_or_else(|| "expected --automation-replay FILE [--policy STORE]".to_owned())
+        .and_then(|(file, store)| tuf_protocol::automation::Timeline::load(file, store));
+    match result {
+        Ok(report) => super::comparison::show(
+            "AUTOMATION   /   OFFLINE REPLAY",
+            "automation replay",
+            report.lines,
+        ),
+        Err(e) => {
+            eprintln!("Cannot replay: {e}");
+            std::process::exit(2);
+        }
+    }
+}
+
+pub(super) fn open(args: &[OsString]) {
+    let simulator = inputs(args).and_then(|(file, store)| Simulator::load(file, store));
     let Some(simulator) = simulator.filter(|s| s.report().is_some()) else {
         eprintln!(
             "Expected --automation-simulate FILE [--policy STORE] with a valid automation scenario"

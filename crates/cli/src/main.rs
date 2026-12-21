@@ -49,7 +49,7 @@ gpu powerd status | trial [--apply] | workload ID [--apply] | revert TRIAL_ID (1
 Legacy only: gpu list | gpu mode Hybrid|AsusMuxDgpu|Integrated | screen 60|165
 run --preview-workload ID -- PROGRAM [ARGS...] (runs the real program; workload preview only)
 explain [--apps] | automation preview pause|resume|release|pin ID|select ID [MINUTES] (session preview, no apply)
-automation simulate FILE [--policy STORE] (offline preview only)
+automation simulate|replay FILE [--policy STORE] (offline preview only)
 Legacy only: automation enable|disable|map BATTERY USB_C AC
 undervolt lock|allow-experimental|restore-experimental|reset
 bench compare FILE (offline fixed-work comparison only)
@@ -111,6 +111,35 @@ fn interactive_output(args: &mut Vec<&str>, terminal: bool) -> bool {
     args.retain(|arg| *arg != "--json");
     interactive
 }
+fn offline_automation(kind: &str, rest: &[&str], interactive: bool) -> Result<()> {
+    use tuf_protocol::automation::{Simulator, text};
+    let (path, policy) = match rest {
+        [path] => (*path, None),
+        [path, "--policy", store] => (*path, Some(store.as_ref())),
+        _ => {
+            return Err(Error::other(
+                "automation simulate|replay FILE [--policy STORE] · offline only",
+            ));
+        }
+    };
+    if kind == "replay" {
+        let report = tuf_protocol::automation::Timeline::load(path.as_ref(), policy)
+            .map_err(Error::other)?;
+        return if interactive {
+            output(&report.lines.join("\n"))
+        } else {
+            show(&report.data)
+        };
+    }
+    let report = Simulator::load(path.as_ref(), policy)
+        .and_then(|sim| sim.report())
+        .ok_or_else(|| Error::other("invalid automation scenario or workload store"))?;
+    if interactive {
+        output(&text(&report))
+    } else {
+        show(&report)
+    }
+}
 fn run(a: &[&str], interactive: bool) -> Result<()> {
     if a.is_empty() || a == ["--help"] {
         return output(HELP);
@@ -126,25 +155,8 @@ fn run(a: &[&str], interactive: bool) -> Result<()> {
             show(&report.data)
         };
     }
-    if let ["automation", "simulate", rest @ ..] = a {
-        use tuf_protocol::automation::{Simulator, text};
-        let (path, policy) = match rest {
-            [path] => (*path, None),
-            [path, "--policy", store] => (*path, Some(store.as_ref())),
-            _ => {
-                return Err(Error::other(
-                    "automation simulate FILE [--policy STORE] · offline only",
-                ));
-            }
-        };
-        let report = Simulator::load(path.as_ref(), policy)
-            .and_then(|sim| sim.report())
-            .ok_or_else(|| Error::other("invalid automation scenario or workload store"))?;
-        return if interactive {
-            output(&text(&report))
-        } else {
-            show(&report)
-        };
+    if let ["automation", kind @ ("simulate" | "replay"), rest @ ..] = a {
+        return offline_automation(kind, rest, interactive);
     }
     if a == ["explain", "--apps"] {
         let report = tuf_protocol::session::explain_apps()?;

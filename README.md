@@ -113,6 +113,15 @@ tuf-control --automation-simulate docs/examples/automation.json
 
 Both clients use templates unless you append `--policy STORE.json` with a standalone v2 policy store (not a workload export). No daemon, application scan, command execution or hardware change. The GUI lets you compare sources, toggle Automatic or Paused (`P`), and copy the same JSON (`Ctrl+C`). Each change is an independent what-if, not an event history. See [scenario fields and precedence](docs/evidence/automation.md). Legacy `automation enable`, `disable` and `map` are separate and **not** simulation commands.
 
+### Replay automation events (offline)
+
+```sh
+tufctl automation replay docs/examples/automation-replay.json --json
+tuf-control --automation-replay docs/examples/automation-replay.json
+```
+
+Unlike a single simulation, [replay](docs/evidence/automation.md#offline-event-replay) follows one preview session across power changes, override deadlines, command exit or failure and safety blocks. Append `--policy STORE.json` for a local v2 store. Ctrl+C copies the GUI timeline as JSON lines in an array. No program runs and no controller, compositor or hardware is contacted by the resolver.
+
 ### Compare saved CPU benchmark results (offline)
 
 ```sh

@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "automatic": true,
+  "rules": [
+    {"id":"editor","priority":70,"workload":"balanced","when":{"focused":"org.test.Writer"}},
+    {"id":"on-ac","priority":70,"workload":"render","when":{"source":"ac"}}
+  ],
+  "events": [
+    {"at_ms":0,"source":"ac","windows":{"running":["org.test.Writer"],"focused":"org.test.Writer"}},
+    {"at_ms":100,"source":"ac","change":{"action":"select","workload":"gaming"}},
+    {"at_ms":200,"source":"battery"},
+    {"at_ms":300,"source":"ac","command":{"start":"compile"}},
+    {"at_ms":400,"source":"ac","change":{"action":"timed","workload":"balanced","minutes":1}},
+    {"at_ms":60400,"source":"battery"},
+    {"at_ms":60500,"source":"battery","command":"failed"},
+    {"at_ms":60600,"source":"ac","change":{"action":"pin","workload":"gaming"}},
+    {"at_ms":60700,"source":"battery","restrictions":{"exclusive":true}},
+    {"at_ms":60800,"source":"battery","restrictions":{"exclusive":true,"recovery":true}},
+    {"at_ms":60900,"source":"battery","change":{"action":"pause"}},
+    {"at_ms":61000,"source":"battery","change":{"action":"release"}},
+    {"at_ms":61100,"source":"ac","change":{"action":"resume"}}
+  ]
+}

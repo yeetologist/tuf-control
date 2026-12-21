@@ -273,3 +273,54 @@ fn stored_rules_are_validated_even_if_disabled_and_import_cannot_enable_them() {
     store.workloads.remove("compile");
     assert!(!store.valid());
 }
+
+fn timeline(events: &serde_json::Value) -> Result<Vec<Step>, String> {
+    let replay: Replay =
+        serde_json::from_value(json!({"version":1,"automatic":true,"events":events})).unwrap();
+    replay.resolve(PolicyStore::default())
+}
+
+#[test]
+fn replay_releases_overrides_and_commands_against_current_supply() {
+    let steps = timeline(&json!([
+        {"source":"ac","at_ms":10,"change":{"action":"select","workload":"gaming"}},
+        {"source":"battery","at_ms":20},
+        {"source":"ac","at_ms":30,"command":{"start":"compile"}},
+        {"source":"ac","at_ms":30,"change":{"action":"timed","workload":"gaming","minutes":1}},
+        {"source":"battery","at_ms":60029},
+        {"source":"battery","at_ms":60030},
+        {"source":"battery","at_ms":60030,"command":"exited"}
+    ]))
+    .unwrap();
+    assert_eq!(
+        steps
+            .iter()
+            .filter_map(|s| s.result.decision.workload())
+            .collect::<Vec<_>>(),
+        [
+            "gaming", "silent", "compile", "gaming", "gaming", "compile", "silent"
+        ]
+    );
+    assert_eq!(
+        steps[5].result.snapshot.as_ref().unwrap().source,
+        PowerSource::Battery
+    );
+    assert!(steps[6].command.is_none());
+}
+
+#[test]
+fn replay_never_accepts_partial_or_blocked_command_history() {
+    let first = json!({"source":"ac","at_ms":1,"command":{"start":"compile"}});
+    for events in [
+        json!([]),
+        json!(vec![first.clone(); 129]),
+        json!([first, first]),
+        json!([first,{"source":"ac","at_ms":0}]),
+        json!([{"source":"ac","at_ms":1,"command":"failed"}]),
+        json!([{"source":"ac","at_ms":1,"restrictions":{"recovery":true},"command":{"start":"compile"}}]),
+        json!([{"source":"ac","at_ms":1,"change":{"action":"pin","workload":"gaming"}},first]),
+        json!([{"source":"ac","at_ms":1,"change":{"action":"pause"},"command":{"start":"compile"}}]),
+    ] {
+        assert!(timeline(&events).is_err());
+    }
+}

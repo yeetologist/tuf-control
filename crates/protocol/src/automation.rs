@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use std::path::Path;
 use tuf_core::{
-    automation::{Decision, Lifetime, Scenario, Simulation},
+    automation::{Decision, Lifetime, Replay, Scenario, Simulation, Step},
     policy::PolicyStore,
 };
 
@@ -11,16 +11,20 @@ pub struct Simulator {
     custom: bool,
 }
 
+fn load_store(path: Option<&Path>) -> Option<PolicyStore> {
+    match path {
+        Some(path) => serde_json::from_value(crate::snapshot::load(path)?).ok(),
+        None => Some(PolicyStore::default()),
+    }
+}
+
 impl Simulator {
     #[must_use]
     pub fn load(path: &Path, policy: Option<&Path>) -> Option<Self> {
         let input = crate::snapshot::load(path)?;
         let use_stored_rules = input.get("rules").is_none();
         let mut scenario: Scenario = serde_json::from_value(input).ok()?;
-        let store = match policy {
-            Some(path) => serde_json::from_value(crate::snapshot::load(path)?).ok()?,
-            None => PolicyStore::default(),
-        };
+        let store = load_store(policy)?;
         if use_stored_rules {
             scenario.rules.clone_from(&store.rules);
         }
@@ -183,4 +187,52 @@ pub fn text(report: &Value) -> String {
             .filter_map(Value::as_str),
     );
     rows.join("\n")
+}
+
+pub struct Timeline {
+    pub data: Value,
+    pub lines: Vec<String>,
+}
+
+impl Timeline {
+    #[doc = include_str!("../../core/docs/replay.md")]
+    pub fn load(path: &Path, policy: Option<&Path>) -> Result<Self, String> {
+        let input =
+            crate::snapshot::load(path).ok_or("expected a local replay with unique keys")?;
+        let replay: Replay = serde_json::from_value(input).map_err(|_| "invalid replay format")?;
+        let store = load_store(policy).ok_or("invalid policy store")?;
+        let steps = replay.resolve(store)?;
+        let source = if policy.is_some() {
+            "Policy file"
+        } else {
+            "Templates"
+        };
+        let mut lines = vec![format!(
+            "{source} · {} events · No hardware writes or command execution",
+            steps.len()
+        )];
+        for (index, step) in steps.iter().enumerate() {
+            Self::append(&mut lines, index + 1, step);
+        }
+        let data = json!({"version":1,"offline":true,"writable":false,"applied":false,
+            "policy":source,"steps":steps,"lines":lines});
+        Ok(Self { data, lines })
+    }
+
+    fn append(lines: &mut Vec<String>, index: usize, step: &Step) {
+        let result = &step.result;
+        lines.push(format!(
+            "{index}. {} ms · {} · {}{}",
+            result.now_ms,
+            result.source.as_str(),
+            reason(&result.decision),
+            if step.paused { " · pause active" } else { "" }
+        ));
+        if let Some(id) = &step.command {
+            lines.push(format!("Command preview: {id}"));
+        } else if let Some(end) = step.command_event {
+            lines.push(format!("Command preview {end}"));
+        }
+        lines.extend(details(result));
+    }
 }

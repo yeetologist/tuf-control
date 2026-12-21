@@ -281,6 +281,8 @@ impl Scenario {
     }
 }
 
+mod replay;
+pub use replay::{Replay, Step};
 mod session;
 pub use session::{Action, Applications, Evidence, Session};
 

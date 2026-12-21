@@ -451,9 +451,11 @@ fn main() {
     let mut args = std::env::args_os().skip(1);
     let offline = match args.next() {
         None => None,
+        Some(flag) if flag == "--automation-replay" => {
+            return automation::replay(&args.collect::<Vec<_>>());
+        }
         Some(flag) if flag == "--automation-simulate" => {
-            automation::open(&args.collect::<Vec<_>>());
-            return;
+            return automation::open(&args.collect::<Vec<_>>());
         }
         Some(flag) if flag == "--bench-compare" => {
             let report = args
@@ -464,7 +466,7 @@ fn main() {
             match report {
                 Ok(report) => comparison::show(
                     "BENCHMARKS   /   OFFLINE COMPARISON",
-                    "benchmark",
+                    "benchmark comparison",
                     report.lines,
                 ),
                 Err(e) => {
@@ -488,7 +490,7 @@ fn main() {
             };
             comparison::show(
                 "GRAPHICS   /   OFFLINE COMPARISON",
-                "graphics",
+                "graphics comparison",
                 tuf_protocol::graphics::compare::lines(&comparison),
             );
             return;
@@ -506,11 +508,15 @@ fn main() {
         }
         Some(_) => {
             eprintln!(
-                "Usage: tuf-control [--bench-compare FILE | --automation-simulate FILE [--policy STORE] | --vf-draft FILE | --gpu-compare BEFORE AFTER]"
+                "Usage: tuf-control [--bench-compare FILE | --automation-simulate FILE [--policy STORE] | --automation-replay FILE [--policy STORE] | --vf-draft FILE | --gpu-compare BEFORE AFTER]"
             );
             std::process::exit(2);
         }
     };
+    launch(offline);
+}
+
+fn launch(offline: Option<tuf_core::vf::draft::Draft>) {
     Application::new().run(move |cx| {
         if let Some(draft) = offline {
             if curve::open(draft, cx) {

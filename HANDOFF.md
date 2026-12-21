@@ -30,6 +30,8 @@ Proceed through automation, benchmarks, selective backend retirement and [M12 ce
 
 [M10 display admission](docs/evidence/display.md#benchmark-admission): reproduced policy availability despite an exclusive lock. Managed now refuses policy during a transaction, legacy benchmark interruption or unresolved configured Dynamic Boost trial. Revert remains independent. Source, fmt, strict Clippy, 229 workspace tests, release, flake, packages and session VM (30.63 s) passed. Logs in ignored `target/m10/display/`. No live display actions or deployment changes. This is not continuous exclusion; a collector must detect a desktop change during a run.
 
+[M9 event replay](docs/evidence/automation.md#offline-event-replay): offline CLI and GPUI share the controller resolver over up to 128 ordered observations. Source, fmt, strict Clippy, 231 workspace tests, release, flake, packages, 27 isolated CLI checks and the automation VM (23.87 s) passed. No other guest reruns or live changes. Logs in ignored `target/m9/replay/`. Whole-workload activation, stabilization and physical event verification remain open. Do not enable unverified controls.
+
 ## Phase 0 and first M1–M3 slice
 
 Branch `central-control` starts at `06788a0` (local main one commit beyond the host lock at `bcb8917`). Source check, formatting, strict Clippy and 15 workspace tests passed before implementation. At that starting revision, CLI/GUI directly invoked ASUS helpers and the socket service could modify recovery markers during status. The old power timer hit its systemd start limit. See [baseline](docs/evidence/fa507ui-baseline.md). Private backups are outside Git. Recheck deployment before testing; no assumption that the temporary masks persist.

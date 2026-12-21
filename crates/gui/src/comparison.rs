@@ -40,7 +40,7 @@ pub(super) fn show(heading: &'static str, subject: &'static str, lines: Vec<Stri
         let options = WindowOptions {
             app_id: Some("tuf-control".into()),
             titlebar: Some(TitlebarOptions {
-                title: Some(format!("TUF Control · Offline {subject} comparison").into()),
+                title: Some(format!("TUF Control · Offline {subject}").into()),
                 ..Default::default()
             }),
             ..Default::default()
@@ -56,7 +56,7 @@ pub(super) fn show(heading: &'static str, subject: &'static str, lines: Vec<Stri
                 }
             })
         }) {
-            eprintln!("Cannot open {subject} comparison: {e}");
+            eprintln!("Cannot open {subject}: {e}");
             cx.quit();
             return;
         }
