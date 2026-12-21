@@ -127,6 +127,11 @@ impl Paths {
                 "requires Managed FA507UI with Niri session enabled",
             ));
         }
+        let _transaction = self.lock()?;
+        self.benchmark_clear()?;
+        if self.powerd.is_some() && self.trial_pending()? {
+            return Err(Error::other("active or unresolved Dynamic Boost trial"));
+        }
         let (store, _) = self.load_policy()?;
         let source = self.detected_source().ok();
         let mut workloads = std::collections::BTreeMap::new();

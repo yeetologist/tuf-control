@@ -90,6 +90,14 @@ in pkgs.testers.runNixOSTest {
     status = display("status")
     assert status["panel"] == "eDP-8" and status["writable"], status
     before = status["desktop"]
+    marker = "/var/lib/tuf-bench/active.json"
+    machine.succeed("mkdir -m700 /var/lib/tuf-bench; echo interrupted >"+marker)
+    blocked = display("status")
+    assert not blocked["writable"] and "benchmark" in blocked["policy_error"],blocked
+    machine.fail(op("refresh 165.003 --apply"))
+    machine.succeed("grep -qx interrupted "+marker+" && rm "+marker)
+    locked = json.loads(machine.succeed("flock -n /run/tuf-control.lock "+op("status")))
+    assert not locked["writable"] and "transaction or benchmark" in locked["policy_error"],locked
     import shlex
     apps = user("tufctl explain --apps --json")
     machine.fail(apps)
@@ -118,7 +126,10 @@ in pkgs.testers.runNixOSTest {
     machine.fail(apps)
     active = display("status")
     assert not active["writable"] and active["pending"]["matches"] and active["desktop"]["outputs"]["eDP-8"]["current_mode"] == 1
+    machine.succeed("echo interrupted >"+marker)
+    machine.fail(op("keep " + trial["pending_id"]))
     assert display("revert " + trial["pending_id"])["restored"]
+    machine.succeed("grep -qx interrupted "+marker+" && rm "+marker)
     assert display("status")["desktop"] == before
     trial = display("vrr on --apply")
     assert display("keep " + trial["pending_id"])["kept"]

@@ -14,6 +14,14 @@ Niri upstream v26.04 (`8ed0da44d974c32c6877d2f4630c314da0717ecb`, GPL-3.0-or-lat
 
 `nix/test-session.nix` runs a synthetic Niri socket with an internal and external output under an unprivileged operator. It exercises exact rates, no-op, missing session, explicit VRR, Keep, Revert, expiry and agent restart with a pending checkpoint. The fixture delays mode replies by 650 ms to exceed the old 450 ms read deadline. Rust backend tests separately exercise hotplug, compositor replacement, late changes and lost verification. Neither fixture measures real compositor latency or rendering.
 
+## Benchmark admission
+
+Changing refresh or VRR can invalidate an experiment. The synthetic `session_policy_is_managed_only_and_resolved_for_current_power` regression returned policy even with another owner holding `/run/tuf-control.lock`. `Paths::display_policy` now requires the shared transaction lock, a clear [legacy benchmark marker](benchmarks.md#interrupted-legacy-benchmark) and no pending or unreadable configured Dynamic Boost journal. It does not start NVML or infer safety from a missing marker.
+
+`Agent::status` can still show the desktop and pending trial with `writable: false` and `policy_error`. Both `apply` and `finish` with Keep require a fresh policy; explicit Revert and expiry instead verify the actual desktop and remain independent of policy availability. The session VM covers a held lock, refusal before a refresh request, and a synthetic marker appearing mid-trial: Keep fails, Revert restores the original desktop, and the marker survives.
+
+This is an admission check, not continuous exclusion. The controller releases the file lock before the user agent talks to Niri. A trial already pending can expire during a later benchmark. A supervised collector still needs to check the desktop throughout and invalidate changed conditions. External compositor requests remain outside TUF Control.
+
 ## Initial physical trials — 2026-12-19
 
 On 2026-12-19 Niri reported `eDP-1` (Sharp LQ156T1JW05, 2560×1440, 60.000 and 165.003 Hz). The first attempt returned `Resource temporarily unavailable (os error 11)`. A later direct sample showed 165.003 Hz; no during-trial sample established whether it changed. On the second attempt the CLI timed out, but a separate Niri query observed `current_mode: 0` / 60.000 Hz while the agent showed a matching pending trial. After expiry a direct Niri query observed `current_mode: 1` / 165.003 Hz. The manual revert arrived too late (`stale display trial`). The agent timed out verifying rollback and stayed locked. Both checkpoints were manually removed after the original mode was observed, then the agent was restarted. VRR remained inactive at the sampled times. No panel timing or visual measurement was made.

@@ -1084,6 +1084,29 @@ fn session_policy_is_managed_only_and_resolved_for_current_power() -> Result<()>
     );
     fs::write(f.0.join("sys/class/power_supply/ACAD/online"), "?")?;
     assert_eq!(c.handle(&Request::DisplayPolicy)?["workloads"], json!({}));
+    let lock = fs::File::create(f.paths().lock)?;
+    lock.try_lock().map_err(Error::other)?;
+    assert!(c.handle(&Request::DisplayPolicy).is_err());
+    drop(lock);
+    fs::create_dir(f.paths().benchmark)?;
+    let marker = f.paths().benchmark.join("active.json");
+    fs::write(&marker, "private")?;
+    let refused = round_trip(&c, Request::DisplayPolicy)?;
+    assert!(
+        refused["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("benchmark"))
+    );
+    assert_eq!(fs::read_to_string(&marker)?, "private");
+    fs::remove_file(marker)?;
+    assert!(c.handle(&Request::DisplayPolicy).is_ok());
+    let mut paths = f.paths();
+    paths.display = true;
+    let journal = f.0.join("powerd.json");
+    fs::write(&journal, "interrupted")?;
+    paths.powerd = Some(journal);
+    let c = Controller::new(paths, "managed");
+    assert!(c.handle(&Request::DisplayPolicy).is_err());
     Ok(())
 }
 
