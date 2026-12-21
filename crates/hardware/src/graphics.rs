@@ -19,11 +19,28 @@ pub fn asus_graphics(sys: &Path) -> AsusGraphics {
     if attribute(&sys.join("class/dmi/id/board_name")).as_deref() != Some("FA507UI") {
         return AsusGraphics::default();
     }
+    wmi_graphics(sys)
+}
+
+fn wmi_graphics(sys: &Path) -> AsusGraphics {
     let wmi = sys.join("devices/platform/asus-nb-wmi");
     AsusGraphics {
         mux_optimus: flag(&wmi.join("gpu_mux_mode")),
         dgpu_disabled: flag(&wmi.join("dgpu_disable")),
     }
+}
+
+#[must_use]
+pub fn recovery_firmware(sys: &Path) -> [AsusGraphics; 2] {
+    if attribute(&sys.join("class/dmi/id/board_name")).as_deref() != Some("FA507UI") {
+        return [AsusGraphics::default(); 2];
+    }
+    let mirror = sys.join("class/firmware-attributes/asus-armoury/attributes");
+    let armoury = AsusGraphics {
+        mux_optimus: flag(&mirror.join("gpu_mux_mode/current_value")),
+        dgpu_disabled: flag(&mirror.join("dgpu_disable/current_value")),
+    };
+    [wmi_graphics(sys), armoury]
 }
 
 #[derive(Debug, PartialEq, Eq)]

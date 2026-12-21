@@ -107,15 +107,30 @@ pkgs.testers.runNixOSTest {
     partial = observe()
     assert [c['driver'] for c in partial['graphics']['devices']] == ['amdgpu'],partial
     assert partial['graphics']['nvidia_audio'] == [dict(address='0000:01:00.1', vendor='10de', device='22bd', driver='snd_hda_intel', runtime='suspended')],partial['graphics']
+    armoury = sys + '/class/firmware-attributes/asus-armoury/attributes'
+    machine.succeed(f'mkdir -p {armoury}/{{gpu_mux_mode,dgpu_disable}}; echo 1 >{armoury}/gpu_mux_mode/current_value; echo 0 >{armoury}/dgpu_disable/current_value')
+    assert observe()['dgpu_return']=='incomplete_pci_pair'
     assert partial['graphics']['active_nvidia'] is None and partial['asus_graphics']==sleeping['asus_graphics']
     machine.succeed(f"mv {audio} /run/audio; echo 1 >{wmi}/dgpu_disable")
     absent = observe()
     assert absent['asus_graphics']==dict(mux_optimus=True,dgpu_disabled=True)
     assert absent['graphics']['nvidia_audio']==[] and absent['graphics']['devices']==partial['graphics']['devices']
-    machine.succeed(f"echo 0 >{wmi}/dgpu_disable; mv /run/display {gpu}; mv /run/audio {audio}")
+    assert absent['dgpu_return']=='firmware_conflict',absent
+    machine.succeed(f'echo 1 >{armoury}/dgpu_disable/current_value')
+    assert observe()['dgpu_return']=='disabled_absent'
+    machine.succeed(f'echo 0 >{wmi}/dgpu_disable; echo 0 >{armoury}/dgpu_disable/current_value')
+    assert observe()['dgpu_return']=='incomplete_pci_pair'
+    machine.succeed(f'mv /run/display {gpu}; mv /run/audio {audio}')
     machine.succeed(f"echo disabled >{panel}/enabled; echo disconnected >{panel}/status")
     routes(True, ('0000:66:00.0','card2-eDP-2'), 'active')
     assert observe()['graphics']['nvidia_audio']==partial['graphics']['nvidia_audio']
+    assert observe()['dgpu_return']=='hybrid_bindings_observed'
+    machine.succeed(f'rm {gpu}/driver')
+    assert observe()['dgpu_return']=='bindings_unconfirmed'
+    machine.succeed(f'ln -s nvidia {gpu}/driver; echo disabled >{internal}/enabled')
+    assert observe()['dgpu_return']=='amd_panel_unconfirmed'
+    machine.succeed(f'echo enabled >{internal}/enabled; rm {armoury}/dgpu_disable/current_value')
+    assert observe()['dgpu_return']=='firmware_unavailable'
     machine.succeed(f"echo suspended >{gpu}/power/runtime_status")
     machine.succeed(f"rm {gpu}/class")
     incomplete = observe()

@@ -146,6 +146,8 @@ Brightness is the **keyboard** level (0–3), not screen brightness. A restore i
 
 In central modes, **Graphics → Read status** or `tufctl gpu status --json` requests PCI runtime state, active Radeon sensors, service and available LACT profile metadata, and supergfxd transition previews. It does not initialize NVML, change GPU modes, start a tuning backend or apply a profile. Reported mode is not proof of display routing. The regular dashboard poll never requests a graphics sample.
 
+The standalone `tuf-recover inspect` reports [dGPU return evidence](docs/evidence/graphics.md#dgpu-return-evidence) without starting a backend. `hybrid_bindings_observed` requires the AMD panel and both expected NVIDIA drivers. It does not mean the GPU was power-cycled, the external monitor is working or it is safe to switch.
+
 [NVIDIA audio](docs/evidence/graphics.md#nvidia-audio-during-recovery) is listed separately from PCI display adapters in both clients and `tuf-recover inspect`. A missing display adapter does not prove its audio function is gone. Neither PCI absence nor a suspended driver proves the GPU is powered off.
 
 [ASUS graphics readback](docs/evidence/graphics.md#asus-mux-and-dgpu-readback) shows the MUX and dGPU-disable settings separately from supergfxd. Optimus alone does not distinguish Hybrid from Integrated. Missing or conflicting readings block action predictions, NVIDIA inspection, LACT clock reads and Dynamic Boost trials. A firmware setting is not proof of display routing.

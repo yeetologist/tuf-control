@@ -5,14 +5,24 @@ use std::{
     path::Path,
     process::ExitCode,
 };
+use tuf_core::graphics::recovery::DgpuReturn;
 use tuf_hardware::{battery, discovery, graphics};
 
 fn inspect() -> Value {
     let sys = Path::new("/sys");
     let mut v = discovery::snapshot(sys, Path::new("/proc/cpuinfo"));
     v["recovery_boot"] = json!(gate::recovery_boot());
-    v["asus_graphics"] = json!(graphics::asus_graphics(sys));
+    let before = graphics::recovery_firmware(sys);
     v["graphics"] = graphics::inventory(sys).unwrap_or_else(|e| json!({"error":e.to_string()}));
+    let after = graphics::recovery_firmware(sys);
+    v["asus_graphics"] = json!(after[0]);
+    v["armoury_graphics"] = json!(after[1]);
+    v["dgpu_return"] = json!(DgpuReturn::observe(
+        v["supported"] == true,
+        before,
+        after,
+        &v["graphics"]
+    ));
     v["battery"] = match battery::discover(sys) {
         Ok(device) => {
             json!({"name":device.name(),"threshold_percent":device.threshold().ok(),"telemetry":device.telemetry()})

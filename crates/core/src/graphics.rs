@@ -1,4 +1,5 @@
 pub mod compare;
+pub mod recovery;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -267,25 +268,29 @@ fn switch_blockers(services: &Value, job_pending: Option<bool>) -> Vec<&'static 
     blockers
 }
 
-fn amd_panel_enabled(devices: &Value) -> bool {
-    let mut found = false;
+fn amd_panel(devices: &Value) -> Option<&Value> {
+    let mut found = None;
     for card in devices.as_array().into_iter().flatten() {
         for port in card["edp"].as_array().into_iter().flatten() {
             if port["enabled"] != true {
                 continue;
             }
-            if found
+            if found.is_some()
                 || port["status"] != "connected"
                 || card["vendor"] != "1002"
                 || card["driver"] != "amdgpu"
                 || card["runtime"] != "active"
             {
-                return false;
+                return None;
             }
-            found = true;
+            found = Some(card);
         }
     }
     found
+}
+
+fn amd_panel_enabled(devices: &Value) -> bool {
+    amd_panel(devices).is_some()
 }
 
 fn nvidia_external_enabled(devices: &Value) -> bool {
