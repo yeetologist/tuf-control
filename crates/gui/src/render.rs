@@ -1,17 +1,15 @@
 use super::{Panel, Request, button, card, status::Snapshot, title};
 use gpui::{Context, Div, prelude::*};
-use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-    time::Instant,
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
 };
 use tuf_core::powerd::Preview;
+use tuf_protocol::BootInstant;
 
 #[derive(Default)]
 pub(super) struct Trial {
-    pub preview: Option<(Instant, Preview)>,
+    pub preview: Option<(BootInstant, Preview)>,
     pub cancel: Option<Arc<AtomicBool>>,
     result: String,
 }
@@ -28,6 +26,7 @@ impl Panel {
         self.render = Trial::default();
         self.busy = true;
         self.render.result = "Checking renderer and AC prerequisites…".into();
+        let requested = BootInstant::now();
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -37,7 +36,7 @@ impl Panel {
                 p.busy = false;
                 p.render.result.clear();
                 match result {
-                    Ok(preview) => p.render.preview = Some((Instant::now(), preview)),
+                    Ok(preview) => p.render.preview = Some((requested, preview)),
                     Err(e) => p.render.result = format!("Unavailable: {e}"),
                 }
                 cx.notify();

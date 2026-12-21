@@ -18,7 +18,7 @@ services.tuf-control = {
 };
 ```
 
-Log in again for group membership. Run `tuf-control` unprivileged, or use `tufctl status --json`, `tufctl capabilities`, `tufctl battery status`. Readbacks are cached; check `age_ms`. `inspect` in central modes reads the same passive snapshot, not the legacy SMU/LACT probes. Unsupported or missing values are not zero. Multiple online inputs do not prove charger wattage.
+Log in again for group membership. Run `tuf-control` unprivileged, or use `tufctl status --json`, `tufctl capabilities`, `tufctl battery status`. Readbacks are cached; check `age_ms`. [Snapshot age and GUI trial preview deadlines](docs/evidence/automation.md#suspend-inclusive-freshness) include time asleep. `inspect` in central modes reads the same passive snapshot, not the legacy SMU/LACT probes. Unsupported or missing values are not zero. Multiple online inputs do not prove charger wattage.
 
 **Who controls what?** The central dashboard and `tufctl capabilities` show a [passive control map](CONTROL_MAP.md#passive-control-map). For the structured view use `tufctl capabilities --json | jq '{age_ms, control_map}'`. Backend names describe roles, not running services. Each entry separates control state from the verification method; none authorizes a write.
 

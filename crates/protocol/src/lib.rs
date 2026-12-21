@@ -426,3 +426,33 @@ pub fn now_ms() -> u64 {
     let t = rustix::time::clock_gettime(rustix::time::ClockId::Boottime);
     t.tv_sec.unsigned_abs() * 1000 + t.tv_nsec.unsigned_abs() / 1_000_000
 }
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct BootInstant(u64);
+
+impl BootInstant {
+    #[must_use]
+    pub fn now() -> Self {
+        Self(now_ms())
+    }
+
+    #[must_use]
+    pub fn elapsed(self) -> Duration {
+        self.elapsed_at(now_ms())
+    }
+
+    fn elapsed_at(self, now: u64) -> Duration {
+        now.checked_sub(self.0)
+            .map_or(Duration::MAX, Duration::from_millis)
+    }
+}
+
+#[test]
+fn freshness_counts_suspend_and_fails_closed_on_clock_reversal() {
+    let sample = BootInstant(500);
+    let cutoff = Duration::from_secs(15);
+    assert!(sample.elapsed_at(15_499) < cutoff);
+    assert_eq!(sample.elapsed_at(15_500), cutoff);
+    assert_eq!(sample.elapsed_at(90_500), Duration::from_secs(90));
+    assert!(sample.elapsed_at(499) >= cutoff);
+}

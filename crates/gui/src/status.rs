@@ -1,10 +1,10 @@
 use super::{Action, Config, Panel, Request, failure_notice};
 use gpui::{Context, Timer};
 use serde_json::Value;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tuf_core::charging::{DEFAULT_MINUTES, FullCharge, valid_minutes};
 use tuf_hardware as system;
-use tuf_protocol::call;
+use tuf_protocol::{BootInstant, call};
 
 pub(super) struct Readings {
     pub ac: bool,
@@ -31,7 +31,7 @@ pub(super) enum Controller {
 
 pub(super) struct Snapshot {
     pub data: Value,
-    received: Instant,
+    requested: BootInstant,
 }
 
 fn limit(value: &Value) -> Option<u8> {
@@ -84,7 +84,7 @@ impl Snapshot {
     pub fn age(&self) -> Option<Duration> {
         Some(
             Duration::from_millis(self.data["age_ms"].as_u64()?)
-                .saturating_add(self.received.elapsed()),
+                .saturating_add(self.requested.elapsed()),
         )
     }
 
@@ -244,6 +244,7 @@ struct Update {
 }
 
 fn status() -> Result<Update, String> {
+    let requested = BootInstant::now();
     let mut data = call(Request::Status).map_err(|e| e.to_string())?;
     if let Some(config) = legacy_config(&data)? {
         Ok(Update {
@@ -251,7 +252,6 @@ fn status() -> Result<Update, String> {
             legacy: Some((config, data)),
         })
     } else {
-        let received = Instant::now();
         if data["display_session"] == true {
             data["display"] = tuf_protocol::session::call(&tuf_protocol::session::Request::Status)
                 .unwrap_or_else(
@@ -259,7 +259,7 @@ fn status() -> Result<Update, String> {
                 );
         }
         Ok(Update {
-            controller: Controller::Central(Snapshot { data, received }),
+            controller: Controller::Central(Snapshot { data, requested }),
             legacy: None,
         })
     }
@@ -547,7 +547,7 @@ impl Panel {
 
 #[cfg(test)]
 mod tests {
-    use super::{Config, Controller, Instant, Request, Snapshot, legacy_config};
+    use super::{BootInstant, Config, Controller, Request, Snapshot, legacy_config};
     use serde_json::{Value, json};
 
     fn managed() -> Value {
@@ -558,7 +558,7 @@ mod tests {
     fn central(data: Value) -> Controller {
         Controller::Central(Snapshot {
             data,
-            received: Instant::now(),
+            requested: BootInstant::now(),
         })
     }
 
@@ -652,7 +652,7 @@ mod tests {
         let old = central(managed());
         let mut next = Snapshot {
             data: managed(),
-            received: Instant::now(),
+            requested: BootInstant::now(),
         };
         next.data["battery"]["threshold_percent"] = json!(90);
         assert_eq!(next.next_target(&old, 80), 90);

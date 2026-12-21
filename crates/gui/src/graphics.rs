@@ -1,7 +1,7 @@
 use super::{Controller, Panel, Request, button, card, row, title};
 use gpui::{Context, Div, prelude::*};
 use serde_json::Value;
-use std::time::Instant;
+use tuf_protocol::BootInstant;
 
 impl Panel {
     fn graphics_request(&mut self, request: Request, cx: &mut Context<Self>) {
@@ -31,6 +31,7 @@ impl Panel {
         self.busy = true;
         self.graphics = None;
         self.msg = "Reading graphics…".into();
+        let requested = BootInstant::now();
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -40,7 +41,7 @@ impl Panel {
                 panel.busy = false;
                 match result {
                     Ok(v) => {
-                        panel.graphics = Some((Instant::now(), v));
+                        panel.graphics = Some((requested, v));
                         panel.msg.clear();
                     }
                     Err(e) => panel.msg = format!("Graphics unavailable: {e}"),
@@ -113,14 +114,14 @@ impl Panel {
             .flex_shrink_0()
             .child(actions)
             .child(format!(
-                "Last sample received {age} s ago · Not live · — unavailable"
+                "Last sample requested {age} s ago · Not live · — unavailable"
             ))
             .children(tuf_protocol::graphics::rows(data))
             .when_some(plot(&data["vf_curve"]), gpui::ParentElement::child)
     }
 }
 
-pub(super) type Sample = Option<(Instant, Value)>;
+pub(super) type Sample = Option<(BootInstant, Value)>;
 
 fn plot(v: &Value) -> Option<Div> {
     use gpui::{Bounds, canvas, div, fill, point, px, rgb, size};

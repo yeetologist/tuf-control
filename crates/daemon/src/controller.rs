@@ -18,10 +18,9 @@ use std::{
     io::{Error, Result},
     path::{Path, PathBuf},
     sync::{Mutex, RwLock},
-    time::Instant,
 };
 use tuf_hardware::{battery, discovery};
-use tuf_protocol::Request;
+use tuf_protocol::{BootInstant, Request};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum LactAccess {
@@ -211,7 +210,7 @@ impl Paths {
 pub(super) struct Controller {
     paths: Paths,
     mode: String,
-    latest: RwLock<(Instant, Value)>,
+    latest: RwLock<(BootInstant, Value)>,
     automation: Mutex<automation::State>,
     writer: Mutex<()>,
     graphics_lock: Mutex<tuf_core::graphics::Tracker>,
@@ -219,7 +218,7 @@ pub(super) struct Controller {
 }
 impl Controller {
     pub(super) fn new(paths: Paths, mode: &str) -> Self {
-        let now = Instant::now();
+        let now = BootInstant::now();
         let snapshot = paths.snapshot(mode);
         let automation = Mutex::new(automation::State::initial(&snapshot));
         let latest = RwLock::new((now, snapshot));
@@ -234,7 +233,7 @@ impl Controller {
         }
     }
     fn refresh(&self) -> Result<()> {
-        let now = Instant::now();
+        let now = BootInstant::now();
         let v = self.paths.snapshot(&self.mode);
         let mut latest = self
             .latest

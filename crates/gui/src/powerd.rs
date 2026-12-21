@@ -1,7 +1,7 @@
 use super::{Panel, Request, button, button_view, card, row, status::Snapshot, title};
 use gpui::{Context, Div, prelude::*};
-use std::time::Instant;
 use tuf_core::powerd::Preview;
+use tuf_protocol::BootInstant;
 
 fn revert_button(
     id: &str,
@@ -26,6 +26,7 @@ impl Panel {
         self.powerd_preview = None;
         self.busy = true;
         self.msg = "Checking Dynamic Boost prerequisites…".into();
+        let requested = BootInstant::now();
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -39,7 +40,7 @@ impl Panel {
                 p.busy = false;
                 match result {
                     Ok(preview) => {
-                        p.powerd_preview = Some((Instant::now(), preview));
+                        p.powerd_preview = Some((requested, preview));
                         p.msg.clear();
                     }
                     Err(e) => p.msg = format!("Dynamic Boost unavailable: {e}"),

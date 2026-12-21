@@ -45,7 +45,7 @@ struct Panel {
     blocked: bool,
     graphics: graphics::Sample,
     render: render::Trial,
-    powerd_preview: Option<(std::time::Instant, tuf_core::powerd::Preview)>,
+    powerd_preview: Option<(tuf_protocol::BootInstant, tuf_core::powerd::Preview)>,
     inspect: Value,
 }
 const MINT: u32 = 0x70_e4_be;

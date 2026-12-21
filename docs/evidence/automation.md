@@ -37,6 +37,14 @@ In Managed, preview actions update one in-memory controller session only. A pin 
 
 `crates/daemon/src/server/tests.rs::preview_*` uses a synthetic AC → battery Gaming pin with a 60 Hz battery variant, missing app facts, source changes, changed revisions and a broken charge journal. The threshold, saved fixture and broken journal remain unchanged. `nix/test.nix` exercises the packaged CLI and shared dashboard response, restart, timed selection, saved AC rule and power-event fallback. This is not live activation, event delivery proof on the laptop, or verification of an applied workload.
 
+## Suspend-inclusive freshness
+
+`Controller::status` previously used Rust `Instant` for `age_ms`, while timed overrides used Linux boot time. On Linux the monotonic clock excludes time suspended. An old power sample could therefore still look fresh when an override expired across sleep and before `tuf-resample` provided another observation. GUI receipt and confirmation timers had the same limitation.
+
+`crates/protocol/src/lib.rs::BootInstant` uses the existing `now_ms` boot clock. Central age starts before sampling. The dashboard conservatively adds elapsed time from before the status request, including the controller round trip and any Niri wait. This may overestimate age by time already included in the controller reply. On-demand graphics, Dynamic Boost and supervised render preview windows also start at request time, so delayed replies cannot grant a new 15 seconds. Existing explicit revert and cancellation paths remain independent of new-start freshness.
+
+The synthetic clock test covers 14,999 ms, the 15,000 ms boundary, a 90 s advance and reversed time. This is an age bound, not a suspend detector. A short sleep can still leave an observation inside the window. No actual laptop suspend, new hardware probe or stress was required. Resume sampling, current context checks and explicit confirmation remain necessary.
+
 ## External power confirmation
 
 [Q114](../architecture/decisions.md#q114--charging-event-stabilization) and [Q152](../architecture/decisions.md#q152--automation-stability-and-cooldowns) separate protective reductions from upgrades. The legacy timer in `nix/module.nix` waits four seconds after any source event. Before this change the release replay for battery at 0 ms → AC at 100 ms → battery at 200 ms selected Silent → Render → Silent with an AC rule. That middle selection was not evidence of an established supply.
