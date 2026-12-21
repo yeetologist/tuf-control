@@ -51,6 +51,29 @@ pkgs.testers.runNixOSTest {
     before = json.loads(machine.succeed(fixture("inspect")))
     assert before["supported"] and before["boost"] and before["fans"]["gpu_enabled"], before
     assert before["battery"]["threshold_percent"] == 80, before
+    assert before["asus_graphics"] == dict(mux_optimus=None, dgpu_disabled=None)
+    assert "error" in before["graphics"]
+    wmi = sys + "/devices/platform/asus-nb-wmi"
+    gpu = sys + "/bus/pci/devices/0000:01:00.0"
+    panel = gpu + "/drm/card1/card1-eDP-1"
+    machine.succeed(f"mkdir -p {panel} {gpu}/power; ln -s nvidia {gpu}/driver")
+    machine.succeed(f"echo 0x030000 >{gpu}/class; echo 0x10de >{gpu}/vendor; echo 0x2860 >{gpu}/device")
+    machine.succeed(f"echo 0 >{wmi}/gpu_mux_mode; echo 0 >{wmi}/dgpu_disable; echo active >{gpu}/power/runtime_status")
+    machine.succeed(f"echo connected >{panel}/status; echo enabled >{panel}/enabled")
+    def observe():
+        return json.loads(machine.succeed(fixture('inspect').replace('exec tuf-recover', 'exec runuser -u operator -- tuf-recover')))
+    dedicated = observe()
+    assert dedicated['asus_graphics'] == dict(mux_optimus=False, dgpu_disabled=False)
+    assert dedicated['graphics']['active_nvidia'] == '0000:01:00.0'
+    assert dedicated['graphics']['devices'][0]['edp'] == [dict(connector='card1-eDP-1',status='connected',enabled=True)]
+    machine.succeed(f"echo 1 >{wmi}/gpu_mux_mode; echo suspended >{gpu}/power/runtime_status")
+    sleeping = observe()
+    assert sleeping['asus_graphics'] == dict(mux_optimus=True, dgpu_disabled=False)
+    assert sleeping['graphics']['active_nvidia'] is None and sleeping['graphics']['devices'][0]['edp'] is None
+    machine.succeed(f"rm {gpu}/class")
+    incomplete = observe()
+    assert 'error' in incomplete['graphics'] and incomplete['asus_graphics']==sleeping['asus_graphics']
+    machine.succeed(f"sha256sum {wmi}/gpu_mux_mode {wmi}/dgpu_disable {gpu}/power/runtime_status >/run/graphics-before")
     machine.succeed("touch /run/tuf-control.sock")
     rc, output = machine.execute(fixture("safe"))
     assert rc == 1 and "socket still present" in output, output
@@ -69,6 +92,9 @@ pkgs.testers.runNixOSTest {
     report = json.loads(output)
     assert rc == 2 and not report["custom_curves"]["verified"] and report["boost"]["verified"], report
     machine.succeed(f"test $(cat {boost}) = 0 && test $(cat {battery}/charge_control_end_threshold) = 80")
+    machine.succeed("sha256sum -c /run/graphics-before")
+    machine.fail("systemctl start supergfxd.service")
+    machine.fail("systemctl start nvidia-powerd.service")
     machine.succeed("cd /var/lib; sha256sum -c /run/markers; test $(cat tuf-control/undervolted) = older-boot")
   '';
 }

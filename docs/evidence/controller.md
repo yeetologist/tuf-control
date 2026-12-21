@@ -130,7 +130,7 @@ This verifies restoration after loss of conventional AC, not a physical charge c
 
 Implemented the standalone `tuf-recover` binary (`crates/recovery`) and conservative hardware helper (`crates/hardware/src/recovery.rs`) independently of `tuf-controld`, GPUI and persistent state files.
 
-- `tuf-recover inspect` is read-only and works unprivileged, reporting `recovery_boot` (from `/proc/cmdline` containing `tuf_control.recovery=1`), passive platform/supply/fan observations and battery telemetry.
+- `tuf-recover inspect` is read-only and works unprivileged, reporting `recovery_boot` (from `/proc/cmdline` containing `tuf_control.recovery=1`), passive platform/supply/fan observations, battery telemetry and [independent graphics evidence](graphics.md#graphics-inspection-on-the-recovery-console).
 - `tuf-recover safe` requires root, `tuf_control.recovery=1`, an unheld root-owned `0600` `/run/tuf-control.lock`, absence of legacy and central controller sockets, and all 16 known TUF/competing writer units masked and inactive via `systemctl show` under a 3 s timeout.
 - Preflight verifies FA507UI DMI product, board name and Ryzen 9 8945H CPU before any write. It then independently attempts to disable CPU boost (`0`) and release both ASUS custom fan curves (`2`, verified against a unique canonicalized `asus-nb-wmi/hwmon` device handle) without touching battery thresholds, display, lighting, configuration or recovery markers.
 - Results are emitted as JSON with `outcome: "recovery_incomplete"` and exit code `2` so callers never mistake verified kernel flags for full stock restoration (`curve_optimizer`, `cpu_limits`, `gpu_tuning` and `physical_cooling` remain explicitly `unverified`).

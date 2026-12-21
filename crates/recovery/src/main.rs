@@ -5,12 +5,14 @@ use std::{
     path::Path,
     process::ExitCode,
 };
-use tuf_hardware::{battery, discovery};
+use tuf_hardware::{battery, discovery, graphics};
 
 fn inspect() -> Value {
     let sys = Path::new("/sys");
     let mut v = discovery::snapshot(sys, Path::new("/proc/cpuinfo"));
     v["recovery_boot"] = json!(gate::recovery_boot());
+    v["asus_graphics"] = json!(graphics::asus_graphics(sys));
+    v["graphics"] = graphics::inventory(sys).unwrap_or_else(|e| json!({"error":e.to_string()}));
     v["battery"] = match battery::discover(sys) {
         Ok(device) => {
             json!({"name":device.name(),"threshold_percent":device.threshold().ok(),"telemetry":device.telemetry()})
