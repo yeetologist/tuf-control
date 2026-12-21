@@ -26,7 +26,22 @@
   machine.succeed('test ! -e /run/tuf-mux/attempted')
   inspect(True,'0000:66:00.0')
   arm('AsusMuxDgpu')
+  def withdraw(replace):
+      machine.succeed('rm -f '+mirror+' /run/gfx/result; mkfifo '+mirror)
+      machine.succeed('(rc=0; '+call()+'SetMode u 5 || rc=$?; echo $rc >/run/gfx/result) </dev/null >/run/gfx/reply 2>&1 &')
+      change='mv '+permit+' /run/gfx/old; cp /run/gfx/old '+permit if replace else 'rm '+permit
+      machine.succeed('timeout 10 sh -ec "exec 3>'+mirror+'; '+change+'; rm '+mirror+'; ln '+mux+' '+mirror+'; echo 1 >&3"')
+      machine.wait_until_succeeds('test -s /run/gfx/result',timeout=10)
+      assert read('/run/gfx/result')=='1' and 'GFX fail:' in read('/run/gfx/reply'),read('/run/gfx/reply')
+      assert read(mux)==read(mirror)=='1'
+      unchanged()
+  withdraw(False)
+  machine.succeed('test ! -e /run/tuf-mux/attempted')
+  inspect(True,'0000:66:00.0')
+  arm('AsusMuxDgpu')
   assert machine.succeed(call()+'SetMode u 5').strip()=='u 1'
+  machine.succeed('test ! -e '+permit+' && test -f /run/tuf-mux/attempted')
+  machine.fail('rm '+permit)
   assert machine.succeed(call()+'PendingMode').strip()=='u 5'
   assert read(mirror)==read(mux)=='0'
   inspect(False,'0000:66:00.0')
@@ -40,4 +55,15 @@
   inspect(False,'0000:01:00.0')
   machine.fail('systemctl is-active fixture-return')
   unchanged()
+  machine.succeed('echo 1 >/var/lib/fake-mux')
+  machine.reboot()
+  isolated()
+  machine.succeed('systemctl start fixture-return')
+  arm('AsusMuxDgpu')
+  withdraw(True)
+  machine.succeed('test -f /run/tuf-mux/attempted')
+  machine.fail(call()+'Mode')
+  machine.fail(call()+'SetMode u 5')
+  machine.fail('systemctl restart fixture-return')
+  inspect(True,'0000:66:00.0')
 ''

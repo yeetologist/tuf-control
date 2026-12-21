@@ -2,8 +2,31 @@ use crate::{
     actions::{StagedAction, UserActionRequired},
     controller::CtrlGraphics,
 };
-use std::sync::{atomic::AtomicBool, Arc};
+use std::{
+    io::Read,
+    sync::{atomic::AtomicBool, Arc},
+};
 use zbus::{message::Header, Connection};
+
+const PERMIT: &str = "/run/tuf-mux/permit";
+
+fn check_permit(file: &fs::File, expected: &str) -> Result<(), GfxError> {
+    let meta = file.metadata()?;
+    require(meta.is_file() && meta.uid() == 0 && meta.nlink() == 1)?;
+    let mut contents = String::new();
+    file.take(expected.len() as u64 + 1)
+        .read_to_string(&mut contents)?;
+    require(contents == expected)
+}
+
+fn claim(permit: &fs::File, expected: &str) -> Result<(), GfxError> {
+    fs::hard_link(PERMIT, ATTEMPT)?;
+    let claimed = fs::symlink_metadata(ATTEMPT)?;
+    let original = permit.metadata()?;
+    require(claimed.dev() == original.dev() && claimed.ino() == original.ino())?;
+    fs::remove_file(PERMIT)?;
+    check_permit(&fs::File::open(ATTEMPT)?, expected)
+}
 
 pub(crate) async fn stage(
     ctrl: &CtrlGraphics,
@@ -27,14 +50,13 @@ pub(crate) async fn stage(
         _ => return Err(GfxError::ParseMode),
     };
     let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
-    let permit = fs::read_to_string(format!("{DIR}/permit"))?;
-    require(permit == format!("{} {} {target:?}\n", boot.trim(), owner.as_str()))?;
+    let expected = format!("{} {} {target:?}\n", boot.trim(), owner.as_str());
+    require(fs::symlink_metadata(PERMIT)?.is_file())?;
+    let permit = fs::File::open(PERMIT)?;
+    check_permit(&permit, &expected)?;
     let mut gpu = ctrl.dgpu.lock().await;
     require(config.pending_mode.is_none() && load()?.mode == config.mode)?;
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(ATTEMPT)?;
+    claim(&permit, &expected)?;
     action
         .perform(target, &mut gpu, Arc::new(AtomicBool::new(false)))
         .await?;
