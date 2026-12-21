@@ -5,6 +5,7 @@ mod display;
 mod draft;
 mod policy;
 mod powerd;
+mod switch;
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -40,6 +41,7 @@ policy history | restore REV | migrate FILE [--apply] | import FILE | export ID 
 profile list | show ID | apply ID [--pin] | duplicate ID NEW | rename ID NAME | delete ID | put ID FILE
 fan list | put ID FILE | delete ID | verify ID
 gpu status | gpu probe | gpu curve (explicit NVIDIA or LACT V/F inspection; may affect runtime power)
+gpu switch hybrid|dedicated [--confirm] (guarded Managed MUX switch; reboot required)
 gpu audit (private LACT + direct NVML recovery checks; may affect runtime power)
 gpu compare BEFORE AFTER (offline comparison of saved gpu status JSON)
 gpu review FILE (offline LACT curve limits and rollback warnings)
@@ -172,6 +174,10 @@ fn run(a: &[&str], interactive: bool) -> Result<()> {
     }
     if let ["gpu", "render", rest @ ..] = a {
         return show(&powerd::render(rest)?);
+    }
+    if let ["gpu", "switch", rest @ ..] = a {
+        let reply = switch::run(rest)?;
+        return output(&controller_output(&reply, interactive)?);
     }
     if let ["gpu", "powerd", rest @ ..] = a {
         return show(&powerd::run(rest)?);

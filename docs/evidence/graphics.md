@@ -831,6 +831,16 @@ These are simulated firmware values and inventory links, not PCI recovery on the
 
 Verified offline with unit tests and the packaged `test-supergfx-return` and `test-recovery` NixOS VM suites. This is synthetic firmware evidence only, not physical dGPU disable/enable verification on the FA507UI.
 
+### Controller-initiated Hybrid/Dedicated switching
+
+Added default-off `services.tuf-control.graphicsSwitch` (`TUF_GRAPHICS_SWITCH=1` in Managed mode) and `Request::GpuSwitch { target, expected_source }` across `tuf-protocol`, `tuf-controld`, `tufctl`, and GPUI (`crates/daemon/src/controller/graphics/switch.rs`, `crates/cli/src/switch.rs`, `crates/gui/src/graphics.rs`).
+
+- Restricts controller switching exclusively to `Hybrid` and `AsusMuxDgpu` (never `Integrated`), requires `Managed` mode, exclusive hardware lock, `graphics_lock`, zero pending graphics service jobs, idle `supergfxd` matching `expected_source`, zero preview blockers, root-only `0700` `/run/tuf-mux`, no existing permit/attempt, and no `/var/lib/tuf-mux/unresolved.json`.
+- Writes a single-use, boot-and-owner-bound `/run/tuf-mux/permit` (`0600`), invokes `SetMode` directly on the pinned unique D-Bus owner, cleans up any unconsumed permit on error, and re-observes backend and ASUS firmware state honestly (`required_action: "Reboot"`, `review_required: true`).
+- `tufctl gpu switch hybrid|dedicated --confirm` rejects unconfirmed calls and `integrated`; GPUI renders `"Stage Hybrid · reboot required"` / `"Stage Dedicated · reboot required"` only on fresh Managed observations with unblocked `switchable_targets`.
+
+Verified offline with unit tests, `nix flake check`, and the packaged `test-supergfx-switch` (full round-trip `AsusMuxDgpu → Hybrid → reboot → blocked by unresolved journal → review → Hybrid → AsusMuxDgpu → reboot`) and `test-supergfx` NixOS VM suites. This is synthetic VM evidence only, not physical MUX switch verification.
+
 ### PCI rescan scope in a recovery guest
 
 The [failed re-enable](#guest-re-enable-and-failed-rescan) leaves a distinct recovery problem: rediscovering functions when the disable flag is already clear. Linux 7.3.5 [PCI sysfs ABI](https://github.com/gregkh/linux/blob/v7.3.5/Documentation/ABI/testing/sysfs-bus-pci) and [`drivers/pci/pci-sysfs.c`](https://github.com/gregkh/linux/blob/v7.3.5/drivers/pci/pci-sysfs.c) distinguish three scopes. `rescan_store` covers all buses. `dev_rescan_store` scans the device's **parent** bus, so selecting the bridge device itself includes its siblings. `bus_rescan_store` targets that bus and descendants. For an empty non-root bus it uses [`pci_rescan_bus_bridge_resize`](https://github.com/gregkh/linux/blob/v7.3.5/drivers/pci/probe.c), which can assign bridge resources before adding devices. This is not a read-only operation or limited to one function.

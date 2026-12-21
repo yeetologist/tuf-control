@@ -13,6 +13,7 @@ impl Panel {
             Request::GpuProbe {} => Some("can_probe"),
             Request::GpuCurve {} => Some("can_read_curve"),
             Request::GpuAudit {} => Some("can_audit"),
+            Request::GpuSwitch { .. } => Some("can_switch"),
             _ => return,
         };
         if self.busy
@@ -50,6 +51,42 @@ impl Panel {
         })
         .detach();
     }
+    fn switch_buttons(mut actions: Div, data: &Value, cx: &mut Context<Self>) -> Div {
+        if data["can_switch"] != true {
+            return actions;
+        }
+        let Ok(source) = serde_json::from_value::<tuf_core::graphics::Mode>(
+            data["supergfxd"]["reported"].clone(),
+        ) else {
+            return actions;
+        };
+        for entry in data["switchable_targets"].as_array().into_iter().flatten() {
+            let Ok(target) = serde_json::from_value::<tuf_core::graphics::Mode>(entry.clone())
+            else {
+                continue;
+            };
+            let (id, label) = match target {
+                tuf_core::graphics::Mode::Hybrid => {
+                    ("gpu-switch-hybrid", "Stage Hybrid · reboot required")
+                }
+                tuf_core::graphics::Mode::AsusMuxDgpu => {
+                    ("gpu-switch-dedicated", "Stage Dedicated · reboot required")
+                }
+                _ => continue,
+            };
+            actions = actions.child(button(id, label, false, cx, move |p, c| {
+                p.graphics_request(
+                    Request::GpuSwitch {
+                        target,
+                        expected_source: source,
+                    },
+                    c,
+                );
+            }));
+        }
+        actions
+    }
+
     pub(super) fn graphics_card(&self, cx: &mut Context<Self>) -> Div {
         let mut actions = row()
             .flex_wrap()
@@ -91,6 +128,9 @@ impl Panel {
                 cx,
                 |p, c| p.graphics_request(Request::GpuAudit {}, c),
             ));
+        }
+        if fresh {
+            actions = Self::switch_buttons(actions, data, cx);
         }
         if data["vf_curve"].is_object() {
             actions = actions.child(button(

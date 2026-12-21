@@ -1,3 +1,4 @@
+mod switch;
 use super::{Controller, LactAccess, lact::Session};
 use serde_json::{Value, json};
 use std::{
@@ -394,43 +395,109 @@ impl Controller {
         recheck()
     }
 
-    pub(super) fn graphics(&self, request: &Request) -> Result<Value> {
-        let probe = matches!(request, Request::GpuProbe {});
-        let curve = matches!(request, Request::GpuCurve {});
-        let private = self.mode == "managed" && self.paths.lact == LactAccess::Private;
-        let audit = matches!(request, Request::GpuAudit {});
-        let vf = self.mode == "managed"
+    fn stage_switch(
+        &self,
+        c: Option<&Connection>,
+        observation: Option<&(String, Switching)>,
+        pending_job: Option<bool>,
+        req: switch::Transition,
+        tracker: &mut tuf_core::graphics::Tracker,
+        v: &mut Value,
+    ) -> Result<()> {
+        if pending_job != Some(false) {
+            return Err(Error::other(
+                "graphics service state unavailable or job pending",
+            ));
+        }
+        let run_dir = self
+            .paths
+            .graphics_switch
+            .as_deref()
+            .ok_or_else(|| Error::other("controller graphics switching disabled"))?;
+        let c = c.ok_or_else(|| Error::other("missing system bus"))?;
+        let (owner, state) =
+            observation.ok_or_else(|| Error::other("supergfxd unavailable or unstable"))?;
+        let receipt = switch::execute(c, owner, state, req, v.get("previews"), run_dir)?;
+        let refreshed = backend(c);
+        v["last_transition"] =
+            json!(tracker.observe(refreshed.as_ref().map(|(o, s)| (o.as_str(), s))));
+        let refreshed_state = refreshed.as_ref().map(|(_, s)| s);
+        v["supergfxd"] = json!(refreshed_state);
+        let asus = asus_graphics(&self.paths.sys);
+        v["asus_graphics"] = json!(asus);
+        let open = sessions(c);
+        v["graphical_sessions"] = json!(open);
+        let previews = refreshed_state
+            .map(|s| s.previews(open, &v["services"], pending_job, asus, &v["devices"]));
+        v["previews"] = json!(previews);
+        let targets = switch::switchable_targets(
+            true,
+            refreshed_state,
+            v.get("previews"),
+            std::path::Path::new(switch::JOURNAL),
+        );
+        v["can_switch"] = json!(!targets.is_empty());
+        v["switchable_targets"] = json!(targets);
+        v["can_probe"] = json!(false);
+        v["can_read_curve"] = json!(false);
+        v["can_audit"] = json!(false);
+        v["switched"] = receipt;
+        Ok(())
+    }
+
+    fn graphics_access(
+        &self,
+        request: &Request,
+    ) -> Result<(bool, bool, bool, bool, Option<std::fs::File>)> {
+        let managed = self.mode == "managed";
+        let switch_enabled = managed && self.paths.graphics_switch.is_some();
+        let private = managed && self.paths.lact == LactAccess::Private;
+        let vf = managed
             && self.paths.lact != LactAccess::Profiles
             && !self.paths.cooling
             && self.paths.powerd.is_none();
-        if audit && !(private && vf && self.paths.nvml.is_some()) {
-            return Err(Error::other("private LACT audit disabled"));
+        let enabled = managed && self.paths.nvml.is_some();
+        match request {
+            Request::GpuSwitch { .. } if !switch_enabled => {
+                return Err(Error::other("controller graphics switching disabled"));
+            }
+            Request::GpuAudit {} if !(private && vf && self.paths.nvml.is_some()) => {
+                return Err(Error::other("private LACT audit disabled"));
+            }
+            Request::GpuCurve {} if !vf => {
+                return Err(Error::other("LACT V/F inspection disabled"));
+            }
+            Request::GpuProbe {}
+                if self.powerd_enabled()
+                    && matches!(
+                        self.powerd_status()["journal"]["stage"].as_str(),
+                        Some("running" | "starting" | "stopping")
+                    ) =>
+            {
+                return Err(Error::other("NVML reserved for Dynamic Boost supervision"));
+            }
+            Request::GpuProbe {} if !enabled => {
+                return Err(Error::other("NVML inspection disabled"));
+            }
+            _ => {}
         }
-        let _lease = if audit {
+        let lease = if matches!(request, Request::GpuAudit {} | Request::GpuSwitch { .. }) {
             Some(self.paths.lock()?)
         } else {
             None
         };
-        if curve && !vf {
-            return Err(Error::other("LACT V/F inspection disabled"));
-        }
+        Ok((switch_enabled, private, vf, enabled, lease))
+    }
+
+    pub(super) fn graphics(&self, request: &Request) -> Result<Value> {
+        let probe = matches!(request, Request::GpuProbe {});
+        let curve = matches!(request, Request::GpuCurve {});
+        let audit = matches!(request, Request::GpuAudit {});
+        let (switch_enabled, private, vf, enabled, _lease) = self.graphics_access(request)?;
         let mut tracker = self
             .graphics_lock
             .try_lock()
             .map_err(|_| Error::other("graphics observation busy"))?;
-        let enabled = self.mode == "managed" && self.paths.nvml.is_some();
-        if probe
-            && self.powerd_enabled()
-            && matches!(
-                self.powerd_status()["journal"]["stage"].as_str(),
-                Some("running" | "starting" | "stopping")
-            )
-        {
-            return Err(Error::other("NVML reserved for Dynamic Boost supervision"));
-        }
-        if probe && !enabled {
-            return Err(Error::other("NVML inspection disabled"));
-        }
         let mut v = tuf_hardware::graphics::inventory(&self.paths.sys)?;
         v["writable"] = json!(false);
         v["owner"] = json!("unmanaged");
@@ -472,6 +539,33 @@ impl Controller {
         v["can_probe"] = json!(can_probe);
         v["private_lact"] = json!(private);
         v["can_audit"] = json!(private && can_curve && enabled);
+        let targets = switch::switchable_targets(
+            switch_enabled,
+            backend_state,
+            v.get("previews"),
+            std::path::Path::new(switch::JOURNAL),
+        );
+        v["graphics_switch_enabled"] = json!(switch_enabled);
+        v["can_switch"] = json!(!targets.is_empty());
+        v["switchable_targets"] = json!(targets);
+        if let Request::GpuSwitch {
+            target,
+            expected_source,
+        } = *request
+        {
+            self.stage_switch(
+                c.as_ref(),
+                observation.as_ref(),
+                pending,
+                switch::Transition {
+                    target,
+                    expected_source,
+                },
+                &mut tracker,
+                &mut v,
+            )?;
+            return Ok(v);
+        }
         if probe || curve || audit {
             let recheck = || {
                 if (curve || audit)

@@ -7,6 +7,7 @@ let
   launcher = import ./render.nix { inherit pkgs; };
   trial = managed && cfg.dynamicBoostTrial;
   supervised = cfg.dynamicBoostManualSequence != null;
+  graphicsSwitch = managed && cfg.graphicsSwitch;
   nvml = managed && cfg.nvmlProbe;
   accessories = managed && cfg.nativeAccessories;
   cpu = managed && cfg.managedCpu;
@@ -178,6 +179,7 @@ in {
           TUF_LACT_OVERRIDE = "${config.systemd.units."lactd.service".unit}/lactd.service";
         }
         // lib.optionalAttrs (managed && cfg.lactCurve) { TUF_LACT_CURVE = "1"; }
+        // lib.optionalAttrs graphicsSwitch { TUF_GRAPHICS_SWITCH = "1"; }
         // lib.optionalAttrs nvml { TUF_NVML = "1"; }
         // lib.optionalAttrs accessories { TUF_ACCESSORIES = "1"; }
         // lib.optionalAttrs cfg.niriSession { TUF_NIRI = "1"; }
@@ -211,9 +213,9 @@ in {
       } // lib.optionalAttrs managed {
         StateDirectory = "tuf-control-central";
         StateDirectoryMode = "0700";
-        ReadWritePaths = [ "/run/tuf-control.lock" ];
+        ReadWritePaths = [ "/run/tuf-control.lock" ] ++ lib.optional graphicsSwitch "/run/tuf-mux";
       };
     };
-    systemd.tmpfiles.rules = lib.optional managed "f /run/tuf-control.lock 0600 root root -";
+    systemd.tmpfiles.rules = lib.optional managed "f /run/tuf-control.lock 0600 root root -" ++ lib.optional graphicsSwitch "d /run/tuf-mux 0700 root root -";
   };
 }

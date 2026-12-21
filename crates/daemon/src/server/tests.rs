@@ -47,6 +47,7 @@ impl Fixture {
             cooling: false,
             display: false,
             lact: crate::controller::LactAccess::Profiles,
+            graphics_switch: None,
             nvml: None,
             renderer: None,
             powerd: None,

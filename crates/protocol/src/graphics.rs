@@ -148,6 +148,23 @@ fn transitions(v: &Value) -> Vec<String> {
                 .map_or_else(|| "unknown".into(), |n| n.to_string())
         ),
     ];
+    if let Some(sw) = v["switched"].as_object() {
+        rows.push(format!(
+            "Staged switch · {} → {} · Required {} · Physical routing unverified until reboot",
+            text(&sw["source"]),
+            text(&sw["target"]),
+            text(&sw["required_action"])
+        ));
+    } else if v["graphics_switch_enabled"] == true {
+        rows.push(format!(
+            "Controller switching · {}",
+            if v["can_switch"] == true {
+                "Available for unblocked Hybrid/Dedicated targets (reboot required)"
+            } else {
+                "Blocked or unresolved attempt pending"
+            }
+        ));
+    }
     for p in v["previews"].as_array().into_iter().flatten() {
         rows.push(format!(
             "Preview only · {} → {}",

@@ -35,6 +35,7 @@ pub(super) struct Paths {
     pub cooling: bool,
     pub display: bool,
     pub lact: LactAccess,
+    pub graphics_switch: Option<PathBuf>,
     pub nvml: Option<PathBuf>,
     pub renderer: Option<PathBuf>,
     pub powerd: Option<PathBuf>,
@@ -79,6 +80,8 @@ impl Default for Paths {
             } else {
                 LactAccess::Profiles
             },
+            graphics_switch: (std::env::var("TUF_GRAPHICS_SWITCH").as_deref() == Ok("1"))
+                .then(|| PathBuf::from("/run/tuf-mux")),
             nvml: (std::env::var("TUF_NVML").as_deref() == Ok("1"))
                 .then(|| PathBuf::from("/run/tuf-nvml.sock")),
             accessories: std::env::var("TUF_ACCESSORIES").as_deref() == Ok("1"),
@@ -346,7 +349,8 @@ impl Controller {
             Request::GpuStatus {}
             | Request::GpuProbe {}
             | Request::GpuCurve {}
-            | Request::GpuAudit {} => self.graphics(request),
+            | Request::GpuAudit {}
+            | Request::GpuSwitch { .. } => self.graphics(request),
             Request::DisplayPolicy => self.paths.display_policy(self.mode == "managed"),
             Request::AccessoriesStatus => {
                 let s = self.status()?;

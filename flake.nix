@@ -35,6 +35,7 @@
       test-supergfx-verify-hybrid = import ./nix/test-supergfx.nix { inherit pkgs; package = app; verifyMode = "Hybrid"; };
       test-supergfx-return = import ./nix/test-supergfx.nix { inherit pkgs backend; package = app; console = true; };
       test-supergfx = import ./nix/test-supergfx.nix { inherit pkgs backend; package = app; };
+      test-supergfx-switch = import ./nix/test-supergfx.nix { inherit pkgs backend; package = app; controllerSwitch = true; };
       tuf-session = app;
       default = app; tuf-control = app; tufctl = app; tuf-controld = app;
       test-legacy-order = import ./nix/test-legacy-order.nix { inherit pkgs; package = app; };
