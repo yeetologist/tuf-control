@@ -466,6 +466,14 @@ in pkgs.testers.runNixOSTest {
     s = run()
     assert s['can_probe'] and s['supergfxd']['supported'] == ['AsusMuxDgpu'],s
     assert s['previews'][0]['action']=='Reboot' and s['previews'][0]['blockers'],s
+    hybrid,integrated,dedicated=s['previews']
+    assert integrated['action']=='Reboot' and 'Leaving dedicated initially changes only the MUX' in integrated['warnings']
+    assert any('Integrated startup' in b and 'kill GPU clients' in b for b in integrated['blockers'])
+    assert not any('Integrated startup' in b for p in [hybrid,dedicated] for b in p['blockers'])
+    assert any('Hybrid startup' in w for w in hybrid['warnings']) and not dedicated['warnings']
+    output=machine.succeed(terminal)
+    assert 'Blocked: Integrated startup can stop the NVIDIA power service, kill GPU clients' in output,output
+    assert 'Note: Hybrid startup may rescan PCI' in output,output
     assert accepted()==0
     machine.succeed(op('status')+' >/var/tmp/dedicated.json')
     machine.fail(op('limit 95 --apply'))

@@ -531,6 +531,15 @@ A synthetic active/exited `asus-shutdown.service` appeared in `services`, but no
 
 `core::graphics::Switching::preview` supplies these warnings through the existing JSON, CLI and GPUI rows. `nix/test-graphics.nix` checks both entry previews, including the Integrated-only note, and packaged terminal output. The VM saw no `SetMode` or helper access from these status reads. This does not simulate successful switching, verify the physical panel or provide a cancellation API.
 
+### Startup after leaving dedicated graphics
+
+The immediate MUX-only warning was accurate but incomplete. In supergfxctl 5.2.7 `src/daemon.rs` calls `CtrlGraphics::reload` on startup. `controller.rs::do_boot_tasks` runs `special_asus.rs::asus_boot_safety_check` before selecting `actions.rs::StagedAction::action_list_for_boot`. The reconciled mode can differ from the requested target. The switch preview now separates the immediate action from these conditional startup effects:
+
+- **Integrated:** for NVIDIA the startup path can stop stock powerd, call `kill_nvidia_lsof`, unload GPU drivers and unbind/remove PCI devices. This is a blocker even if there are no current graphical sessions or the configured hotplug method is `None`. A missing `lsof` can skip termination but does not establish safe removal.
+- **Hybrid:** the startup path can rescan PCI, load drivers and request a stock powerd start. Current service inactivity does not predict the next boot. Neither path proves display routing or which services will actually start.
+
+`core::graphics::Switching::preview` previously omitted the Integrated blocker with zero sessions and an advertised destination. The regression covers all three hotplug policies, zero, nonzero and unknown session counts, the same-mode case and conflicting reports. `nix/test-graphics.nix` uses the dedicated-only advertisement from `zbus_iface.rs::supported`; the existing not-advertised blocker remains. The shared JSON and terminal rows are checked without invoking a switch, client termination or driver probe. No central switching or cancellation action was added.
+
 ### Configured dGPU hotplug policy
 
 The old `controller::graphics::switching` discarded the last member of supergfxd 5.2.7 `Config`. The private audit VM changed only that field during the first LACT configuration read and `gpu curve` still succeeded. It is now decoded as `supergfxd.hotplug_type` and included in the paired observations and inspection rechecks. An unknown variant makes the backend unavailable, not `None`.

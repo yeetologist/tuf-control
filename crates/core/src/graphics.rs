@@ -270,6 +270,15 @@ impl Switching {
                 warnings.push("Verify display routing after reboot");
                 if self.reported == AsusMuxDgpu {
                     warnings.push("Leaving dedicated initially changes only the MUX");
+                    if target == Integrated {
+                        blockers.push(
+                            "Integrated startup can stop the NVIDIA power service, kill GPU clients, unload drivers and remove PCI devices",
+                        );
+                    } else {
+                        warnings.push(
+                            "Hybrid startup may rescan PCI, load drivers and start the NVIDIA power service",
+                        );
+                    }
                 } else {
                     warnings.push(
                         "supergfxd may restore the NVIDIA Vulkan ICD and start nvidia-powerd",
@@ -543,6 +552,53 @@ mod tests {
             assert_eq!(
                 p.blockers.iter().any(|b| b.contains("not advertised")),
                 target != AsusMuxDgpu
+            );
+        }
+    }
+
+    #[test]
+    fn dedicated_exit_distinguishes_integrated_startup_from_immediate_mux_work() {
+        for hotplug_type in [Hotplug::None, Hotplug::Std, Hotplug::Asus] {
+            let mut s = Switching {
+                reported: AsusMuxDgpu,
+                configured: AsusMuxDgpu,
+                supported: vec![Hybrid, Integrated, AsusMuxDgpu],
+                pending: None,
+                required: Action::Nothing,
+                always_reboot: false,
+                no_logind: false,
+                hotplug_type,
+            };
+            for sessions in [Some(0), Some(1), None] {
+                let p = s.preview(Integrated, sessions);
+                assert_eq!(p.action, Some(Action::Reboot));
+                assert!(
+                    p.warnings
+                        .contains(&"Leaving dedicated initially changes only the MUX")
+                );
+                assert!(!p.warnings.iter().any(|w| w.contains("Hybrid startup")));
+                assert!(
+                    s.preview(Hybrid, sessions)
+                        .warnings
+                        .iter()
+                        .any(|w| w.contains("Hybrid startup"))
+                );
+                assert!(p.blockers.iter().any(|b| b.contains("Integrated startup") && b.contains("kill GPU clients")));
+                for target in [Hybrid, AsusMuxDgpu] {
+                    assert!(
+                        !s.preview(target, sessions)
+                            .blockers
+                            .iter()
+                            .any(|b| b.contains("Integrated startup"))
+                    );
+                }
+            }
+            s.configured = Hybrid;
+            assert!(
+                !s.preview(Integrated, Some(0))
+                    .blockers
+                    .iter()
+                    .any(|b| b.contains("Integrated startup"))
             );
         }
     }
