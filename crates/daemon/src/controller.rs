@@ -42,6 +42,7 @@ pub(super) struct Paths {
     pub accessories: bool,
     pub ryzen: Option<PathBuf>,
     pub legacy: PathBuf,
+    pub benchmark: PathBuf,
     pub units: PathBuf,
     pub sys: PathBuf,
     pub cpuinfo: PathBuf,
@@ -88,6 +89,7 @@ impl Default for Paths {
                 .map(PathBuf::from)
                 .filter(|p| p.starts_with("/nix/store")),
             legacy: "/var/lib/tuf-control".into(),
+            benchmark: "/var/lib/tuf-bench".into(),
             units: "/etc/systemd/system".into(),
             sys: "/sys".into(),
             cpuinfo: "/proc/cpuinfo".into(),
@@ -105,6 +107,21 @@ fn boot_id(file: &Path) -> Result<String> {
     Ok(id)
 }
 impl Paths {
+    fn benchmark_clear(&self) -> Result<()> {
+        use std::io::ErrorKind;
+        match self.benchmark.symlink_metadata() {
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+            Ok(dir) if dir.is_dir() => (),
+            _ => return Err(Error::other("legacy benchmark state directory unavailable")),
+        }
+        match self.benchmark.join("active.json").symlink_metadata() {
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+            Ok(_) => Err(Error::other(
+                "legacy benchmark active or interrupted; inspect recovery state",
+            )),
+            Err(_) => Err(Error::other("legacy benchmark marker unavailable")),
+        }
+    }
     fn battery(&self, managed: bool, supported: bool) -> Value {
         let mut state = json!({"owner":"unmanaged","writable":false,"interrupted":false});
         let device = match battery::discover(&self.sys) {

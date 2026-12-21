@@ -114,6 +114,13 @@ in {
     def release_writer():
         machine.succeed('systemctl list-jobs --no-legend | grep "tuf-clean-shutdown.service .*start .*waiting"')
         machine.succeed('systemctl stop tuf-clean-shutdown writer-gate')
+    marker='/var/lib/tuf-bench/active.json'
+    machine.succeed('mkdir -m 700 /var/lib/tuf-bench; echo interrupted >'+marker)
+    assert 'benchmark' in trial('status')['start_blocker']
+    for args in ['powerd trial','powerd trial --apply']:
+        assert 'benchmark' in machine.fail(op(args)+' 2>&1')
+    assert accepted()==0
+    machine.succeed('test ! -e '+journal+' && test ! -e /run/fixture/starts && grep -qx interrupted '+marker+' && rm '+marker)
     preview=trial('trial')['preview']
     mux='/run/fixture/sys/devices/platform/asus-nb-wmi/gpu_mux_mode'
     machine.succeed('echo 1 >'+mux)
@@ -162,6 +169,10 @@ in {
     machine.fail(op('probe'))
     assert trial('revert '+started['id'])['restoration_verified']
     restored()
+    trial('trial --apply')
+    machine.succeed('echo interrupted >'+marker+'; tuf-controld power-event')
+    assert 'benchmark' in restored()['reason']
+    machine.succeed('grep -qx interrupted '+marker+' && rm '+marker)
     trial('trial --apply')
     queue_writer()
     machine.succeed('tuf-controld power-event')

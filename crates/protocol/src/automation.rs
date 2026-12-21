@@ -107,6 +107,9 @@ pub fn central_lines(result: &Simulation, report: &Value) -> Vec<String> {
         ),
         reason(&result.decision),
     ];
+    if let Some(blocker) = report["benchmark_blocker"].as_str() {
+        rows.push(blocker.to_owned());
+    }
     if let Some(id) = report["command_preview"].as_str() {
         rows.push(format!("Command preview: {id} · until wrapper disconnects"));
     }

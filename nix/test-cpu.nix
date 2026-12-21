@@ -40,6 +40,8 @@ in pkgs.testers.runNixOSTest {
       serviceConfig.Type = "oneshot";
       serviceConfig.RemainAfterExit = true;
       script = ''
+        mkdir -m 700 /var/lib/tuf-bench
+        echo interrupted >/var/lib/tuf-bench/active.json
         mkdir -p /run/cpu/sys
         echo 'model name: AMD Ryzen 9 8945H' >/run/cpu/cpuinfo
         cd /run/cpu/sys
@@ -118,6 +120,18 @@ in pkgs.testers.runNixOSTest {
     journal = "/var/lib/tuf-control-central/cpu.json"
     def decision():
         return json.loads(machine.succeed(op("explain")))["decision"]["reason"]
+    bench = '/var/lib/tuf-bench/active.json'
+    machine.succeed('flock -n /run/tuf-control.lock true')
+    blocked = json.loads(machine.succeed(op('policy plan balanced')))
+    assert not blocked['executable'], 'CPU plan accepted interrupted benchmark'
+    assert decision() == 'recovery'
+    assert 'benchmark' in cpu('status')['error']
+    machine.fail(op('cpu workload balanced --apply'))
+    machine.fail(op('cooling factory quiet --apply'))
+    machine.fail("su -s /bin/sh operator -c 'tufctl run --preview-workload compile -- touch /tmp/ran'")
+    machine.succeed(f'test ! -e {smu}/commands && test ! -e {journal} && test ! -e /tmp/ran && grep -qx interrupted '+bench)
+    machine.succeed('rm '+bench+'; tuf-controld power-event')
+    machine.wait_until_succeeds(op('cpu workload balanced'),timeout=15)
     assert decision() == "disabled"
     assert len(cpu("status")["frequency"]["policies"]) == 16
     preview = cpu("workload balanced")

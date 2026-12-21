@@ -250,6 +250,9 @@ impl Controller {
         if let Some(r) = &last {
             info["journal"] = r.result((self.paths.now)());
         }
+        if let Err(error) = self.paths.benchmark_clear() {
+            info["start_blocker"] = json!(error.to_string());
+        }
         if self.paths.manual_sequence.is_some() {
             info["render_enabled"] = json!(false);
             info["renderer"] = Value::Null;

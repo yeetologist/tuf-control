@@ -126,6 +126,7 @@ impl Paths {
     }
     fn session(&self, journal: Option<&Journal>) -> Result<Session<'_>> {
         self.isolated()?;
+        self.benchmark_clear()?;
         let boot = boot_id(&self.boot)?;
         let device = cooling::discover(&self.sys, &self.cpuinfo)?;
         let identity = device.identity()?;

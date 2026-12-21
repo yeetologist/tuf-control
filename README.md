@@ -122,6 +122,8 @@ tuf-control --bench-compare docs/examples/benchmark.json
 
 The [synthetic example](docs/examples/benchmark.json) trades lower median time for higher CPU package energy. Both clients show the settings that changed and the variation across repeated runs. Ctrl+C in the comparison window copies the displayed lines as JSON; Escape closes it. [Input requirements and limitations](docs/evidence/benchmarks.md): unmatched conditions or any failed run invalidate the comparison. No controller, sudo, hardware access, stress test or settings change. This is separate from legacy `benchmark`.
 
+An [active or interrupted privileged legacy benchmark](docs/evidence/benchmarks.md#interrupted-legacy-benchmark) blocks Managed tuning and command previews even after the process exits. Check `tufctl explain` and preserve the recovery marker. Do not delete it or assume a reboot restored the previous settings.
+
 ### Manual platform and cooling (experimental)
 
 `services.tuf-control.nativeCooling = true;` opts **managed** deployments into manual control of the ACPI platform profile and both ASUS fan curves. Off by default, including in test specialisations. Disable competing tuners (including tuned and GameMode) and inspect running services before use. The module masks known conflicting units; this is not a lock against other privileged writers. A fresh isolated boot is preferable. Do not run the legacy stack alongside it.

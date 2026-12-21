@@ -54,6 +54,7 @@ impl Fixture {
             accessories: false,
             ryzen: None,
             legacy: self.0.join("legacy"),
+            benchmark: self.0.join("benchmark"),
             units: self.0.join("units"),
             now: || 100,
             policy: |_| crate::upower::Policy::Absent,
@@ -900,6 +901,56 @@ fn cpu_fixture(f: &Fixture) -> Result<Paths> {
         }
     }
     Ok(p)
+}
+
+#[test]
+fn interrupted_benchmark_blocks_cached_previews_without_consuming_the_marker() -> Result<()> {
+    use std::os::unix::fs::symlink;
+    let f = Fixture::new("benchmark-marker")?;
+    let paths = cpu_fixture(&f)?;
+    let dir = paths.benchmark.clone();
+    let marker = dir.join("active.json");
+    let c = Controller::new(paths, "managed");
+    let preview = tuf_protocol::cpu_preview(&c.handle(&Request::CpuStatus)?, "balanced")?;
+    let info = c.handle(&Request::CoolingStatus)?;
+    let target = serde_json::from_value(info["workloads"]["gaming"].clone())?;
+    let cooling = tuf_protocol::cooling_request(&info, target, Some("gaming"))?;
+    let explain = || c.handle(&Request::Explain {});
+    assert!(!dir.exists());
+    symlink("missing", &dir)?;
+    assert_eq!(explain()?["decision"]["reason"], "recovery");
+    fs::remove_file(&dir)?;
+    fs::create_dir(&dir)?;
+    fs::write(dir.join("runs.jsonl"), "private history")?;
+    assert_eq!(explain()?["decision"]["reason"], "disabled");
+    symlink("missing", &marker)?;
+    assert_eq!(explain()?["decision"]["reason"], "recovery");
+    fs::remove_file(&marker)?;
+    fs::write(&marker, "private malformed marker")?;
+    let report = explain()?;
+    assert_eq!(report["decision"]["reason"], "recovery");
+    assert!(report["lines"].to_string().contains("legacy benchmark"));
+    assert!(!report.to_string().contains("private"));
+    for request in [
+        cooling,
+        Request::CpuApply {
+            preview,
+            confirm_co: false,
+        },
+    ] {
+        let reply = round_trip(&c, request)?;
+        assert!(
+            reply["error"].as_str().unwrap().contains("benchmark"),
+            "{reply}"
+        );
+    }
+    assert!(!f.0.join("cpu.json").exists());
+    assert!(!f.0.join("cooling.json").exists());
+    assert_eq!(fs::read_to_string(&marker)?, "private malformed marker");
+    fs::remove_file(marker)?;
+    c.sample()?;
+    assert_eq!(explain()?["decision"]["reason"], "disabled");
+    Ok(())
 }
 
 #[test]

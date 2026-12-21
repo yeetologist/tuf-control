@@ -137,8 +137,11 @@ impl Controller {
             applications: apps,
             command: command.as_deref(),
         };
+        let mut limits = restrictions(data);
+        let blocker = self.paths.benchmark_clear().err();
+        limits.recovery |= blocker.is_some();
         let decision = session
-            .explain(&store, source, now, battery, restrictions(data), evidence)
+            .explain(&store, source, now, battery, limits, evidence)
             .map_err(Error::other)?;
         match action {
             Some(Change::Command(id, socket)) => {
@@ -158,6 +161,9 @@ impl Controller {
         }
         drop(current);
         let mut report = json!(decision);
+        if let Some(error) = blocker {
+            report["benchmark_blocker"] = json!(error.to_string());
+        }
         report["command_preview"] = json!(command);
         report["application_sample"] = json!(apps.is_some());
         report["application_rules"] =
