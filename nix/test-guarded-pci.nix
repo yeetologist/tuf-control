@@ -5,10 +5,10 @@ let
     cargoBuildFlags = old.cargoBuildFlags ++ [ "--features" "guest-pci" "--bin" "tuf-pci-guest" ];
     cargoTestFlags = old.cargoTestFlags ++ [ "--features" "guest-pci" ];
   });
-  node = shared: { ... }: {
+  node = kind: { ... }: {
     imports = [ ./module.nix ];
     services.tuf-control = { enable = true; mode = "recovery"; };
-    boot.kernelParams = [ "tuf_control.pci_fixture=1" ];
+    boot.kernelParams = [ (if kind == "mixed" then "tuf_control.pci_fixture=mixed-hda" else "tuf_control.pci_fixture=1") ];
     users.users.operator.isNormalUser = true;
     environment.systemPackages = [ pkgs.util-linux ];
     systemd.tmpfiles.rules = [
@@ -18,15 +18,24 @@ let
     virtualisation.memorySize = 1024;
     virtualisation.qemu.options = [
       "-device pci-bridge,id=pair,chassis_nr=1,addr=0x12"
+    ] ++ (if kind == "mixed" then [
+      "-audiodev none,id=silent"
+      "-device pci-testdev,bus=pair,addr=0x1.0,multifunction=on"
+      "-device intel-hda,id=sound,bus=pair,addr=0x1.1"
+      "-device hda-output,bus=sound.0,audiodev=silent"
+      "-device intel-hda,id=peer,addr=0x14"
+      "-device hda-output,bus=peer.0,audiodev=silent"
+    ] else [
       "-device virtio-rng-pci,bus=pair,addr=0x1.0,multifunction=on"
       "-device virtio-rng-pci,bus=pair,addr=0x1.1"
+    ]) ++ [
       "-device pci-bridge,id=neighbor,chassis_nr=2,addr=0x13"
       "-device pci-testdev,bus=neighbor,addr=0x1.0"
-    ] ++ pkgs.lib.optional shared "-device pci-testdev,bus=pair,addr=0x2.0";
+    ] ++ pkgs.lib.optional (kind == "shared") "-device pci-testdev,bus=pair,addr=0x2.0";
   };
 in pkgs.testers.runNixOSTest {
   name = "tuf-guarded-pci";
-  nodes = { isolated = node false; shared = node true; };
+  nodes = { isolated = node "isolated"; shared = node "shared"; mixed = node "mixed"; };
   testScript = ''
     action='${guest}/bin/tuf-pci-guest'
     bridge='/sys/devices/pci0000:00/0000:00:12.0'
@@ -56,7 +65,8 @@ in pkgs.testers.runNixOSTest {
     def issue(m):
         token=m.succeed(f'stat -c %d:%i {bridge}; stat -c %i {bus} {bus}/rescan').splitlines()
         ids=m.succeed(f'stat -c %i {first} {second}').splitlines()
-        return read(m,'/proc/sys/kernel/random/boot_id')+' '+':'.join(token)+' '+' '.join(ids)+' rescan-pair'
+        kind='mixed-hda' if m is mixed else 'virtio'
+        return read(m,'/proc/sys/kernel/random/boot_id')+' '+kind+':'+':'.join(token)+' '+' '.join(ids)+' rescan-pair'
     def arm(m,value):
         m.succeed(f'umask 077; echo "{value}" >{permit}')
     def rejected(m):
@@ -66,6 +76,38 @@ in pkgs.testers.runNixOSTest {
         assert read(m,journal)==read(m,claimed)==value
         m.succeed(f'test ! -e {permit} && test ! -e {neighbor} && test "$(stat -c %u:%a {journal})" = 0:600')
         m.fail(f'runuser -u operator -- cat {journal}')
+    mixed.start()
+    mixed.wait_for_unit('multi-user.target')
+    peer='/sys/bus/pci/devices/0000:00:14.0'
+    def sound(path):
+        assert read(mixed,path+'/vendor')=='0x8086' and read(mixed,path+'/device')=='0x2668'
+        mixed.wait_until_succeeds(f'test "$(readlink -e {path}/driver)" = /sys/bus/pci/drivers/snd_hda_intel && test -f {path}/sound/card*/pcmC*D0p/dev',timeout=10)
+        return mixed.succeed(f'stat -c %d:%i {path}/sound/card*/controlC*').strip()
+    assert read(mixed,first+'/vendor')=='0x1b36' and read(mixed,first+'/device')=='0x0005'
+    mixed.succeed(f'test ! -L {first}/driver')
+    original_card=sound(second)
+    original_peer=sound(peer)
+    mixed.succeed(f'mkdir /run/empty-sound; mount --bind /run/empty-sound {second}/sound')
+    mixed.fail(action+' capture')
+    mixed.succeed(f'test ! -e {baseline} && umount {second}/sound')
+    assert sound(peer)==original_peer
+    token=issue(mixed)
+    mixed.succeed(action+' capture')
+    assert read(mixed,baseline)+' rescan-pair'==token
+    assert read(mixed,neighbor+'/vendor')=='0x1b36' and read(mixed,neighbor+'/device')=='0x0005'
+    detach(mixed)
+    mixed.succeed(f'echo 1 >{first}/remove; test ! -e {first}')
+    arm(mixed,token.replace('mixed-hda:', 'virtio:'))
+    rejected(mixed)
+    mixed.succeed(f'test ! -e {first}')
+    arm(mixed,token)
+    assert mixed.succeed(action).strip()=='unbound endpoint and HDA playback observed; review required'
+    attempted(mixed,token)
+    assert read(mixed,first+'/vendor')=='0x1b36' and read(mixed,first+'/device')=='0x0005'
+    mixed.succeed(f'test ! -L {first}/driver')
+    assert sound(second)!=original_card
+    assert sound(peer)==original_peer
+    mixed.shutdown()
     shared.start()
     boot(shared)
     extra=bridge+'/0000:01:02.0'

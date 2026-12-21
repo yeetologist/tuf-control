@@ -30,8 +30,45 @@ fn inode(path: &Path) -> Result<(u64, u64)> {
     Ok((meta.dev(), meta.ino()))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GuestPair {
+    Virtio,
+    MixedHda,
+}
+
+impl GuestPair {
+    fn check_function(self, path: &Path, index: usize) -> Result<()> {
+        let (vendor, device, class, driver) = match (self, index) {
+            (Self::Virtio, _) => ("0x1af4", "0x1005", "0x00ff00", Some("virtio-pci")),
+            (Self::MixedHda, 0) => ("0x1b36", "0x0005", "0x00ff00", None),
+            (Self::MixedHda, _) => ("0x8086", "0x2668", "0x040300", Some("snd_hda_intel")),
+        };
+        identity(
+            path,
+            &[("vendor", vendor), ("device", device), ("class", class)],
+        )?;
+        let link = path.join("driver");
+        if let Some(name) = driver {
+            require(link.canonicalize()? == Path::new("/sys/bus/pci/drivers").join(name))
+        } else {
+            require(
+                link.symlink_metadata()
+                    .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound),
+            )
+        }
+    }
+
+    fn tag(self) -> &'static str {
+        match self {
+            Self::Virtio => "virtio",
+            Self::MixedHda => "mixed-hda",
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 struct Snapshot {
+    fixture: GuestPair,
     bridge: (u64, u64),
     bus: (u64, u64),
     scan: (u64, u64),
@@ -39,7 +76,7 @@ struct Snapshot {
 }
 
 impl Snapshot {
-    fn read(bridge: &Path) -> Result<Self> {
+    fn read(bridge: &Path, fixture: GuestPair) -> Result<Self> {
         identity(
             bridge,
             &[
@@ -68,22 +105,11 @@ impl Snapshot {
                 .position(|s| *s == name)
                 .ok_or_else(|| Error::other("shared guest bus"))?;
             let path = child.path();
-            identity(
-                &path,
-                &[
-                    ("vendor", "0x1af4"),
-                    ("device", "0x1005"),
-                    ("class", "0x00ff00"),
-                ],
-            )?;
-            require(
-                fs::read_link(path.join("driver"))?
-                    .file_name()
-                    .is_some_and(|n| n == "virtio-pci"),
-            )?;
+            fixture.check_function(&path, index)?;
             functions[index] = Some(inode(&path)?);
         }
         Ok(Self {
+            fixture,
             bridge: inode(bridge)?,
             bus: inode(&bus)?,
             scan: inode(&scan)?,
@@ -93,7 +119,12 @@ impl Snapshot {
 
     fn binding(&self) -> String {
         let (dev, bridge) = self.bridge;
-        format!("{dev}:{bridge}:{}:{}", self.bus.1, self.scan.1)
+        format!(
+            "{}:{dev}:{bridge}:{}:{}",
+            self.fixture.tag(),
+            self.bus.1,
+            self.scan.1
+        )
     }
 
     fn baseline(&self) -> Result<String> {
@@ -120,6 +151,7 @@ impl Snapshot {
     }
 
     fn check_return(&self, after: &Self) -> Result<()> {
+        require(self.fixture == after.fixture)?;
         require(self.bridge == after.bridge && self.bus == after.bus && self.scan == after.scan)?;
         for (prior, current) in self.functions.iter().zip(after.functions) {
             require(current.is_some() && (prior.is_none() || *prior == current))?;
@@ -135,17 +167,22 @@ pub struct GuestScan {
 
 impl GuestScan {
     #[doc = include_str!("../docs/guest-pci.md")]
-    pub fn baseline() -> Result<String> {
+    pub fn baseline(fixture: GuestPair) -> Result<String> {
         let path = Path::new(BRIDGE);
-        let before = Snapshot::read(path)?;
-        require(Snapshot::read(path)? == before)?;
+        let before = Snapshot::read(path, fixture)?;
+        require(Snapshot::read(path, fixture)? == before)?;
+        if fixture == GuestPair::MixedHda {
+            require(crate::graphics::guest_playback_registered(
+                &path.join(PAIR[1]),
+            ))?;
+        }
         before.baseline()
     }
 
     #[doc = include_str!("../docs/guest-pci.md")]
-    pub fn prepare(baseline: &str) -> Result<Self> {
+    pub fn prepare(fixture: GuestPair, baseline: &str) -> Result<Self> {
         let path = Path::new(BRIDGE);
-        let before = Snapshot::read(path)?;
+        let before = Snapshot::read(path, fixture)?;
         require(before.matches_baseline(baseline))?;
         require(before.functions.iter().any(Option::is_none))?;
         let attribute = File::options()
@@ -159,9 +196,23 @@ impl GuestScan {
     #[doc = include_str!("../docs/guest-pci.md")]
     pub fn execute(mut self) -> Result<()> {
         let path = Path::new(BRIDGE);
-        require(Snapshot::read(path)? == self.before)?;
+        let fixture = self.before.fixture;
+        require(Snapshot::read(path, fixture)? == self.before)?;
         self.attribute.write_all(b"1")?;
-        self.before.check_return(&Snapshot::read(path)?)
+        let after = Snapshot::read(path, fixture)?;
+        self.before.check_return(&after)?;
+        if fixture == GuestPair::MixedHda {
+            let audio = path.join(PAIR[1]);
+            for _ in 0..50 {
+                if crate::graphics::guest_playback_registered(&audio) {
+                    return require(Snapshot::read(path, fixture)? == after);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                require(Snapshot::read(path, fixture)? == after)?;
+            }
+            return Err(Error::other("guest playback endpoint did not return"));
+        }
+        Ok(())
     }
 }
 
@@ -202,24 +253,24 @@ mod tests {
         );
         fs::create_dir(&fixture.0)?;
         let path = fixture.0.join("bridge");
-        assert!(Snapshot::read(&path).is_err());
+        assert!(Snapshot::read(&path, GuestPair::Virtio).is_err());
         bridge(&path)?;
-        let before = Snapshot::read(&path)?;
+        let before = Snapshot::read(&path, GuestPair::Virtio)?;
         fs::rename(&path, fixture.0.join("old"))?;
         bridge(&path)?;
-        let replacement = Snapshot::read(&path)?;
+        let replacement = Snapshot::read(&path, GuestPair::Virtio)?;
         assert_ne!(before, replacement);
         assert_ne!(before.bridge, replacement.bridge);
         fs::write(path.join("subordinate_bus_number"), "2")?;
-        assert!(Snapshot::read(&path).is_err());
+        assert!(Snapshot::read(&path, GuestPair::Virtio).is_err());
         fs::write(path.join("subordinate_bus_number"), "1")?;
         fs::write(path.join("device"), "0xffff")?;
-        assert!(Snapshot::read(&path).is_err());
+        assert!(Snapshot::read(&path, GuestPair::Virtio).is_err());
         fs::write(path.join("device"), "0x0001")?;
         let scan = path.join(BUS).join("rescan");
         fs::remove_file(&scan)?;
         symlink(fixture.0.join("old").join(BUS).join("rescan"), &scan)?;
-        assert!(Snapshot::read(&path).is_err());
+        assert!(Snapshot::read(&path, GuestPair::Virtio).is_err());
         assert_eq!(fs::read_to_string(scan)?, "untouched");
         Ok(())
     }
@@ -227,6 +278,7 @@ mod tests {
     #[test]
     fn missing_or_replaced_surviving_function_blocks_return() -> Result<()> {
         let before = Snapshot {
+            fixture: GuestPair::Virtio,
             bridge: (1, 2),
             bus: (1, 3),
             scan: (1, 4),
@@ -240,8 +292,9 @@ mod tests {
         assert!(before.baseline().is_err());
         let saved = after.baseline()?;
         assert!(before.matches_baseline(&saved));
-        assert!(!before.matches_baseline("1:2:3:4 5"));
-        assert!(!before.matches_baseline("1:8:3:4 5 6"));
+        assert!(!before.matches_baseline("mixed-hda:1:2:3:4 5 6"));
+        assert!(!before.matches_baseline("virtio:1:2:3:4 5"));
+        assert!(!before.matches_baseline("virtio:1:8:3:4 5 6"));
         assert!(before.check_return(&after).is_ok());
         after.functions[0] = Some((1, 7));
         assert!(!after.matches_baseline(&saved));

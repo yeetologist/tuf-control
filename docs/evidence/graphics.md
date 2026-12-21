@@ -835,6 +835,16 @@ Read-only inspection on the Dedicated FA507UI found `1022:14ed` at `0000:00:01.1
 
 The baseline is not an atomic hardware lease. A device already invisible at capture, later hotplug or a change during a kernel scan can escape preflight. This cannot establish physical dGPU recovery, safe NVIDIA driver loading, or that an ASUS bridge survives firmware disable. Nothing here changes a laptop boot, service, module, MUX or PCI device.
 
+### Mixed PCI and HDA recovery in a guest
+
+The [physical audio-only test](#physical-nvidia-audio-detach-and-rebind--2026-12-21) confirmed an important difference from the original QEMU pair: in the AMD display console, function 0 intentionally has no display driver, while function 1 has an HDA driver and playback endpoints. The original `tuf-pci-guest capture` rejected a virtual pair with this binding pattern. A valid return must not require loading a display driver or accept a missing audio card.
+
+`test-guarded-pci` adds a third, isolated `mixed-hda` guest selected by a distinct kernel flag. `GuestPair` is part of the captured baseline, permit and unresolved attempt. The original two Virtio fixtures still require both `virtio-pci` links. The mixed case requires an unbound QEMU `pci-testdev` (`1b36:0005`, **not a GPU**) and an `intel-hda` function (`8086:2668`) bound to `snd_hda_intel`, with control and playback 0 on the same PCI-local ALSA card. Ambiguous fixture flags are rejected. No address, driver or device ID can be supplied by the caller.
+
+The guest hides the ALSA tree while keeping the driver link and checks refusal before baseline capture. After a complete capture the test driver removes an unrelated control endpoint on a neighboring bus and then the HDA and unbound functions on the target bus. A permit for the other fixture cannot trigger rediscovery. The proper permit allows one scoped scan. The helper rechecks the pair and waits up to 50 readback intervals of 100 ms for asynchronous ALSA registration, without repeating the scan. The test checks the new target control identity, unchanged second audio controller, absent neighbor and persistent review marker independently. The display stand-in must stay unbound.
+
+Only the disposable test driver requests removal. The normal packages have no such command. This does not test a real NVIDIA PCI removal, GPU power-off, firmware disable, audio playback or recovery with the ASUS bridge missing.
+
 ### FA507UI branch readback
 
 The [guarded guest](#guarded-pci-rediscovery-in-qemu) requires evidence from **before** a device disappears. Ordinary `graphics.devices` and `graphics.nvidia_audio` filter by class; they cannot account for an unrelated USB function, a substitute subsystem or a matching PCI address under a different bridge. `tuf-recover inspect` therefore reports `dgpu_branch` separately from `dgpu_return`. Only the former describes the observed branch. It never opens the rescan attribute, captures a permit or runs the guest action.

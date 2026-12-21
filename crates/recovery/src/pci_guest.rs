@@ -5,7 +5,7 @@ use std::{
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::Path,
 };
-use tuf_hardware::guest_pci::GuestScan;
+use tuf_hardware::guest_pci::{GuestPair, GuestScan};
 
 const SESSION: &str = "/run/tuf-pci-guest";
 const STATE: &str = "/var/lib/tuf-pci-guest";
@@ -61,11 +61,15 @@ fn main() -> Result<()> {
         _ => return Err(Error::other("unexpected guest arguments")),
     };
     let _lease = gate::exclusive()?;
-    require(
-        fs::read_to_string("/proc/cmdline")?
-            .split_ascii_whitespace()
-            .any(|v| v == "tuf_control.pci_fixture=1"),
-    )?;
+    let command_line = fs::read_to_string("/proc/cmdline")?;
+    let mut flags = command_line
+        .split_ascii_whitespace()
+        .filter_map(|v| v.strip_prefix("tuf_control.pci_fixture="));
+    let fixture = match (flags.next(), flags.next()) {
+        (Some("1"), None) => GuestPair::Virtio,
+        (Some("mixed-hda"), None) => GuestPair::MixedHda,
+        _ => return Err(Error::other("missing or ambiguous guest fixture")),
+    };
     let session = Path::new(SESSION);
     let state = Path::new(STATE);
     private(session)?;
@@ -75,7 +79,7 @@ fn main() -> Result<()> {
     let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
     let baseline = session.join("baseline");
     if capture {
-        let binding = GuestScan::baseline()?;
+        let binding = GuestScan::baseline(fixture)?;
         let mut file = File::options()
             .write(true)
             .create_new(true)
@@ -89,7 +93,7 @@ fn main() -> Result<()> {
         .strip_prefix(&format!("{} ", boot.trim()))
         .and_then(|s| s.strip_suffix('\n'))
         .ok_or_else(|| Error::other("wrong guest boot"))?;
-    let action = GuestScan::prepare(binding)?;
+    let action = GuestScan::prepare(fixture, binding)?;
     let expected = format!("{} rescan-pair\n", saved.trim_end());
     claim(session, &expected)?;
     let mut record = File::options()
@@ -101,6 +105,11 @@ fn main() -> Result<()> {
     record.sync_all()?;
     File::open(state)?.sync_all()?;
     action.execute()?;
-    println!("guest pair bound; review required");
+    match fixture {
+        GuestPair::Virtio => println!("guest pair bound; review required"),
+        GuestPair::MixedHda => {
+            println!("unbound endpoint and HDA playback observed; review required");
+        }
+    }
     Ok(())
 }

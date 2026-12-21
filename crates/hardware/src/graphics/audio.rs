@@ -38,6 +38,10 @@ fn card(sys: &Path) -> Option<Card> {
     {
         return None;
     }
+    registered_card(&pci)
+}
+
+fn registered_card(pci: &Path) -> Option<Card> {
     let mut cards = fs::read_dir(pci.join("sound")).ok()?;
     let node = cards.next()?.ok()?;
     if cards.next().is_some() || !node.file_type().ok()?.is_dir() {
@@ -80,6 +84,12 @@ fn card(sys: &Path) -> Option<Card> {
         playback,
         capture,
     })
+}
+
+#[cfg(feature = "guest-pci")]
+pub(crate) fn guest_playback_registered(pci: &Path) -> bool {
+    registered_card(pci)
+        .is_some_and(|card| card.playback == BTreeSet::from([0]) && card.capture.is_empty())
 }
 
 fn scan(proc: &Path, devices: &BTreeSet<u64>) -> AudioClients {
