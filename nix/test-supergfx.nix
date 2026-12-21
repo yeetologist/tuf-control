@@ -35,7 +35,8 @@ in pkgs.testers.runNixOSTest {
         echo FA507UI >class/dmi/id/product_name
         if ! test -f /var/lib/fake-mux; then echo ${if console || hybrid then "1" else "0"} >/var/lib/fake-mux; fi
         cp /var/lib/fake-mux devices/platform/asus-nb-wmi/gpu_mux_mode
-        echo 0 >devices/platform/asus-nb-wmi/dgpu_disable
+        if ! test -f /var/lib/fake-disable; then echo 0 >/var/lib/fake-disable; fi
+        cp /var/lib/fake-disable devices/platform/asus-nb-wmi/dgpu_disable
         for attr in gpu_mux_mode dgpu_disable; do
           dir=class/firmware-attributes/asus-armoury/attributes/$attr
           mkdir -p "$dir"
@@ -75,6 +76,9 @@ in pkgs.testers.runNixOSTest {
           mode=AsusMuxDgpu
           port "$nv_panel" connected enabled
           port "$amd_panel" disconnected disabled
+        fi
+        if test "$(cat /var/lib/fake-disable)" = 1; then
+          rm bus/pci/devices/0000:01:00.{0,1}
         fi
         echo 'model name: AMD Ryzen 9 8945H' >/run/gfx/cpuinfo
         echo '{"mode":"'"$mode"'","vfio_enable":false,"vfio_save":false,"always_reboot":false,"no_logind":false,"logout_timeout_s":180,"hotplug_type":"None"}' >/run/gfx/config
@@ -148,7 +152,10 @@ in pkgs.testers.runNixOSTest {
         machine.succeed(f'echo "{read(boot_id)} {owner()} {mode}" >{permit}')
     def call():
         return 'busctl call '+owner()+' /org/supergfxctl/Gfx org.supergfxctl.Daemon '
-  '' + (if verify then import ./test-supergfx-verify.nix { inherit verifyMode; } else if console then import ./test-supergfx-return.nix { fixture = pkgs.callPackage ./supergfxctl/enable-fixture.nix {}; } else ''
+  '' + (if verify then import ./test-supergfx-verify.nix { inherit verifyMode; } else if console then import ./test-supergfx-return.nix {
+    fixture = pkgs.callPackage ./supergfxctl/enable-fixture.nix {};
+    flags = pkgs.callPackage ./supergfxctl/enable-fixture.nix { splitScan = true; };
+  } else ''
     machine.wait_for_unit('tuf-controld.service')
     status="su -s /bin/sh operator -c 'tufctl gpu status --json'"
     def start(mode):

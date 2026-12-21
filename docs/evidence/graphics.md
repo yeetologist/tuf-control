@@ -812,6 +812,14 @@ The packaged recovery guest checks partial removal, missing firmware mirrors, sp
 
 The test driver supplies PCI rediscovery and driver links; the action does not create them. The AMD panel, MUX, configuration and PM policy remained intact. Success does not establish hardware recovery. Before any physical disable trial, a separate guarded recovery route must handle a clear flag with missing functions **without replaying the firmware write**. A global PCI rescan can affect unrelated devices and is not authorized by this test.
 
+### Persistent disable across a recovery guest reboot
+
+The original `nix/test-supergfx.nix` startup fixture always cleared `dgpu_disable` and repopulated both PCI functions. That made an interrupted disable impossible to distinguish from a successful boot-time return. The new model carries a synthetic disable bit separately from the MUX and the attempt record. The driver in `nix/test-supergfx-return.nix` saves the bit before each simulated persistence boundary. It is not inferred from the attempt record.
+
+With Optimus and the AMD panel unchanged, the driver records intent, removes the two inventory links and sets the synthetic disable flag through the split fixture. On a new boot, the recovery console must still show `disabled_absent`, the old intent and no global rescan. The staged MUX backend must refuse startup. The driver explicitly calls only `enable` on the independent fixture, then checks for `incomplete_pci_pair`, not a successful Hybrid return. A further guest boot with the saved clear flag supplies the inventory, and only then can `hybrid_bindings_observed` be checked and the record archived by the driver.
+
+These are simulated firmware values and inventory links, not PCI recovery on the laptop. The test driver, not a production command, makes the decision to clear the bit. It does not establish that a real disable or enable persists, that the physical panel works after interruption, or that it is safe to switch to Dedicated.
+
 ### PCI rescan scope in a recovery guest
 
 The [failed re-enable](#guest-re-enable-and-failed-rescan) leaves a distinct recovery problem: rediscovering functions when the disable flag is already clear. Linux 7.3.5 [PCI sysfs ABI](https://github.com/gregkh/linux/blob/v7.3.5/Documentation/ABI/testing/sysfs-bus-pci) and [`drivers/pci/pci-sysfs.c`](https://github.com/gregkh/linux/blob/v7.3.5/drivers/pci/pci-sysfs.c) distinguish three scopes. `rescan_store` covers all buses. `dev_rescan_store` scans the device's **parent** bus, so selecting the bridge device itself includes its siblings. `bus_rescan_store` targets that bus and descendants. For an empty non-root bus it uses [`pci_rescan_bus_bridge_resize`](https://github.com/gregkh/linux/blob/v7.3.5/drivers/pci/probe.c), which can assign bridge resources before adding devices. This is not a read-only operation or limited to one function.

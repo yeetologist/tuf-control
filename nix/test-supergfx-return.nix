@@ -1,6 +1,6 @@
-{ fixture }:
+{ fixture, flags }:
 ''
-  def isolated():
+  def isolated(disabled_boot=False):
       machine.wait_for_unit('multi-user.target',timeout=45)
       check_boot()
       machine.fail('systemctl is-active graphical.target')
@@ -10,7 +10,8 @@
       for unit in ['supergfxd.service','nvidia-powerd.service','tuf-controld.service','tuf-controld.socket','tuf-clean-shutdown.service']:
           assert machine.succeed('systemctl show -p LoadState --value '+unit).strip()=='masked',unit
           machine.fail('systemctl start '+unit)
-      unchanged()
+      if not disabled_boot:
+          unchanged()
   def observe():
       sample=json.loads(machine.succeed('unshare -m --propagation private sh -ec "mount --bind /run/gfx/sys /sys; mount --bind /run/gfx/cpuinfo /proc/cpuinfo; exec runuser -u operator -- tuf-recover inspect"'))
       assert sample['recovery_boot'] and sample['supported'],sample
@@ -35,6 +36,35 @@
       machine.fail('systemctl is-active fixture-return')
       machine.fail('systemctl is-active supergfxd')
       machine.fail('systemctl is-active nvidia-powerd')
+  flags='${flags}/bin/enable-fixture'
+  origin=read(boot_id)
+  marker='/var/lib/disable-attempt'
+  machine.succeed(f'umask 077; echo "{origin} disable" >{marker}; sync {marker}')
+  machine.succeed(f'rm {audio.rstrip("/")} {nv.rstrip("/")}')
+  return_evidence('incomplete_pci_pair')
+  machine.succeed(flags+' disable')
+  return_evidence('disabled_absent')
+  assert read(rescan)=='untouched'
+  machine.succeed(f'cp {disabled} /var/lib/fake-disable')
+  machine.reboot()
+  isolated(disabled_boot=True)
+  recovery=read(boot_id)
+  assert recovery!=origin and read(marker)==origin+' disable'
+  return_evidence('disabled_absent')
+  assert read(disabled)==read(disabled_mirror)=='1' and read(rescan)=='untouched'
+  machine.fail('systemctl start fixture-return')
+  machine.succeed(f'test ! -e {journal} && test ! -e {permit}')
+  return_evidence('disabled_absent')
+  machine.succeed(flags+' enable')
+  assert read(disabled)==read(disabled_mirror)=='0' and read(rescan)=='untouched'
+  assert read(marker)==origin+' disable'
+  return_evidence('incomplete_pci_pair')
+  machine.succeed(f'cp {disabled} /var/lib/fake-disable')
+  machine.reboot()
+  isolated()
+  assert read(boot_id) not in (origin,recovery) and read(marker)==origin+' disable'
+  return_evidence('hybrid_bindings_observed')
+  machine.succeed(f'mv {marker} {marker}.reviewed')
   machine.succeed(f'mv {nv.rstrip("/")} /run/gfx/display; mv {audio.rstrip("/")} /run/gfx/sound; echo 1 >{disabled}')
   return_evidence('disabled_absent')
   machine.fail('systemctl start fixture-return')
