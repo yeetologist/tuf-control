@@ -589,6 +589,14 @@ Independent non-activating D-Bus calls matched supergfxd 5.2.7: dedicated `AsusM
 
 Before and after, the deployment, tracked service states and active invocation identities, supergfxd replies, Niri modes, logical layout and VRR, DRM records and both active GPU runtime states matched. The observer exited. No activation, service control, NVIDIA probe, mode or layout change, tuning, reboot or workload. No restore required. This checks the current dedicated-mode inventory only, not pixels, a switch or return, Hybrid/Integrated routing, or the power impact of inspecting a sleeping GPU.
 
+### Six-mask boot graphics baseline — 2026-12-21
+
+At 11:43 WIB the running, booted and default systems matched generation 66, still using the legacy listener. All six intended units, including `tuf-restore.service`, were masked by the early generator and inactive. Stock powerd was enabled/inactive. Conventional AC, Balanced, one graphical session. The packaged `ef8a2ba` application ran as the desktop user in an isolated Observe process using the [same read-only method](#dedicated-display-readback--2026-12-20), not the deployed legacy socket.
+
+Three status responses agreed with independent cached DRM status and encoder reads for all 12 connectors. Niri reported eDP-1 at 165.003 Hz and DP-1 at 179.999 Hz, both 2560×1440 with VRR off. Both enabled connectors belonged to NVIDIA `0000:01:00.0` (`10de:2860`); none belonged to AMD `0000:66:00.0` (`1002:1900`). Both adapters were active before, during and after inspection. Independent non-activating supergfxd 5.2.7 queries agreed on dedicated mode, no pending target or action, and only dedicated advertised. The Hybrid and Integrated previews retained the unadvertised-target and open-session blockers, plus the new startup note and blocker respectively.
+
+The first and last saved samples compared `same` for all five categories, with restoration unverified. Deployment, tracked service identities, masks, backend replies, layout and display modes were unchanged. No service activation, NVML probe, switch, logout or tuning. This baseline does not establish a safe Hybrid return path, actual panel pixels or sleep impact. Do not infer switch authorization from the six masks.
+
 ### Offline graphics comparison
 
 A controller restart discards `last_transition`. Comparing a post-reboot snapshot with a saved observation should not require replaying a pending request or granting the controller access to arbitrary files. `tufctl gpu compare BEFORE AFTER` and `tuf-control --gpu-compare BEFORE AFTER` read two regular JSON files locally. `protocol::snapshot` reuses the V/F import limits (256 KiB each, no final symlink, metadata consistency and duplicate-key rejection). The original status files can contain private profile or service names. Protect them; the comparison exports only selected observations, never the entire input.
