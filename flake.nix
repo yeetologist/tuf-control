@@ -7,6 +7,7 @@
     backend = pkgs.callPackage ./nix/supergfxctl {};
     app = pkgs.callPackage ./nix/package.nix {};
     recovery = pkgs.callPackage ./nix/recovery-package.nix {};
+    identity = pkgs.callPackage ./nix/supergfxctl/identify-package.nix { inherit backend; };
     testHost = options: (nixpkgs.lib.nixosSystem {
       inherit system;
       modules = [ ./nix/module.nix { services.tuf-control = { enable = true; } // options; system.stateVersion = "26.05"; } ];
@@ -26,6 +27,7 @@
     packages.${system} = {
       tuf-recover = recovery;
       supergfxctl-fa507ui = backend;
+      supergfx-identify-fa507ui = identity;
       test-supergfx-return = import ./nix/test-supergfx.nix { inherit pkgs backend; package = app; console = true; };
       test-supergfx = import ./nix/test-supergfx.nix { inherit pkgs backend; package = app; };
       tuf-session = app;

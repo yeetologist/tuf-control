@@ -261,7 +261,7 @@ Back up `/etc/asusd`, `/etc/lact` and `/var/lib/tuf-control` first. Ownership di
 
 ## Legacy workloads
 
-**GPU mode changes:** the legacy CLI and GUI now refuse a mode request unless `supergfxctl --vendor` reports `Nvidia`. This [vendor check](docs/evidence/graphics.md#legacy-vendor-refusal) is not a switch preview or a safe-return guarantee. Older deployments lack this protection. Do not issue a mode request to test it. The separate [FA507UI backend experiment](docs/evidence/graphics.md#fa507ui-backend-identity-experiment) is not enabled by the module. Only its `supergfx-identify` helper is intended for live read-only checks.
+**GPU mode changes:** the legacy CLI and GUI now refuse a mode request unless `supergfxctl --vendor` reports `Nvidia`. This [vendor check](docs/evidence/graphics.md#legacy-vendor-refusal) is not a switch preview or a safe-return guarantee. Older deployments lack this protection. Do not issue a mode request to test it. The separate [FA507UI backend experiment](docs/evidence/graphics.md#fa507ui-backend-identity-experiment) is not enabled by the module. Only the separate `.#supergfx-identify-fa507ui` helper-only package is intended for live read-only checks; it contains no daemon, CLI or service files.
 
 **Upgrade note:** [Legacy restore ordering with LACT](docs/evidence/controller.md#legacy-restore-ordering-with-lact--2026-12-20) now lets a previously skipped boot or power-event restore run after the multi-user target and LACT. Review saved automation and active requests before deployment. An inactive or failed timer is not a safety lock.
 
