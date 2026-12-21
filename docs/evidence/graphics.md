@@ -847,6 +847,14 @@ The recovery VM exercises a plausible pair in the wrong directory, both single-f
 
 Offline recovery builds `55bqvfz539s767k710f23c9w2qppm4ah` (normal) and `yjhpj0ssq4vvpfwz1mb1m7lpq97w7l82` (AMD display) include `j031vkhd397nv7lxmjnbszz4hwnb3w9y` and no guest helper. Each matches its previously tested kernel, initrd, module tree and tty1 configuration. Neither was activated, rooted or added to a boot menu.
 
+### Shared audio driver and open handles
+
+NVIDIA audio at `01:00.1` shares `snd_hda_intel` with `66:00.1` and `66:00.6` on the Dedicated desktop. Kernel logs showed all three functions on both Hybrid consoles and on the AMD-only display image. The NVIDIA display driver exclusion did not isolate its audio function. supergfxctl 5.2.7 `pci_device.rs::Device::unbind` addresses individual functions. Linux 7.3.5 [`drivers/base/bus.c`](https://github.com/gregkh/linux/blob/v7.3.5/drivers/base/bus.c) `unbind_store` and `bind_store` resolve one device name. Removing the shared driver module is not equivalent.
+
+`test-guarded-pci` now detaches just function 1 from `virtio-pci` in the isolated QEMU guest. It checks that the device still exists, function 0 stays bound and the recovery helper refuses to capture a baseline. Explicit rebind by the test driver restores both links before the normal guarded cases. This exercises the Linux per-device interface, not NVIDIA or ALSA removal.
+
+**A suspended function can still be in use.** In Linux 7.3.5 [`sound/hda/controllers/intel.c::azx_remove`](https://github.com/gregkh/linux/blob/v7.3.5/sound/hda/controllers/intel.c) calls [`snd_card_free`](https://github.com/gregkh/linux/blob/v7.3.5/sound/core/init.c), which waits for resource release. A non-root read-only check on the returned desktop mapped six ALSA character nodes below the NVIDIA PCI function. One visible open control descriptor matched by device number while audio remained runtime suspended. Many processes were inaccessible to this user, so this is a lower bound, not a complete client list. No audio device was opened, service interrupted or driver changed. Runtime suspension alone is insufficient preflight for any physical unbind.
+
 ### Hybrid switch fallback
 
 `core::graphics::Switching::preview` previously showed no blocker for Integrated → Hybrid with no graphical sessions and default logout handling. The forward route does not kill GPU clients, but the failure path can. In supergfxctl 5.2.7 `controller.rs::set_gfx_mode`, a failed staged switch clears the pending fields and can attempt the reverse route. `actions.rs::action_list_for_switch` for Hybrid → Integrated can stop the display manager and NVIDIA power service, invoke `KillNvidia`, unload drivers and remove PCI devices. `lib.rs::kill_nvidia_lsof` can forcibly terminate clients of `/dev/nvidia0` when its prerequisites are present. A logind session count is not a client inventory.

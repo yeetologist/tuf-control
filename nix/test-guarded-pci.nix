@@ -83,6 +83,17 @@ in pkgs.testers.runNixOSTest {
     isolated.start(allow_reboot=True)
     boot(isolated)
     token=issue(isolated)
+    driver='/sys/bus/pci/drivers/virtio-pci'
+    def link(path):
+        return isolated.succeed(f'readlink -e {path}/driver').strip()
+    assert link(first)==link(second)==driver
+    isolated.succeed(f'echo 0000:01:01.1 >{driver}/unbind')
+    isolated.succeed(f'test -d {second} && test ! -e {second}/driver')
+    assert link(first)==driver
+    isolated.fail(action+' capture')
+    isolated.succeed(f'test ! -e {baseline}')
+    isolated.succeed(f'echo 0000:01:01.1 >{driver}/bind')
+    assert link(first)==link(second)==driver
     isolated.succeed(action+' capture')
     assert read(isolated,baseline)+' rescan-pair'==token
     isolated.fail(action+' capture')
