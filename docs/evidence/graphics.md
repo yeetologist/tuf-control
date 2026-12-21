@@ -663,6 +663,22 @@ At `0901e0a`, the host evaluation still matched generation 66. The offline recov
 
 Offline image `vm5l5adzvav3dbx7c7dm4jaijq5ff9jd` matched generation 66 kernel, initrd and module paths and included only the Hybrid verifier `a1h66bw9mgxcc1kxpwvaij0j6rbj4pab` alongside Observe, with the six early masks and 15 excluded units. It is neither selected nor deployed. Before a physical test require new authorization, a fresh backup and the same guarded BIOS route. Sample passive GPU status before, during and after a single manual verifier run; compare owner, executable, methods, read-only mounts, firmware, PCI, PM and both displays. Use the connected enabled internal panel's PCI address, not a fixed DRM number. Do not invoke setters, start a trial, switch via Linux or use the staging build. Restore Dedicated through BIOS and verify both outputs before returning to the masked desktop.
 
+### Physical Hybrid daemon readback and return — 2026-12-21
+
+**Passed for read-only backend identification in Hybrid.** The operator switched the FA507UI through BIOS 313, not Linux. The [Hybrid verifier](#hybrid-daemon-readback-console) ran once on conventional AC. The private 25-entry backup, generations 66 and 65 boot files and temporary console default were checked before the first reboot. All three Observe console receipts matched the boot journal and checksums. The six early masks were active; all 15 excluded services, sockets and timers were masked, inactive and without jobs. There were no partial samples.
+
+| Console boot (WIB) | Unprivileged `tufctl gpu status --json` samples | Connected, enabled outputs | Verifier launches |
+|---|---|---|---|
+| 15:36:51 Dedicated | 2, no backend | NVIDIA eDP-1 and DP-1 | 0 |
+| 15:38:31 Hybrid | 3, backend only during the middle observation | AMD eDP-2 and NVIDIA DP-1 | 1 |
+| 15:40:15 Dedicated | 2, no backend | NVIDIA eDP-1 and DP-1 | 0 |
+
+At 15:38:59 systemd logged one successful start and stop of the isolated 5.2.7 verifier (175 ms wall time). The unique bus owner matched the service PID and pinned executable. `/sys` and `/run/tuf-mux` were read-only in its mount namespace. Introspection showed no `Set` methods. `Controller::graphics` saw vendor `Nvidia`, reported and configured `Hybrid`, only `Hybrid` advertised, no pending mode and action `Nothing`. The fixed configuration is not proof of a switch. WMI and Armoury readings agreed on MUX 1 and dGPU disable 0, both GPUs were active, and the primary framebuffer was AMD. All seven samples had writing, NVML probe and LACT curve/audit access disabled. The helper compared 25 PCI, runtime PM and firmware attributes against the **same boot's** baseline during and after the verifier run. No change, including the connector observations. No setter was called.
+
+The two Dedicated console graphics records matched. The 15:41:04 masked desktop return restored generation 66, the original services and Niri output configuration. Both firmware flags were 0. Balanced, boost and the 80% threshold matched. Only battery capacity/voltage and AMD temperature/power telemetry differed in `tuf-recover inspect`. Archive comparison found four timestamp differences and no content change. The console EFI override was cleared, the original default verified before deleting the two temporary entries, and the helper and GC root removed. The original boot files and disk menu matched; no one-shot remained. Private backup retained. The six masks apply to this boot, not the default entry.
+
+The installed stock daemon still reported AMD in Dedicated. The verified package was not deployed as its replacement. No Hybrid desktop or sleeping dGPU validation, Linux MUX transaction, Integrated mode or V/F rollback evidence follows from this test.
+
 ### MUX actions before reboot
 
 `Reboot` is the user action reported for a MUX transition, not a promise that supergfxd defers changes until reboot. In supergfxctl 5.2.7 `controller.rs::set_gfx_mode` stages work asynchronously. `actions.rs::action_list_for_switch` includes no `WaitLogout` for either direction. On the NVIDIA paths, `StagedAction::perform`, `config.rs::{check_vulkan_icd,create_modprobe_conf}` and `lib.rs::toggle_nvidia_powerd` show these differences:
