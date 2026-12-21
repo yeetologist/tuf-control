@@ -845,6 +845,10 @@ The guest hides the ALSA tree while keeping the driver link and checks refusal b
 
 Only the disposable test driver requests removal. The normal packages have no such command. This does not test a real NVIDIA PCI removal, GPU power-off, firmware disable, audio playback or recovery with the ASUS bridge missing.
 
+### Two PCI returns in one guest boot
+
+`test-guarded-pci` now exercises two separate loss/return cycles during the same mixed guest boot. An unresolved first attempt prevents further capture. Only after independent endpoint, peer and neighbor checks does the **test driver** simulate review by archiving the attempt, claim and baseline. The subsequent baseline has the same boot ID but different function identities. The first permit is refused with both functions still absent. The second permit restores the unbound endpoint and HDA controller with a new control node; the peer is unchanged, the neighboring endpoint remains absent and the first records are retained. No automatic marker clearing or retry was added. Inode changes observed in QEMU are not guaranteed unique across repeated physical removals. A physical design must also bind the trial leg explicitly.
+
 ### FA507UI branch readback
 
 The [guarded guest](#guarded-pci-rediscovery-in-qemu) requires evidence from **before** a device disappears. Ordinary `graphics.devices` and `graphics.nvidia_audio` filter by class; they cannot account for an unrelated USB function, a substitute subsystem or a matching PCI address under a different bridge. `tuf-recover inspect` therefore reports `dgpu_branch` separately from `dgpu_return`. Only the former describes the observed branch. It never opens the rescan attribute, captures a permit or runs the guest action.

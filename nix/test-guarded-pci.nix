@@ -107,6 +107,28 @@ in pkgs.testers.runNixOSTest {
     mixed.succeed(f'test ! -L {first}/driver')
     assert sound(second)!=original_card
     assert sound(peer)==original_peer
+    mixed.fail(action+' capture')
+    mixed.fail(action)
+    assert read(mixed,journal)==token
+    mixed.succeed(f'mv {journal} {journal}.reviewed; mv {claimed} {claimed}.reviewed; mv {baseline} {baseline}.reviewed')
+    second_card=sound(second)
+    fresh=issue(mixed)
+    assert fresh.split()[0]==token.split()[0] and fresh!=token
+    mixed.succeed(action+' capture')
+    assert read(mixed,baseline)+' rescan-pair'==fresh
+    mixed.succeed(f'echo 1 >{second}/remove; test ! -e {second} && test -d {first}')
+    assert sound(peer)==original_peer
+    mixed.succeed(f'echo 1 >{first}/remove; test ! -e {first}')
+    arm(mixed,token)
+    rejected(mixed)
+    mixed.succeed(f'test ! -e {first}')
+    arm(mixed,fresh)
+    assert mixed.succeed(action).strip()=='unbound endpoint and HDA playback observed; review required'
+    attempted(mixed,fresh)
+    assert read(mixed,journal+'.reviewed')==read(mixed,claimed+'.reviewed')==token
+    mixed.succeed(f'test ! -L {first}/driver')
+    assert sound(second)!=second_card
+    assert sound(peer)==original_peer
     mixed.shutdown()
     shared.start()
     boot(shared)
