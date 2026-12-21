@@ -242,7 +242,11 @@ fn check_writers(c: &Connection, graphics_trial: bool, expected: Option<&str>) -
     }) {
         return Err(Error::other("competing power service"));
     }
-    Ok(())
+    match crate::asusd_owner(&DBusProxy::new(c).map_err(Error::other)?) {
+        Some(false) => Ok(()),
+        Some(true) => Err(Error::other("competing ASUS bus owner: xyz.ljones.Asusd")),
+        None => Err(Error::other("cannot verify ASUS bus ownership")),
+    }
 }
 
 pub(super) fn isolated(paths: &Paths, c: &Connection, trial: Option<&str>) -> Result<String> {

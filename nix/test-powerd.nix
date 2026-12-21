@@ -121,6 +121,12 @@ in {
         assert 'benchmark' in machine.fail(op(args)+' 2>&1')
     assert accepted()==0
     machine.succeed('test ! -e '+journal+' && test ! -e /run/fixture/starts && grep -qx interrupted '+marker+' && rm '+marker)
+    machine.succeed('systemctl start fixture-asusd-owner')
+    for args in ['powerd trial','powerd trial --apply']:
+        assert 'xyz.ljones.Asusd' in machine.fail(op(args)+' 2>&1')
+    assert accepted()==0
+    machine.succeed('test ! -e '+journal+' && test ! -e /run/fixture/starts')
+    machine.succeed('systemctl is-active fixture-asusd-owner && systemctl stop fixture-asusd-owner')
     preview=trial('trial')['preview']
     mux='/run/fixture/sys/devices/platform/asus-nb-wmi/gpu_mux_mode'
     machine.succeed('echo 1 >'+mux)
@@ -173,6 +179,10 @@ in {
     machine.succeed('echo interrupted >'+marker+'; tuf-controld power-event')
     assert 'benchmark' in restored()['reason']
     machine.succeed('grep -qx interrupted '+marker+' && rm '+marker)
+    trial('trial --apply')
+    machine.succeed('systemctl start fixture-asusd-owner; tuf-controld power-event')
+    assert 'xyz.ljones.Asusd' in restored()['reason']
+    machine.succeed('systemctl is-active fixture-asusd-owner && systemctl stop fixture-asusd-owner')
     trial('trial --apply')
     queue_writer()
     machine.succeed('tuf-controld power-event')

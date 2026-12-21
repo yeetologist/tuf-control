@@ -28,6 +28,14 @@ The check runs under the transaction lock at `thermal::transaction::guard` check
 
 `nix/test-cpu.nix` exercises a queued legacy job before any SMU command. `nix/test-accessories.nix` puts a sentinel at the old socket path before a brightness change. The cooling guest checks that the active unit remains untouched, the profile stays Balanced and no journal appears. Only the fixtures remove the conflicts before testing normal changes. Systemd state is a point-in-time observation: arbitrary processes, later starts and changes between checkpoints are not excluded. No live ownership claim or backend retirement follows.
 
+### Independent ASUS bus owner
+
+The `asusd.service` mask and systemd writer list cannot identify an ASUS daemon launched under a different unit. The same ASUS 6.5.0 `ctrl_platform.rs` that handles [charge restoration](controller.md#asus-charge-ownership) can reapply curves, link EPP and manage NVIDIA powerd. With `asusd.service` masked, the cooling guest previously accepted Gaming while a separate unit held `xyz.ljones.Asusd`.
+
+`controller/powerd/system.rs::check_writers` now shares `asusd_owner` with charging. Only a negative `NameHasOwner` reply passes this check; a positive or unavailable reply refuses admission. This queries the bus, never the ASUS peer. The check also runs during Dynamic Boost supervision. The normal stop and verification path remains available. A clear bus name alone does not authorize a change or prove there is no external writer.
+
+`nix/test-asusd-owner.nix` provides a name-only guest fixture, not ASUS hardware. The cooling guest checks refusal without a journal or profile change. The powerd guest checks refusal before NVML or startup and verifies baseline restoration if the name appears during a running trial. Only the guest test removes the fixture after proving it was left running.
+
 ## Offline and integration evidence
 
 - Source check (longest function 85 lines), format, strict workspace Clippy, 82 Rust tests (GUI 9, daemon 25, core 14, hardware 22, protocol 1, recovery 1, CLI 10), release, flake checks and package builds passed. Transitive `proc-macro-error2` 2.0.1 still has a future-incompatibility warning. GUI draft logic tested; visual interaction not verified.

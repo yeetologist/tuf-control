@@ -131,8 +131,7 @@ fn inspect(name: &str) -> Option<Writers> {
         .ok()?;
     let bus = DBusProxy::new(&connection).ok()?;
     let upower = query(&connection, &bus, name).unwrap_or(Policy::Unavailable);
-    let service = zbus::names::BusName::try_from("xyz.ljones.Asusd").ok()?;
-    let asusd = bus.name_has_owner(service).ok();
+    let asusd = crate::asusd_owner(&bus);
     Some(Writers { upower, asusd })
 }
 

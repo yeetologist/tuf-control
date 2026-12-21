@@ -2,7 +2,7 @@
 pkgs.testers.runNixOSTest {
   name = "tuf-cooling";
   nodes.machine = { ... }: {
-    imports = [ ./module.nix ];
+    imports = [ ./module.nix ./test-asusd-owner.nix ];
     users.users.operator.isNormalUser = true;
     services.tuf-control = { enable = true; inherit package; mode = "managed"; nativeCooling = true; users = [ "operator" ]; };
     virtualisation.memorySize = 1024;
@@ -56,6 +56,10 @@ pkgs.testers.runNixOSTest {
     assert 'competing power service' in machine.fail(op('workload gaming --apply')+' 2>&1')
     machine.succeed('test ! -e /var/lib/tuf-control-central/cooling.json && test $(cat /run/fixture/sys/firmware/acpi/platform_profile) = balanced')
     machine.succeed('systemctl is-active tuf-clean-shutdown && systemctl stop tuf-clean-shutdown')
+    machine.succeed('systemctl start fixture-asusd-owner')
+    assert 'xyz.ljones.Asusd' in machine.fail(op('workload gaming --apply')+' 2>&1')
+    machine.succeed('test ! -e /var/lib/tuf-control-central/cooling.json && test $(cat /run/fixture/sys/firmware/acpi/platform_profile) = balanced')
+    machine.succeed('systemctl is-active fixture-asusd-owner && systemctl stop fixture-asusd-owner')
     machine.succeed(op("workload gaming"))
     machine.succeed("test ! -e /var/lib/tuf-control-central/cooling.json")
     result = json.loads(machine.succeed(op("workload gaming --apply")))

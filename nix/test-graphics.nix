@@ -203,7 +203,8 @@ in pkgs.testers.runNixOSTest {
     legacy = config.services.tuf-control.mode == "legacy";
     candidate = config.isSpecialisation && !legacy;
   in {
-    imports = [ ./module.nix ] ++ lib.optional legacyHandoff transition.module;
+    imports = [ ./module.nix ] ++ lib.optional legacyHandoff transition.module
+      ++ lib.optional (trialGui && !handoff) ./test-asusd-owner.nix;
     environment.etc."tuf-control/render" = lib.mkIf (render && !legacy) { source = workload.launcher; };
     users.users.operator.isNormalUser = true;
     users.users.outsider.isNormalUser = true;

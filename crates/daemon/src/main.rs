@@ -21,6 +21,10 @@ const ORIGINAL: &str = "/run/tuf-control.snapshot";
 const ROLLED_BACK: &str = "/var/lib/tuf-control/last-fallback";
 const FAULT: &str = "/var/lib/tuf-control/interrupted";
 const BENCHMARK: &str = "/var/lib/tuf-bench";
+fn asusd_owner(bus: &zbus::blocking::fdo::DBusProxy<'_>) -> Option<bool> {
+    let name = zbus::names::BusName::try_from("xyz.ljones.Asusd").ok()?;
+    bus.name_has_owner(name).ok()
+}
 fn benchmark_clear(directory: &Path) -> Result<()> {
     use std::io::ErrorKind;
     match directory.symlink_metadata() {
