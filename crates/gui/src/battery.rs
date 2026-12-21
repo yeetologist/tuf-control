@@ -328,6 +328,13 @@ impl Panel {
             .when(data["automation"].is_object(), |v| {
                 v.child(self.automation_card(snapshot, cx))
             })
+            .when(snapshot.fresh() && data["control_map"].is_object(), |v| {
+                v.child(
+                    card()
+                        .flex_shrink_0()
+                        .children(tuf_protocol::control_map::lines(data)),
+                )
+            })
             .when(!self.msg.is_empty(), |v| {
                 v.child(div().text_color(rgb(GOLD)).child(self.msg.clone()))
             })

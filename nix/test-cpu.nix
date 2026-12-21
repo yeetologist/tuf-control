@@ -161,6 +161,9 @@ in pkgs.testers.runNixOSTest {
     machine.succeed(f"grep -qx '20 20 25 80' {smu}/limits && grep -qx balance_power {freq}/policy0/energy_performance_preference")
     machine.fail(op("cooling factory quiet --apply"))
     assert decision() == "exclusive", decision()
+    roles = json.loads(machine.succeed(op('capabilities')))["control_map"]
+    assert roles["cpu_limits"]["state"]=="session" and roles["cooling"]["state"]=="blocked"
+    assert roles["curve_optimizer"]["verification"]=="acknowledgement only"
     machine.fail("su -s /bin/sh operator -c 'tufctl run --preview-workload compile -- touch /tmp/ran'")
     machine.succeed("test ! -e /tmp/ran")
     machine.succeed("systemctl restart tuf-controld")

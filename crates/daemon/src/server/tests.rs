@@ -235,6 +235,16 @@ fn upower_conflict_blocks_writes_and_undo_without_losing_journal() -> Result<()>
     let owner = Controller::new(paths, "managed");
     let snapshot = owner.handle(&Request::BatteryStatus)?;
     assert_eq!(snapshot["owner"], "shared");
+    for request in [Request::Status, Request::Capabilities] {
+        let reply = round_trip(&owner, request)?;
+        let report = &reply["result"]["control_map"];
+        assert_eq!(report["charge"]["state"], "shared");
+        assert_eq!(report["charge"]["backend"], "sysfs");
+        assert_eq!(report["gpu_switching"]["state"], "unmanaged");
+        assert_eq!(report["gpu_tuning"]["state"], "unmanaged");
+        assert_eq!(report["automation"]["state"], "preview");
+        assert!(!f.paths().lock.exists());
+    }
     assert_eq!(snapshot["writable"], false);
     assert_eq!(snapshot["threshold_percent"], 100);
     assert_eq!(snapshot["upower"]["end_percent"], 80);

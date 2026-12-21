@@ -469,7 +469,7 @@ fn controller_output(value: &Value, interactive: bool) -> Result<String> {
     let Some(battery) = value.get("battery") else {
         return Ok(format!("{header}\n{}", battery_summary(value)));
     };
-    Ok(format!(
+    let mut summary = format!(
         "{header}   Supported: {}\nPower source: {}   Platform: {}   CPU boost: {}\nCustom fan curves: CPU: {}   GPU: {}\n{}",
         yes_no(&value["supported"]),
         text(&value["power"]["source"]),
@@ -478,7 +478,12 @@ fn controller_output(value: &Value, interactive: bool) -> Result<String> {
         yes_no(&value["fans"]["cpu_enabled"]),
         yes_no(&value["fans"]["gpu_enabled"]),
         battery_summary(battery),
-    ))
+    );
+    for line in tuf_protocol::control_map::lines(value) {
+        summary.push('\n');
+        summary.push_str(&line);
+    }
+    Ok(summary)
 }
 fn battery_summary(battery: &Value) -> String {
     let telemetry = &battery["telemetry"];

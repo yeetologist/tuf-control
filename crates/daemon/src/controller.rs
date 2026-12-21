@@ -1,6 +1,7 @@
 mod accessory;
 mod automation;
 mod conservation;
+mod control_map;
 mod cpu;
 mod graphics;
 mod lact;
@@ -333,10 +334,15 @@ impl Controller {
         }
         result
     }
+    fn overview(&self) -> Result<Value> {
+        let mut data = self.status()?;
+        data["control_map"] = control_map::report(&data);
+        Ok(data)
+    }
     pub(super) fn handle(&self, request: &Request) -> Result<Value> {
         match request {
             Request::Status => {
-                let mut data = self.status()?;
+                let mut data = self.overview()?;
                 data["automation"] = self
                     .explain(&data, None, None)
                     .unwrap_or_else(|e| json!({"error":e.to_string()}));
@@ -348,7 +354,7 @@ impl Controller {
             Request::AutomationPreview { change } => {
                 self.preview_action(automation::Change::Manual(change))
             }
-            Request::Inspect | Request::Capabilities => self.status(),
+            Request::Inspect | Request::Capabilities => self.overview(),
             Request::PowerdStatus {} => Ok(self.powerd_status()),
             Request::PowerdPreview { .. }
             | Request::RenderStart { .. }

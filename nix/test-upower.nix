@@ -54,11 +54,15 @@ pkgs.testers.runNixOSTest {
     before = status()
     assert before["upower"]["state"] == "no_control" and before["writable"], before
     assert before["upower"]["saved_enabled"], before
+    def ownership():
+        return json.loads(machine.succeed("tufctl capabilities --json"))["control_map"]["charge"]["state"]
+    assert ownership()=="managed"
     machine.succeed("tufctl battery set 80")
     machine.succeed("systemctl stop upower.service")
     machine.fail("tufctl battery restore")
     blocked = status()
     assert blocked["owner"] == "unknown" and not blocked["writable"], blocked
+    assert ownership()=="unknown"
     machine.succeed("systemctl is-active tuf-controld.service")
     machine.fail("systemctl is-active upower.service")
     machine.succeed("systemctl start upower.service")
@@ -75,6 +79,7 @@ pkgs.testers.runNixOSTest {
     assert machine.succeed(prop).strip() == "b true"
     conflict = status()
     assert conflict["owner"] == "shared" and not conflict["writable"], conflict
+    assert ownership()=="shared"
     assert conflict["upower"]["end_percent"] == 80, conflict
     machine.fail("tufctl battery set 60")
     machine.succeed("test $(cat /run/fixture/power/test_battery/charge_control_end_threshold) = 100")

@@ -65,6 +65,11 @@ pkgs.testers.runNixOSTest {
     machine.fail("su -s /bin/sh outsider -c 'tufctl accessories brightness 2 --apply'")
     status = run("status")
     assert status["enabled"] and all(status[d]["writable"] for d in ["brightness","overdrive","rgb"]), status
+    def roles():
+        return json.loads(machine.succeed(cmd("status").replace("accessories status","capabilities")))["control_map"]
+    initial=roles()
+    assert all(initial[d]["state"]=="manual" for d in ["brightness","overdrive","rgb"])
+    assert initial["rgb"]["verification"]=="acknowledgement only"
     for preview in ["brightness 2", "overdrive off", "rgb static '#123456'"]:
         assert not run(preview)["applied"]
     machine.fail(cmd("brightness 4 --apply"))
@@ -88,6 +93,8 @@ pkgs.testers.runNixOSTest {
     machine.wait_until_succeeds(cmd("status") + " | jq -e '.rgb.writable == false and (.rgb.error | type == \"string\")'", timeout=10)
     status = run("status")
     assert not status["rgb"]["writable"] and status["brightness"]["writable"] and status["overdrive"]["writable"], status
+    lost=roles()
+    assert lost["rgb"]["state"]=="unavailable" and lost["brightness"]["state"]=="manual"
     machine.fail(cmd("rgb rainbow-wave fast --apply"))
     machine.succeed(f'test $(cat {led}/brightness) = 0 && test $(cat {panel}/current_value) = 1')
   '';
