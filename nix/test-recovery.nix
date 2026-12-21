@@ -100,7 +100,23 @@ pkgs.testers.runNixOSTest {
     machine.succeed(f"echo 0 >{wmi}/gpu_mux_mode; echo connected >{panel}/status; echo enabled >{panel}/enabled")
     machine.succeed(f"echo disconnected >{internal}/status; echo disabled >{internal}/enabled")
     routes(False, ('0000:01:00.0','card1-eDP-1'), 'active')
-    machine.succeed(f"echo 1 >{wmi}/gpu_mux_mode; echo suspended >{gpu}/power/runtime_status")
+    audio = sys + "/bus/pci/devices/0000:01:00.1"
+    machine.succeed(f"mkdir -p {audio}/power; ln -s snd_hda_intel {audio}/driver; echo 0x040300 >{audio}/class")
+    machine.succeed(f"echo 0x10de >{audio}/vendor; echo 0x22bd >{audio}/device; echo suspended >{audio}/power/runtime_status")
+    machine.succeed(f"echo 1 >{wmi}/gpu_mux_mode; echo connected >{internal}/status; echo enabled >{internal}/enabled; mv {gpu} /run/display")
+    partial = observe()
+    assert [c['driver'] for c in partial['graphics']['devices']] == ['amdgpu'],partial
+    assert partial['graphics']['nvidia_audio'] == [dict(address='0000:01:00.1', vendor='10de', device='22bd', driver='snd_hda_intel', runtime='suspended')],partial['graphics']
+    assert partial['graphics']['active_nvidia'] is None and partial['asus_graphics']==sleeping['asus_graphics']
+    machine.succeed(f"mv {audio} /run/audio; echo 1 >{wmi}/dgpu_disable")
+    absent = observe()
+    assert absent['asus_graphics']==dict(mux_optimus=True,dgpu_disabled=True)
+    assert absent['graphics']['nvidia_audio']==[] and absent['graphics']['devices']==partial['graphics']['devices']
+    machine.succeed(f"echo 0 >{wmi}/dgpu_disable; mv /run/display {gpu}; mv /run/audio {audio}")
+    machine.succeed(f"echo disabled >{panel}/enabled; echo disconnected >{panel}/status")
+    routes(True, ('0000:66:00.0','card2-eDP-2'), 'active')
+    assert observe()['graphics']['nvidia_audio']==partial['graphics']['nvidia_audio']
+    machine.succeed(f"echo suspended >{gpu}/power/runtime_status")
     machine.succeed(f"rm {gpu}/class")
     incomplete = observe()
     assert 'error' in incomplete['graphics'] and incomplete['asus_graphics']==sleeping['asus_graphics']

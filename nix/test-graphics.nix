@@ -265,6 +265,8 @@ in pkgs.testers.runNixOSTest {
         }
         gpu 0000:02:00.0 0x10de 0x2860 nvidia suspended
         gpu 0000:03:00.0 0x1002 0x15bf amdgpu active
+        gpu 0000:02:00.1 0x10de 0x22bd snd_hda_intel suspended
+        echo 0x040300 >0000:02:00.1/class
         panel=0000:02:00.0/drm/card7/card7-eDP-1
         mkdir -p $panel
         echo connected >$panel/status
@@ -411,6 +413,8 @@ in pkgs.testers.runNixOSTest {
         assert ('modprobe' in notes)==(source=='integrated'),notes
     terminal = "su -s /bin/sh operator -c '${pkgs.util-linux}/bin/script -qec \"tufctl gpu status\" /dev/null'"
     output=machine.succeed(terminal)
+    assert s['nvidia_audio']==[dict(address='0000:02:00.1',vendor='10de',device='22bd',driver='snd_hda_intel',runtime='suspended')],s
+    assert 'NVIDIA audio 10de:22bd · 0000:02:00.1 · snd_hda_intel · suspended' in output,output
     assert 'restore the NVIDIA Vulkan ICD and start nvidia-powerd' in output and 'modprobe' in output,output
     assert 'Configured dGPU hotplug · None' in output and 're-enable the dGPU' not in output,output
     assert 'Blocked: If Hybrid fails, fallback to Integrated can kill GPU clients' in output,output

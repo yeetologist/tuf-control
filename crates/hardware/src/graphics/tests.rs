@@ -178,3 +178,32 @@ fn lact_id_requires_one_active_adapter_and_complete_subsystem() -> Result<()> {
     assert!(lact_identity(&f.0).is_err());
     Ok(())
 }
+
+#[test]
+fn nvidia_audio_is_independent_of_display_presence_and_eligibility() -> Result<()> {
+    let f = Fixture::new("audio")?;
+    let amd = f.add("0000:66:00.1", "1002", "1640", "snd_hda_intel")?;
+    fs::write(amd.join("class"), "0x040300")?;
+    assert_eq!(inventory(&f.0)?["nvidia_audio"], json!([]));
+    let audio = f.add("0000:01:00.1", "10de", "22bd", "snd_hda_intel")?;
+    fs::write(audio.join("class"), "0x040300")?;
+    let orphan = inventory(&f.0)?;
+    assert_eq!(orphan["devices"], json!([]));
+    assert_eq!(orphan["nvidia_audio"][0]["runtime"], "active");
+    assert!(orphan["active_nvidia"].is_null());
+    f.add("0000:01:00.0", "10de", "2860", "nvidia")?;
+    fs::remove_file(audio.join("driver"))?;
+    fs::remove_file(audio.join("power/runtime_status"))?;
+    let both = inventory(&f.0)?;
+    assert_eq!(both["active_nvidia"], "0000:01:00.0");
+    assert_eq!(
+        both["nvidia_audio"],
+        json!([{"address":"0000:01:00.1", "vendor":"10de", "device":"22bd", "driver":null,"runtime":"unknown"}])
+    );
+    fs::remove_file(audio.join("device"))?;
+    let partial = inventory(&f.0)?;
+    assert_eq!(partial.get("nvidia_audio"), Some(&Value::Null));
+    assert_eq!(partial["devices"], both["devices"]);
+    assert_eq!(active_identity(&f.0)?.0, "0000:01:00.0");
+    Ok(())
+}

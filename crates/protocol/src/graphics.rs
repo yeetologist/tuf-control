@@ -285,6 +285,27 @@ pub fn curve_rows(v: &Value) -> Vec<String> {
         .collect()
 }
 
+fn audio_rows(audio: &Value) -> Vec<String> {
+    let Some(devices) = audio.as_array() else {
+        return vec!["NVIDIA audio · PCI evidence unavailable".into()];
+    };
+    if devices.is_empty() {
+        return vec!["NVIDIA audio · No PCI function observed".into()];
+    }
+    devices.iter().map(|d| pci_row("NVIDIA audio", d)).collect()
+}
+
+fn pci_row(label: &str, d: &Value) -> String {
+    format!(
+        "{label} {}:{} · {} · {} · {}",
+        text(&d["vendor"]),
+        text(&d["device"]),
+        text(&d["address"]),
+        text(&d["driver"]),
+        text(&d["runtime"])
+    )
+}
+
 #[must_use]
 pub fn rows(v: &Value) -> Vec<String> {
     let mut rows = vec!["Read-only · GPU settings unmanaged · No TUF cap requested".into()];
@@ -297,14 +318,7 @@ pub fn rows(v: &Value) -> Vec<String> {
             Some("1002") => "AMD",
             _ => "Display",
         };
-        rows.push(format!(
-            "{vendor} {}:{} · {} · {} · {}",
-            text(&d["vendor"]),
-            text(&d["device"]),
-            text(&d["address"]),
-            text(&d["driver"]),
-            text(&d["runtime"])
-        ));
+        rows.push(pci_row(vendor, d));
         rows.extend(connector_rows(&d["edp"], "Internal panel", "eDP"));
         rows.extend(connector_rows(
             &d["external"],
@@ -326,6 +340,7 @@ pub fn rows(v: &Value) -> Vec<String> {
             ));
         }
     }
+    rows.extend(audio_rows(&v["nvidia_audio"]));
     if v["nvml"].is_object() {
         rows.extend(nvidia(&v["nvml"]));
     } else {

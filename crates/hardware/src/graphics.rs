@@ -36,6 +36,13 @@ struct Adapter {
     inode: u64,
 }
 
+impl Adapter {
+    fn row(&self) -> Value {
+        json!({"address":self.address,"vendor":self.vendor,"device":self.device,
+            "driver":self.driver,"runtime":self.runtime})
+    }
+}
+
 fn hex(path: &Path, digits: usize) -> Option<String> {
     let value = attribute(path)?;
     let n = value.strip_prefix("0x")?;
@@ -52,8 +59,52 @@ fn bdf(s: &str) -> bool {
             _ => c.is_ascii_hexdigit(),
         })
 }
+fn adapter(p: &Path, addr: String, vendor: String) -> Result<Adapter> {
+    if !bdf(&addr) {
+        return Err(Error::other("unexpected PCI address"));
+    }
+    let driver = fs::read_link(p.join("driver"))
+        .ok()
+        .and_then(|d| Some(d.file_name()?.to_str()?.to_owned()));
+    let runtime = match attribute(&p.join("power/runtime_status")).as_deref() {
+        Some(
+            v @ ("active" | "resuming" | "suspending" | "suspended" | "unsupported" | "error"),
+        ) => v.to_owned(),
+        _ => "unknown".into(),
+    };
+    Ok(Adapter {
+        address: addr,
+        driver,
+        runtime,
+        inode: fs::metadata(p)?.ino(),
+        vendor,
+        device: hex(&p.join("device"), 4).ok_or_else(|| Error::other("missing PCI device ID"))?,
+    })
+}
+
+struct PciInventory {
+    displays: Vec<Adapter>,
+    nvidia_audio: Option<Vec<Adapter>>,
+}
+
 fn scan(sys: &Path) -> Result<Vec<Adapter>> {
-    let mut devices = Vec::new();
+    Ok(scan_pci(sys, false)?.displays)
+}
+
+fn collect_audio(list: &mut Vec<Adapter>, p: &Path, addr: String) -> Option<()> {
+    let vendor = hex(&p.join("vendor"), 4)?;
+    if vendor == "10de" {
+        if list.len() >= 16 {
+            return None;
+        }
+        list.push(adapter(p, addr, vendor).ok()?);
+    }
+    Some(())
+}
+
+fn scan_pci(sys: &Path, include_audio: bool) -> Result<PciInventory> {
+    let mut displays = Vec::new();
+    let mut nvidia_audio = include_audio.then(Vec::new);
     for entry in fs::read_dir(sys.join("bus/pci/devices"))? {
         let entry = entry?;
         let p = entry.path();
@@ -63,33 +114,31 @@ fn scan(sys: &Path) -> Result<Vec<Adapter>> {
             .map_err(|_| Error::other("invalid PCI entry"))?;
         let class =
             hex(&p.join("class"), 6).ok_or_else(|| Error::other("incomplete PCI inventory"))?;
+        if class == "040300"
+            && let Some(list) = &mut nvidia_audio
+        {
+            if collect_audio(list, &p, addr).is_none() {
+                nvidia_audio = None;
+            }
+            continue;
+        }
         if !class.starts_with("03") {
             continue;
         }
-        if !bdf(&addr) || devices.len() >= 16 {
+        if displays.len() >= 16 {
             return Err(Error::other("unexpected PCI inventory"));
         }
-        let driver = fs::read_link(p.join("driver"))
-            .ok()
-            .and_then(|d| Some(d.file_name()?.to_str()?.to_owned()));
-        let runtime = match attribute(&p.join("power/runtime_status")).as_deref() {
-            Some(
-                v @ ("active" | "resuming" | "suspending" | "suspended" | "unsupported" | "error"),
-            ) => v.to_owned(),
-            _ => "unknown".into(),
-        };
-        devices.push(Adapter {
-            address: addr,
-            driver,
-            runtime,
-            inode: fs::metadata(&p)?.ino(),
-            vendor: hex(&p.join("vendor"), 4).ok_or_else(|| Error::other("missing GPU vendor"))?,
-            device: hex(&p.join("device"), 4)
-                .ok_or_else(|| Error::other("missing GPU device ID"))?,
-        });
+        let vendor = hex(&p.join("vendor"), 4).ok_or_else(|| Error::other("missing GPU vendor"))?;
+        displays.push(adapter(&p, addr, vendor)?);
     }
-    devices.sort_by(|a, b| a.address.cmp(&b.address));
-    Ok(devices)
+    displays.sort_by(|a, b| a.address.cmp(&b.address));
+    if let Some(list) = &mut nvidia_audio {
+        list.sort_by(|a, b| a.address.cmp(&b.address));
+    }
+    Ok(PciInventory {
+        displays,
+        nvidia_audio,
+    })
 }
 fn number(p: &Path) -> Option<u64> {
     attribute(p)?
@@ -131,9 +180,9 @@ fn eligible(devices: &[Adapter]) -> Option<&Adapter> {
 
 #[doc = include_str!("../docs/telemetry.md")]
 pub fn inventory(sys: &Path) -> Result<Value> {
-    let devices = scan(sys)?;
+    let before = scan_pci(sys, true)?;
     let mut rows = Vec::new();
-    for d in &devices {
+    for d in &before.displays {
         let sensors =
             if d.vendor == "1002" && d.driver.as_deref() == Some("amdgpu") && d.runtime == "active"
             {
@@ -142,16 +191,23 @@ pub fn inventory(sys: &Path) -> Result<Value> {
                 Value::Null
             };
         let ports = panels::observe(sys, d);
-        rows.push(json!({
-            "address": d.address, "vendor": d.vendor, "device": d.device,
-            "driver": d.driver, "runtime": d.runtime, "amd": sensors,
-            "edp": ports.edp, "external": ports.external
-        }));
+        let mut row = d.row();
+        row["amd"] = sensors;
+        row["edp"] = json!(ports.edp);
+        row["external"] = json!(ports.external);
+        rows.push(row);
     }
-    if devices != scan(sys)? {
+    let after = scan_pci(sys, true)?;
+    if before.displays != after.displays {
         return Err(Error::other("GPU inventory changed during observation"));
     }
-    Ok(json!({"devices":rows,"active_nvidia":eligible(&devices).map(|d|&d.address)}))
+    let audio = before
+        .nvidia_audio
+        .filter(|a| Some(a) == after.nvidia_audio.as_ref())
+        .map(|list| list.iter().map(Adapter::row).collect::<Vec<_>>());
+    Ok(
+        json!({"devices":rows,"nvidia_audio":audio,"active_nvidia":eligible(&before.displays).map(|d|&d.address)}),
+    )
 }
 
 #[cfg(test)]
