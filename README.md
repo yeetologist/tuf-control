@@ -128,6 +128,10 @@ tuf-control --automation-replay docs/examples/automation-replay.json
 
 Unlike a single simulation, [replay](docs/evidence/automation.md#offline-event-replay) follows one preview session across power changes, override deadlines, command exit or failure and safety blocks. Append `--policy STORE.json` for a local v2 store. Ctrl+C copies the GUI timeline as JSON lines in an array. No program runs and no controller, compositor or hardware is contacted by the resolver.
 
+### CPU benchmark sensors (Managed, on demand)
+
+With `managedCpu` enabled, use `tufctl bench sensors --json` or **CPU → Check benchmark sensors** for a [single observation](docs/evidence/benchmarks.md#cpu-sensor-snapshot). Reports supply, profile, boost, Tctl, fan speeds and whether the controller can read the CPU package energy meter. No CPU benchmark, SMU command or settings change. A readable meter does not establish accuracy or readiness to run.
+
 ### Compare saved CPU benchmark results (offline)
 
 ```sh

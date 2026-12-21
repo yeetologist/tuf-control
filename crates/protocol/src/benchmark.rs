@@ -96,3 +96,38 @@ pub fn load(path: &Path) -> Result<Report, &'static str> {
     data["writable"] = json!(false);
     Ok(Report { data, lines })
 }
+
+#[must_use]
+pub fn sensor_summary(data: &Value) -> String {
+    let number = |v: &Value| {
+        v.as_i64()
+            .map_or_else(|| "unavailable".to_owned(), |n| n.to_string())
+    };
+    let meter = if data["package_meter_available"] == true {
+        "readable"
+    } else {
+        "unavailable"
+    };
+    let boost = match data["boost"].as_bool() {
+        Some(true) => "on",
+        Some(false) => "off",
+        None => "unknown",
+    };
+    format!(
+        "Sensor snapshot · {} · {} · boost {boost} · Tctl {} m°C · fans {} / {} RPM · CPU package meter {meter} · No benchmark started",
+        data["source"].as_str().unwrap_or("unknown"),
+        data["platform"].as_str().unwrap_or("unknown"),
+        number(&data["tctl_mc"]),
+        number(&data["fan_rpm"][0]),
+        number(&data["fan_rpm"][1])
+    )
+}
+
+#[test]
+fn missing_sensor_readings_are_not_zero() {
+    let data = json!({"fan_rpm":[0,null],"tctl_mc":null,"boost":false});
+    let message = sensor_summary(&data);
+    assert!(message.contains("Tctl unavailable"));
+    assert!(message.contains("fans 0 / unavailable RPM"));
+    assert!(message.contains("CPU package meter unavailable"));
+}

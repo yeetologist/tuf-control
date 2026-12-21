@@ -153,6 +153,9 @@ impl Controller {
             && (info["journal"].is_null() || info["journal"]["stage"] == "restored")
     }
     pub(super) fn permits(&self, request: &Request) -> bool {
+        if matches!(request, Request::BenchmarkSensors {}) {
+            return matches!(self, Self::Central(s) if s.fresh() && s.data["mode"] == "managed" && s.data["supported"] == true && s.data["cpu"]["backend_enabled"] == true);
+        }
         if matches!(request, Request::AutomationPreview { .. }) {
             return matches!(self, Self::Central(s) if s.fresh() && s.data["mode"] == "managed" && s.data["automation"]["preview_only"] == true);
         }
@@ -277,7 +280,9 @@ fn request(req: Request) -> Result<(String, Option<Value>), String> {
             | Request::CancelFull
     );
     let v = call(req).map_err(|e| e.to_string())?;
-    let mut message = if accessory {
+    let mut message = if v["kind"] == "cpu_benchmark_sensors" {
+        tuf_protocol::benchmark::sensor_summary(&v)
+    } else if accessory {
         super::accessories::receipt(&v)
     } else if v["preview_only"] == true {
         "Automation preview updated • Hardware unchanged".into()

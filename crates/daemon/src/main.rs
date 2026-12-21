@@ -240,6 +240,7 @@ fn is_central_only(req: &Request) -> bool {
             | Request::FullOnce { .. }
             | Request::CancelFull
             | Request::RestoreCharge
+            | Request::BenchmarkSensors {}
             | Request::CpuStatus
             | Request::CpuProbe
             | Request::CpuApply { .. }

@@ -12,6 +12,16 @@ Starts across **all** runs must span at most 3 °C. A failed, cancelled, interru
 
 Open: supervised collection with warm-up, alternating order, correctness, cancellation, durable interruption handling, independent environment checks, restoration and bounded history. No native CPU benchmark execution or legacy backend retirement is implied.
 
+## CPU sensor snapshot
+
+`Request::BenchmarkSensors` is central-only, explicit and argument-free. It is not a status poll, automatic action, benchmark start or general sysfs reader. `Controller::benchmark_sensors` requires the Managed FA507UI CPU deployment, controller and process locks and a consistent cooling context, including the legacy benchmark marker guard. It compares all 16 frequency policy observations, boost, platform, paired curves and power source around the sensor reads. `sampled_at_ms` is a local boot-clock timestamp before reading the sensors. The checks do not exclude transient changes between reads.
+
+The legacy `tuf-bench.py::{environment,measure}` observes AC, platform, boost, temperature and `intel-rapl:0` package energy. The Rust path also distinguishes USB-C and battery, requires the unique `k10temp` Tctl label and uses both ASUS tachometer labels. `fan_rpm` is CPU then GPU; `tctl_mc` is millidegrees Celsius. Missing values are null, not zero. `hardware::cpu::package_meter_available` requires `name=package-0`, a parseable `max_energy_range_uj` and one counter value strictly below that range. Only readability is returned: no raw privileged counter, energy estimate, implied power, stability result or voltage claim. `run_available`, `started` and `applied` are false.
+
+`nix/test-cpu.nix` supplies AC, Balanced, boost off, 48,250 m°C, 2700/2800 RPM and a root-only synthetic package counter. Changing the meter name and temperature label makes those readings unavailable. The guest checks contention, interrupted state, no SMU command or CPU journal, and no counter disclosure. The socket fixture also checks range boundaries and mixed boost flags. No actual benchmark or settings change was used to develop this path.
+
+Read-only host metadata showed a `package-0` zone, `max_energy_range_uj=65532610987` and root-only `energy_uj`. The deployed `jjhifm2cpg71r9bpy4awn558icj0dwfm` package predates this request. No physical counter read or end-to-end Managed acceptance is claimed.
+
 ## Ordered session reports
 
 The [version 2 example](../examples/benchmark-session.json) reports the **same** six measurements as the grouped example, plus one 15 s warm-up per configuration. Use the same `bench compare` and `--bench-compare` commands for either file. Version 1 cannot establish order or restoration; both clients label that limitation. The output version identifies the input format, not a new run or a replayable session.

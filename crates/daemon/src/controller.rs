@@ -1,5 +1,6 @@
 mod accessory;
 mod automation;
+mod benchmark;
 mod conservation;
 mod control_map;
 mod cpu;
@@ -371,6 +372,7 @@ impl Controller {
                 info["age_ms"] = s["age_ms"].clone();
                 Ok(info)
             }
+            Request::BenchmarkSensors {} => self.benchmark_sensors(),
             Request::CpuStatus => {
                 let s = self.status()?;
                 let mut info = s["cpu"].clone();

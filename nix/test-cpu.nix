@@ -68,6 +68,15 @@ in pkgs.testers.runNixOSTest {
         echo gpu_fan >$sensors/fan2_label
         echo 2700 >$sensors/fan1_input
         echo 2800 >$sensors/fan2_input
+        meter=class/powercap/intel-rapl:0
+        mkdir -p $meter class/hwmon/hwmon2
+        echo package-0 >$meter/name
+        echo 65532610987 >$meter/max_energy_range_uj
+        echo 123456789 >$meter/energy_uj
+        chmod 400 $meter/energy_uj
+        echo k10temp >class/hwmon/hwmon2/name
+        echo Tctl >class/hwmon/hwmon2/temp1_label
+        echo 48250 >class/hwmon/hwmon2/temp1_input
         for n in 1 2; do
           echo 2 >$hw/pwm''${n}_enable
           for i in {1..8}; do
@@ -126,6 +135,7 @@ in pkgs.testers.runNixOSTest {
     assert not blocked['executable'], 'CPU plan accepted interrupted benchmark'
     assert decision() == 'recovery'
     assert 'benchmark' in cpu('status')['error']
+    assert 'benchmark' in machine.fail(op('bench sensors')+' 2>&1')
     machine.fail(op('cpu workload balanced --apply'))
     machine.fail(op('cooling factory quiet --apply'))
     machine.fail("su -s /bin/sh operator -c 'tufctl run --preview-workload compile -- touch /tmp/ran'")
@@ -134,6 +144,19 @@ in pkgs.testers.runNixOSTest {
     machine.wait_until_succeeds(op('cpu workload balanced'),timeout=15)
     assert decision() == "disabled"
     assert len(cpu("status")["frequency"]["policies"]) == 16
+    def sensors():
+        return json.loads(machine.succeed(op('bench sensors')))
+    sample = sensors()
+    assert sample['source']=='ac' and sample['platform']=='balanced' and not sample['boost'],sample
+    assert sample['tctl_mc']==48250 and sample['fan_rpm']==[2700,2800],sample
+    assert sample['package_meter_available'] and '123456789' not in json.dumps(sample)
+    assert not sample['started'] and not sample['run_available'] and not sample['applied']
+    machine.fail(op('bench sensors --apply'))
+    machine.fail('flock -n /run/tuf-control.lock '+op('bench sensors'))
+    machine.succeed('cd /run/cpu/sys/class; echo core >powercap/intel-rapl:0/name; echo Tdie >hwmon/hwmon2/temp1_label')
+    missing = sensors()
+    assert missing['tctl_mc'] is None and not missing['package_meter_available'],missing
+    machine.succeed(f'test ! -e {smu}/commands && test ! -e {journal} && flock -n /run/tuf-control.lock true')
     def select(workload):
         return json.loads(machine.succeed(op('automation preview pin '+workload)))
     ready = select('balanced')

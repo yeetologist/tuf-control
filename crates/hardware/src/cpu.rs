@@ -256,3 +256,13 @@ pub fn tctl(sys: &Path) -> Result<i32> {
     }
     temperature.ok_or_else(|| Error::other("CPU temperature unavailable"))
 }
+
+#[must_use]
+pub fn package_meter_available(sys: &Path) -> bool {
+    let zone = sys.join("class/powercap/intel-rapl:0");
+    let number = |name: &str| attribute(&zone.join(name))?.parse::<u64>().ok();
+    attribute(&zone.join("name")).as_deref() == Some("package-0")
+        && number("max_energy_range_uj")
+            .zip(number("energy_uj"))
+            .is_some_and(|(range, value)| value < range)
+}

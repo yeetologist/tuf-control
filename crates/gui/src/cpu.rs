@@ -41,7 +41,13 @@ fn policies(info: &Value) -> String {
 }
 impl Panel {
     fn cpu_actions(&self, info: &Value, cx: &mut Context<Self>) -> Div {
-        let mut actions = row().flex_wrap();
+        let mut actions = row().flex_wrap().child(button(
+            "bench-sensors",
+            "Check benchmark sensors",
+            false,
+            cx,
+            |s, c| s.send(Request::BenchmarkSensors {}, c),
+        ));
         if info["can_probe"] == true {
             actions = actions.child(guarded(
                 "cpu-probe",

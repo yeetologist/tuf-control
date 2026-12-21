@@ -1580,3 +1580,41 @@ fn command_scope_releases_on_disconnect_and_cannot_steal_a_pin() -> Result<()> {
     assert_eq!(fs::read_to_string(f.threshold())?, "100");
     Ok(())
 }
+
+#[test]
+fn benchmark_sensors_never_probe_or_export_the_counter() -> Result<()> {
+    let f = Fixture::new("sensors")?;
+    let paths = cpu_fixture(&f)?;
+    let sys = paths.sys.clone();
+    let request = Request::BenchmarkSensors {};
+    assert!(
+        Controller::new(f.paths(), "managed")
+            .handle(&request)
+            .is_err()
+    );
+    let c = Controller::new(paths, "managed");
+    let read = || c.handle(&request);
+    let missing = read()?;
+    assert!(missing["tctl_mc"].is_null());
+    assert_eq!(missing["package_meter_available"], false);
+    let zone = sys.join("class/powercap/intel-rapl:0");
+    fs::create_dir_all(&zone)?;
+    fs::write(zone.join("name"), "package-0")?;
+    fs::write(zone.join("max_energy_range_uj"), "5000")?;
+    for (value, expected) in [
+        ("0", true),
+        ("4999", true),
+        ("5000", false),
+        ("broken", false),
+    ] {
+        fs::write(zone.join("energy_uj"), value)?;
+        let sample = round_trip(&c, request.clone())?;
+        assert_eq!(sample["result"]["package_meter_available"], expected);
+        assert!(sample["result"].get("energy_uj").is_none());
+    }
+    fs::write(sys.join("devices/system/cpu/cpufreq/policy7/boost"), "0")?;
+    assert!(read().is_err());
+    assert!(!f.0.join("cpu.json").exists());
+    assert!(!f.0.join("cooling.json").exists());
+    Ok(())
+}

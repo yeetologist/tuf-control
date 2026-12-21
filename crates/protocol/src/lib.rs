@@ -54,6 +54,7 @@ pub enum Request {
         expected: tuf_core::accessory::Observation,
         sequence: u64,
     },
+    BenchmarkSensors {},
     CpuStatus,
     CpuProbe,
     CpuApply {
@@ -197,7 +198,8 @@ fn exchange(request: Request, timeout: Duration) -> Result<Value> {
 fn submit(request: Request, timeout: Duration) -> Result<UnixStream> {
     let central_only = matches!(
         request,
-        Request::Explain {}
+        Request::BenchmarkSensors {}
+            | Request::Explain {}
             | Request::CommandPreview { .. }
             | Request::ApplicationRules {}
             | Request::ExplainApps { .. }
@@ -270,6 +272,7 @@ fn reject_unknown() -> Result<()> {
     for s in [
         r#"{"version":2,"request":{"op":"safe"}}"#,
         r#"{"version":1,"request":{"op":"exec"}}"#,
+        r#"{"version":1,"request":{"op":"benchmark_sensors","apply":true}}"#,
         r#"{"version":1,"request":{"op":"command_preview","workload":"gaming","argv":["exec"]}}"#,
         r#"{"version":1,"request":{"op":"explain","source":"ac"}}"#,
         r#"{"version":1,"request":{"op":"automation_preview","change":{"action":"pin","workload":"gaming","apply":true}}}"#,
