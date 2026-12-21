@@ -1,0 +1,227 @@
+use crate::{discovery, graphics};
+use serde_json::{Value, json};
+use std::{
+    fs::File,
+    io::{Error, Read, Result, Write},
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+};
+use tuf_core::graphics::{AsusGraphics, recovery::DgpuReturn};
+
+const DGPU_DISABLE: &str = "devices/platform/asus-nb-wmi/dgpu_disable";
+
+fn observe_dgpu_return(sys: &Path, cpuinfo: &Path) -> (DgpuReturn, [AsusGraphics; 2]) {
+    let supported = discovery::supported(sys, cpuinfo)
+        && discovery::attribute(&sys.join("class/dmi/id/board_name")).as_deref() == Some("FA507UI");
+    let before = graphics::recovery_firmware(sys);
+    let inventory = graphics::inventory(sys).unwrap_or_else(|e| json!({"error": e.to_string()}));
+    let after = graphics::recovery_firmware(sys);
+    let observed = DgpuReturn::observe(supported, before, after, &inventory);
+    (observed, after)
+}
+
+fn flag_identity(sys: &Path) -> Result<(u64, u64)> {
+    let path = sys.join(DGPU_DISABLE);
+    let meta = path.symlink_metadata()?;
+    if !meta.is_file() {
+        return Err(Error::other("dgpu_disable must be a regular file"));
+    }
+    let file = File::open(&path)?;
+    let opened = file.metadata()?;
+    if (opened.dev(), opened.ino()) != (meta.dev(), meta.ino()) {
+        return Err(Error::other("dgpu_disable changed during open"));
+    }
+    let mut contents = String::new();
+    file.take(16).read_to_string(&mut contents)?;
+    if contents.trim() != "1" {
+        return Err(Error::other("dgpu_disable is not set to 1"));
+    }
+    Ok((opened.dev(), opened.ino()))
+}
+
+#[doc = include_str!("../../docs/recovery.md")]
+#[derive(Debug)]
+pub struct DgpuEnable {
+    sys: PathBuf,
+    cpuinfo: PathBuf,
+    dev: u64,
+    ino: u64,
+}
+
+impl DgpuEnable {
+    #[doc = include_str!("../../docs/recovery.md")]
+    pub fn prepare(sys: &Path, cpuinfo: &Path) -> Result<Self> {
+        let (state, _) = observe_dgpu_return(sys, cpuinfo);
+        if state != DgpuReturn::DisabledAbsent {
+            return Err(Error::other(format!(
+                "enable-dgpu requires disabled_absent state, observed {state:?}"
+            )));
+        }
+        let (dev, ino) = flag_identity(sys)?;
+        Ok(Self {
+            sys: sys.to_path_buf(),
+            cpuinfo: cpuinfo.to_path_buf(),
+            dev,
+            ino,
+        })
+    }
+
+    #[doc = include_str!("../../docs/recovery.md")]
+    pub fn verify(&self) -> Result<()> {
+        let (state, _) = observe_dgpu_return(&self.sys, &self.cpuinfo);
+        if state != DgpuReturn::DisabledAbsent {
+            return Err(Error::other("dgpu state changed before write"));
+        }
+        if flag_identity(&self.sys)? != (self.dev, self.ino) {
+            return Err(Error::other("dgpu_disable identity changed before write"));
+        }
+        Ok(())
+    }
+
+    #[doc = include_str!("../../docs/recovery.md")]
+    pub fn execute(self) -> Result<(Value, bool)> {
+        self.verify()?;
+        let path = self.sys.join(DGPU_DISABLE);
+        let meta = path.symlink_metadata()?;
+        if !meta.is_file() || (meta.dev(), meta.ino()) != (self.dev, self.ino) {
+            return Err(Error::other("dgpu_disable identity changed before write"));
+        }
+        let mut file = File::options().write(true).open(&path)?;
+        let opened = file.metadata()?;
+        if (opened.dev(), opened.ino()) != (self.dev, self.ino) {
+            return Err(Error::other("dgpu_disable replaced during open"));
+        }
+        file.write_all(b"0")?;
+        let (after, firmware) = observe_dgpu_return(&self.sys, &self.cpuinfo);
+        let cleared = after == DgpuReturn::IncompletePciPair;
+        let report = json!({
+            "outcome": "recovery_incomplete",
+            "action": "enable_dgpu",
+            "before": DgpuReturn::DisabledAbsent,
+            "after": after,
+            "asus_graphics": firmware[0],
+            "armoury_graphics": firmware[1],
+            "flag_cleared": cleared,
+            "pci_rescan_requested": false,
+            "review_required": true
+        });
+        Ok((report, cleared))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, os::unix::fs::symlink};
+
+    struct Fixture(PathBuf);
+
+    impl Fixture {
+        fn new(id: &str) -> Result<Self> {
+            let root =
+                std::env::temp_dir().join(format!("tuf-dgpu-enable-{}-{id}", std::process::id()));
+            let _ = fs::remove_dir_all(&root);
+            fs::create_dir(&root)?;
+            for (path, data) in [
+                ("cpuinfo", "model name: AMD Ryzen 9 8945H\n"),
+                ("class/dmi/id/product_name", "FA507UI_FA507UI\n"),
+                ("class/dmi/id/board_name", "FA507UI\n"),
+                ("devices/platform/asus-nb-wmi/gpu_mux_mode", "1\n"),
+                ("devices/platform/asus-nb-wmi/dgpu_disable", "1\n"),
+                (
+                    "class/firmware-attributes/asus-armoury/attributes/gpu_mux_mode/current_value",
+                    "1\n",
+                ),
+                ("bus/pci/rescan", "untouched\n"),
+                ("bus/pci/devices/0000:66:00.0/class", "0x030000\n"),
+                ("bus/pci/devices/0000:66:00.0/vendor", "0x1002\n"),
+                ("bus/pci/devices/0000:66:00.0/device", "0x1900\n"),
+                (
+                    "bus/pci/devices/0000:66:00.0/power/runtime_status",
+                    "active\n",
+                ),
+                (
+                    "bus/pci/devices/0000:66:00.0/drm/card2/card2-eDP-2/status",
+                    "connected\n",
+                ),
+                (
+                    "bus/pci/devices/0000:66:00.0/drm/card2/card2-eDP-2/enabled",
+                    "enabled\n",
+                ),
+            ] {
+                let file = root.join(path);
+                fs::create_dir_all(file.parent().unwrap())?;
+                fs::write(file, data)?;
+            }
+            let mirror = root.join(
+                "class/firmware-attributes/asus-armoury/attributes/dgpu_disable/current_value",
+            );
+            fs::create_dir_all(mirror.parent().unwrap())?;
+            fs::hard_link(root.join(DGPU_DISABLE), mirror)?;
+            let driver = root.join("bus/pci/drivers/amdgpu");
+            fs::create_dir_all(&driver)?;
+            symlink(&driver, root.join("bus/pci/devices/0000:66:00.0/driver"))?;
+            Ok(Self(root))
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn clears_disabled_absent_without_rescan() -> Result<()> {
+        let f = Fixture::new("clear")?;
+        let action = DgpuEnable::prepare(&f.0, &f.0.join("cpuinfo"))?;
+        let (report, cleared) = action.execute()?;
+        assert!(cleared);
+        assert_eq!(report["outcome"], "recovery_incomplete");
+        assert_eq!(report["after"], "incomplete_pci_pair");
+        assert_eq!(report["flag_cleared"], true);
+        assert_eq!(report["pci_rescan_requested"], false);
+        assert_eq!(fs::read_to_string(f.0.join(DGPU_DISABLE))?.trim(), "0");
+        assert_eq!(
+            fs::read_to_string(f.0.join("bus/pci/rescan"))?.trim(),
+            "untouched"
+        );
+        assert!(DgpuEnable::prepare(&f.0, &f.0.join("cpuinfo")).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_dedicated_conflict_or_replaced_flag() -> Result<()> {
+        let f = Fixture::new("reject")?;
+        let action = DgpuEnable::prepare(&f.0, &f.0.join("cpuinfo"))?;
+        fs::remove_file(f.0.join(DGPU_DISABLE))?;
+        fs::write(f.0.join(DGPU_DISABLE), "1\n")?;
+        assert!(action.verify().is_err());
+
+        let f2 = Fixture::new("conflict")?;
+        let mirror = f2
+            .0
+            .join("class/firmware-attributes/asus-armoury/attributes/dgpu_disable/current_value");
+        fs::remove_file(&mirror)?;
+        fs::write(&mirror, "0\n")?;
+        assert!(DgpuEnable::prepare(&f2.0, &f2.0.join("cpuinfo")).is_err());
+        assert_eq!(fs::read_to_string(f2.0.join(DGPU_DISABLE))?.trim(), "1");
+        Ok(())
+    }
+
+    #[test]
+    fn reports_post_write_mirror_conflict_honestly() -> Result<()> {
+        let f = Fixture::new("split-post")?;
+        let mirror = f
+            .0
+            .join("class/firmware-attributes/asus-armoury/attributes/dgpu_disable/current_value");
+        fs::remove_file(&mirror)?;
+        fs::write(&mirror, "1\n")?;
+        let action = DgpuEnable::prepare(&f.0, &f.0.join("cpuinfo"))?;
+        let (report, cleared) = action.execute()?;
+        assert!(!cleared);
+        assert_eq!(report["after"], "firmware_conflict");
+        assert_eq!(report["flag_cleared"], false);
+        Ok(())
+    }
+}

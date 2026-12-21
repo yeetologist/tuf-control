@@ -820,6 +820,17 @@ With Optimus and the AMD panel unchanged, the driver records intent, removes the
 
 These are simulated firmware values and inventory links, not PCI recovery on the laptop. The test driver, not a production command, makes the decision to clear the bit. It does not establish that a real disable or enable persists, that the physical panel works after interruption, or that it is safe to switch to Dedicated.
 
+### Guarded enable-only dGPU return
+
+`tuf-recover enable-dgpu` replaces the unguarded test-driver flag clear in the persistent-disable recovery model with an explicit, enable-only recovery action (`tuf_hardware::recovery::DgpuEnable` and `crates/recovery/src/dgpu.rs`).
+
+- Requires root, `tuf_control.recovery=1`, `/run/tuf-control.lock` and all 16 competing writer units masked and inactive (`gate::exclusive`).
+- Requires root-only `0700` `/run/tuf-recover-dgpu` and `/var/lib/tuf-recover-dgpu`, no existing `/var/lib/tuf-recover-dgpu/unresolved` attempt, and `DgpuReturn::DisabledAbsent` with a verified regular `dgpu_disable` file reading `1`.
+- Consumes a single-use, root-only `0600` boot-bound permit (`/run/tuf-recover-dgpu/permit` containing `<boot_id> enable-dgpu\n`) into `claimed`, durably writes and fsyncs `/var/lib/tuf-recover-dgpu/unresolved` and its directory, re-verifies state and file identity, then writes only `0` to `dgpu_disable` without touching `gpu_mux_mode` or `/sys/bus/pci/rescan`.
+- Reports `outcome: "recovery_incomplete"`, `pci_rescan_requested: false`, and honest post-write `DgpuReturn` readback (`incomplete_pci_pair` with exit code `2` when both firmware views clear; exit code `1` on conflict or refusal). Same-boot and cross-boot retries stay blocked until the unresolved attempt is explicitly archived, and an already-clear flag is refused rather than replayed.
+
+Verified offline with unit tests and the packaged `test-supergfx-return` and `test-recovery` NixOS VM suites. This is synthetic firmware evidence only, not physical dGPU disable/enable verification on the FA507UI.
+
 ### PCI rescan scope in a recovery guest
 
 The [failed re-enable](#guest-re-enable-and-failed-rescan) leaves a distinct recovery problem: rediscovering functions when the disable flag is already clear. Linux 7.3.5 [PCI sysfs ABI](https://github.com/gregkh/linux/blob/v7.3.5/Documentation/ABI/testing/sysfs-bus-pci) and [`drivers/pci/pci-sysfs.c`](https://github.com/gregkh/linux/blob/v7.3.5/drivers/pci/pci-sysfs.c) distinguish three scopes. `rescan_store` covers all buses. `dev_rescan_store` scans the device's **parent** bus, so selecting the bridge device itself includes its siblings. `bus_rescan_store` targets that bus and descendants. For an empty non-root bus it uses [`pci_rescan_bus_bridge_resize`](https://github.com/gregkh/linux/blob/v7.3.5/drivers/pci/probe.c), which can assign bridge resources before adding devices. This is not a read-only operation or limited to one function.

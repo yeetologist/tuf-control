@@ -1,3 +1,4 @@
+mod dgpu;
 mod gate;
 use serde_json::{Value, json};
 use std::{
@@ -48,7 +49,10 @@ fn run(op: &str) -> Result<(Value, u8)> {
             )?;
             Ok((report, 2))
         }
-        _ => Err(Error::other("usage: tuf-recover inspect | safe")),
+        "enable-dgpu" => dgpu::enable(),
+        _ => Err(Error::other(
+            "usage: tuf-recover inspect | safe | enable-dgpu",
+        )),
     }
 }
 fn main() -> ExitCode {

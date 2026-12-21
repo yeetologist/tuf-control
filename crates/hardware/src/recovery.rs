@@ -1,4 +1,6 @@
+mod dgpu;
 use crate::{discovery, power};
+pub use dgpu::DgpuEnable;
 use serde_json::{Value, json};
 use std::{
     fs::{self, File},
