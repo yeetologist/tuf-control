@@ -36,7 +36,7 @@ let
   };
 in pkgs.testers.runNixOSTest {
   name = "tuf-guarded-pci";
-  nodes = { isolated = node "isolated"; shared = node "shared"; mixed = node "mixed"; };
+  nodes = { isolated = node "isolated"; shared = node "shared"; mixed = node "mixed"; interrupted = node "mixed"; };
   testScript = ''
     action='${guest}/bin/tuf-pci-guest'
     bridge='/sys/devices/pci0000:00/0000:00:12.0'
@@ -66,7 +66,7 @@ in pkgs.testers.runNixOSTest {
     def issue(m):
         token=m.succeed(f'stat -c %d:%i {bridge}; stat -c %i {bus} {bus}/rescan').splitlines()
         ids=m.succeed(f'stat -c %i {first} {second}').splitlines()
-        kind='mixed-hda' if m is mixed else 'virtio'
+        kind='mixed-hda' if m is mixed or m is interrupted else 'virtio'
         return read(m,'/proc/sys/kernel/random/boot_id')+' '+kind+':'+':'.join(token)+' '+' '.join(ids)+' rescan-pair'
     def arm(m,value):
         m.succeed(f'umask 077; echo "{value}" >{permit}')
@@ -185,6 +185,41 @@ in pkgs.testers.runNixOSTest {
     assert sound(peer)==original_peer
     assert flag_state('0') and read(mixed,global_scan)=='untouched'
     mixed.shutdown()
+    interrupted.start(allow_reboot=True)
+    interrupted.wait_for_unit('multi-user.target')
+    first_token=issue(interrupted)
+    interrupted.succeed(action+' capture')
+    detach(interrupted)
+    interrupted.succeed(f'echo 1 >{first}/remove')
+    arm(interrupted,first_token)
+    interrupted.succeed(action)
+    attempted(interrupted,first_token)
+    interrupted.succeed(f'test ! -L {first}/driver && test -f {second}/sound/card*/pcmC*D0p/dev')
+    interrupted.succeed(f'for f in {journal} {claimed} {baseline}; do mv "$f" "$f.reviewed"; done')
+    next_token=issue(interrupted).removesuffix('rescan-pair')+'rescan-after-enable'
+    interrupted.succeed(action+' capture')
+    interrupted.succeed(f'echo 1 >{second}/remove; echo 1 >{first}/remove')
+    interrupted.succeed(f'mkdir -p {wmi} {attrs}/{{gpu_mux_mode,dgpu_disable}} /run/gfx/sys/class/dmi/id; echo FA507UI >/run/gfx/sys/class/dmi/id/board_name')
+    mirror=attrs+'/dgpu_disable/current_value'
+    interrupted.succeed(f'echo 1 >{wmi}/gpu_mux_mode; echo 0 >{wmi}/dgpu_disable; echo 1 >{attrs}/gpu_mux_mode/current_value; mkfifo {mirror}')
+    arm(interrupted,next_token)
+    interrupted.succeed(f'(rc=0; {action} || rc=$?; echo $rc >/run/rc) </dev/null >/run/output 2>&1 &')
+    interrupted.succeed(f'timeout 10 sh -ec "exec 3>{mirror}; rm {mirror}; echo 1 >{mirror}; echo 0 >&3"')
+    interrupted.wait_until_succeeds('test -s /run/rc',timeout=10)
+    assert read(interrupted,'/run/rc')=='1'
+    attempted(interrupted,next_token)
+    interrupted.succeed(f'test ! -e {first} && test ! -e {second} && echo 0 >{mirror}')
+    arm(interrupted,next_token)
+    interrupted.fail(action)
+    interrupted.succeed(f'test ! -e {first} && test ! -e {second}')
+    interrupted.reboot()
+    interrupted.wait_for_unit('multi-user.target')
+    assert issue(interrupted).split()[0]!=next_token.split()[0]
+    assert read(interrupted,journal)==next_token and read(interrupted,journal+'.reviewed')==first_token
+    interrupted.fail(action+' capture')
+    interrupted.fail(action)
+    interrupted.succeed(f'test ! -e {baseline} && test ! -e {claimed} && test ! -e {permit}')
+    interrupted.shutdown()
     shared.start()
     boot(shared)
     extra=bridge+'/0000:01:02.0'
