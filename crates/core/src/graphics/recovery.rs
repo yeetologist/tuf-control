@@ -1,4 +1,6 @@
+mod console;
 use super::{AsusGraphics, amd_panel};
+pub use console::AmdConsole;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -119,7 +121,7 @@ mod tests {
         }; 2]
     }
 
-    fn pair() -> Value {
+    pub(super) fn pair() -> Value {
         json!({"devices":[
             {"address":"0000:01:00.0","vendor":"10de","device":"2860","driver":"nvidia","runtime":"active"},
             {"address":"0000:66:00.0","vendor":"1002","device":"1900","driver":"amdgpu","runtime":"active",
@@ -195,3 +197,6 @@ mod tests {
         assert_eq!(observe(&data), R::AmdPanelUnconfirmed);
     }
 }
+
+#[cfg(test)]
+mod console_tests;

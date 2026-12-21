@@ -969,6 +969,24 @@ All five complete manifests, image parameters and boot IDs matched the journal a
 
 **Return and cleanup.** At 21:53:53 the desktop returned through `tuf-return-66.conf` with all six masks, Dedicated 0/0, both NVIDIA displays, the original Niri layout, audio services and sockets, all three HDA endpoint sets and PM policies, Balanced, boost and the 80% threshold. The isolated console had reported 100% threshold; the desktop battery went from 99% to 100% across the trip. Only battery and AMD telemetry differed in the standalone comparison. Four modification times differed in the verified 25-entry archive, with no content or inventory change. The original generation 66 default, menu and hashes were verified after clearing the temporary override and removing the owned recovery entry, separate initrd, helper and both GC roots. The one-shot AMD entry was already gone. Existing masked return and private backup retained. No pending one-shot or recovery. These results do not authorize a PCI or firmware trial.
 
+### AMD console checkpoints
+
+On the isolated AMD display boot, `bindings_unconfirmed` is expected even after a successful PCI return: the NVIDIA display driver is intentionally absent. Conversely, `incomplete_pci_pair` alone cannot distinguish audio removal, loss of the whole pair or a different PCI topology. `tuf-recover inspect` now reports `amd_console` alongside those broader diagnostics. The field is a read-only observation, **not** a switch permit or an Integrated mode verdict.
+
+`core::graphics::recovery::AmdConsole` combines the [firmware and inventory evidence](#dgpu-return-evidence) with the [FA507UI branch](#fa507ui-branch-readback). It requires a recovery boot, AC, matching Optimus readings before and after inspection, one connected and enabled AMD eDP panel and a nonempty list of observed AMD DP/HDMI-A outputs all disconnected and disabled. The operator must still confirm cable removal and panel visibility. A driver read error other than a missing link no longer looks like an unbound adapter.
+
+| Observation | Evidence in this sample |
+|---|---|
+| `pair_observed` | Disable clear, NVIDIA display unbound, HDA bound, both runtime readings active or suspended, runtime PM link enabled, playback 3/7/8/9, no capture and no observed audio client |
+| `display_only` | Disable clear, only the unbound NVIDIA display remains on the branch |
+| `empty_flag_clear` | Both functions absent and both firmware views clear; possible before disable **or** after enable, not proof of a successful return |
+| `empty_flag_set` | Both functions absent and both views report disable; not evidence of electrical power-off or persistence |
+| `unconfirmed` | Other cases, including a normal Hybrid or Dedicated boot, conflicting firmware, unexpected membership or incomplete audio evidence with a pair present |
+
+The packaged recovery VM (`nix/test-recovery.nix`) uses synthetic sysfs in one guest boot. It walks an OS-only loss/return, then loss → disable → clear → return. Each cycle observes audio loss first, then an empty branch, partial return, a missing runtime dependency and a complete pair. It rejects a connected external port, extra capture endpoint, split firmware readings and disabled runtime link. The bus rescan sentinel remains untouched. Restoring the NVIDIA driver ends the AMD-console observation and gives `hybrid_bindings_observed`. These fixture changes do not run a PCI or firmware write through TUF Control.
+
+The same packaged reader run unprivileged on the masked generation 66 desktop reported `unconfirmed`, `dedicated_mux`, both firmware views 0/0, the expected pair and enabled runtime link. NVIDIA display stayed active and audio suspended with a visible client. No boot or hardware changes. Inspections are not atomic; they cannot prove unchanged peers, service isolation, bridge continuity across a transaction, or a safe recovery path.
+
 ### Hybrid switch fallback
 
 `core::graphics::Switching::preview` previously showed no blocker for Integrated → Hybrid with no graphical sessions and default logout handling. The forward route does not kill GPU clients, but the failure path can. In supergfxctl 5.2.7 `controller.rs::set_gfx_mode`, a failed staged switch clears the pending fields and can attempt the reverse route. `actions.rs::action_list_for_switch` for Hybrid → Integrated can stop the display manager and NVIDIA power service, invoke `KillNvidia`, unload drivers and remove PCI devices. `lib.rs::kill_nvidia_lsof` can forcibly terminate clients of `/dev/nvidia0` when its prerequisites are present. A logind session count is not a client inventory.

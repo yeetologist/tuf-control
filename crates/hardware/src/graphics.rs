@@ -86,9 +86,16 @@ fn adapter(p: &Path, addr: String, vendor: String) -> Result<Adapter> {
     if !bdf(&addr) {
         return Err(Error::other("unexpected PCI address"));
     }
-    let driver = fs::read_link(p.join("driver"))
-        .ok()
-        .and_then(|d| Some(d.file_name()?.to_str()?.to_owned()));
+    let driver = match fs::read_link(p.join("driver")) {
+        Ok(link) => Some(
+            link.file_name()
+                .and_then(|name| name.to_str())
+                .ok_or_else(|| Error::other("invalid PCI driver link"))?
+                .to_owned(),
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
     let runtime = match attribute(&p.join("power/runtime_status")).as_deref() {
         Some(
             v @ ("active" | "resuming" | "suspending" | "suspended" | "unsupported" | "error"),

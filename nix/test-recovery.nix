@@ -191,7 +191,42 @@ pkgs.testers.runNixOSTest {
     machine.succeed(f'rm {gpu}/driver')
     assert observe()['dgpu_return']=='bindings_unconfirmed'
     assert observe()['nvidia_audio_runtime_link'] is True
-    machine.succeed(f'ln -s nvidia {gpu}/driver; echo disabled >{internal}/enabled')
+    ac=sys+'/class/power_supply/ACAD'
+    dp=radeon+'/drm/card2/card2-DP-3'
+    machine.succeed(f'mkdir -p {ac} {dp}; echo 1 >{ac}/online; echo disconnected >{dp}/status; echo disabled >{dp}/enabled')
+    def checkpoint(expected):
+        sample=json.loads(machine.succeed(fixture('inspect')))
+        assert sample['amd_console']==expected,sample
+        machine.succeed(f'test "$(cat {branch}/rescan)" = untouched')
+    checkpoint('unconfirmed')
+    machine.succeed(f'mv {card}/pcmC7D0c /run/capture')
+    checkpoint('pair_observed')
+    machine.succeed(f'echo connected >{dp}/status')
+    checkpoint('unconfirmed')
+    machine.succeed(f'echo disconnected >{dp}/status')
+    for firmware in [False,True]:
+        checkpoint('pair_observed')
+        machine.succeed(f'rm {audio}; mv {bridge}/0000:01:00.1 /run/missing-audio')
+        checkpoint('display_only')
+        machine.succeed(f'rm {gpu}; mv {bridge}/0000:01:00.0 /run/missing-display')
+        checkpoint('empty_flag_clear')
+        if firmware:
+            for flag,expected in [(1,'empty_flag_set'),(0,'empty_flag_clear')]:
+                machine.succeed(f'echo {flag} >{wmi}/dgpu_disable')
+                checkpoint('unconfirmed')
+                machine.succeed(f'echo {flag} >{armoury}/dgpu_disable/current_value')
+                checkpoint(expected)
+        machine.succeed(f'mv /run/missing-display {bridge}/0000:01:00.0; ln -s ../../../devices/pci0000:00/0000:00:01.1/0000:01:00.0 {gpu}')
+        checkpoint('display_only')
+        machine.succeed(f'mv /run/missing-audio {bridge}/0000:01:00.1; ln -s ../../../devices/pci0000:00/0000:00:01.1/0000:01:00.1 {audio}')
+        machine.succeed(f'echo 0 >{link}/runtime_pm')
+        checkpoint('unconfirmed')
+        machine.succeed(f'echo 1 >{link}/runtime_pm')
+        checkpoint('pair_observed')
+    machine.succeed(f'ln -s nvidia {gpu}/driver')
+    checkpoint('unconfirmed')
+    assert observe()['dgpu_return']=='hybrid_bindings_observed'
+    machine.succeed(f'echo disabled >{internal}/enabled')
     assert observe()['dgpu_return']=='amd_panel_unconfirmed'
     machine.succeed(f'echo enabled >{internal}/enabled; rm {armoury}/dgpu_disable/current_value')
     assert observe()['dgpu_return']=='firmware_unavailable'

@@ -207,3 +207,14 @@ fn nvidia_audio_is_independent_of_display_presence_and_eligibility() -> Result<(
     assert_eq!(active_identity(&f.0)?.0, "0000:01:00.0");
     Ok(())
 }
+
+#[test]
+fn malformed_driver_is_not_an_unbound_device() -> Result<()> {
+    let f = Fixture::new("driver-link")?;
+    let gpu = f.add("0000:01:00.0", "10de", "2860", "nvidia")?;
+    fs::remove_file(gpu.join("driver"))?;
+    assert!(inventory(&f.0)?["devices"][0]["driver"].is_null());
+    fs::create_dir(gpu.join("driver"))?;
+    assert!(inventory(&f.0).is_err());
+    Ok(())
+}

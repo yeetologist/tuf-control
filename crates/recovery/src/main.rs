@@ -5,7 +5,7 @@ use std::{
     path::Path,
     process::ExitCode,
 };
-use tuf_core::graphics::recovery::DgpuReturn;
+use tuf_core::graphics::recovery::{AmdConsole, DgpuReturn};
 use tuf_hardware::{battery, discovery, graphics};
 
 fn inspect() -> Value {
@@ -17,16 +17,15 @@ fn inspect() -> Value {
     let (branch, audio_link) = graphics::dgpu_topology(sys);
     v["dgpu_branch"] = json!(branch);
     v["nvidia_audio_runtime_link"] = json!(audio_link);
+    let (clients, endpoints) = graphics::nvidia_audio(sys);
     let after = graphics::recovery_firmware(sys);
     v["asus_graphics"] = json!(after[0]);
     v["armoury_graphics"] = json!(after[1]);
-    v["dgpu_return"] = json!(DgpuReturn::observe(
-        v["supported"] == true,
-        before,
-        after,
-        &v["graphics"]
+    let observed = DgpuReturn::observe(v["supported"] == true, before, after, &v["graphics"]);
+    v["dgpu_return"] = json!(observed);
+    v["amd_console"] = json!(AmdConsole::observe(
+        &v, observed, branch, audio_link, clients, &endpoints,
     ));
-    let (clients, endpoints) = graphics::nvidia_audio(sys);
     v["nvidia_audio_clients"] = json!(clients);
     v["nvidia_audio_endpoints"] = endpoints;
     v["battery"] = match battery::discover(sys) {
