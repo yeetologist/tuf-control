@@ -54,6 +54,11 @@ const BG: u32 = 0x10_14_19;
 const CARD: u32 = 0x19_1f_27;
 const GOLD: u32 = 0xff_bd_72;
 fn failure_notice(status: &Value) -> Option<String> {
+    if let Some(blocker) = status["benchmark_blocker"].as_str() {
+        return Some(format!(
+            "{blocker} • Safe mode does not clear benchmark state."
+        ));
+    }
     let reason = status["failure"].as_str();
     if status["blocked"] == true {
         let message = reason.unwrap_or(
@@ -74,6 +79,8 @@ fn failure_notices() {
     use serde_json::json;
     assert!(failure_notice(&json!({"blocked": false})).is_none());
     assert!(failure_notice(&json!({"blocked": true})).is_some_and(|s| s.contains("Safe mode")));
+    let interrupted = json!({"blocked":true,"benchmark_blocker":"legacy benchmark interrupted"});
+    assert!(failure_notice(&interrupted).is_some_and(|s| s.contains("does not clear")));
     let status = json!({"blocked":false,"failure":"STAPM mismatch"});
     assert!(
         failure_notice(&status)

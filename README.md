@@ -122,7 +122,7 @@ tuf-control --bench-compare docs/examples/benchmark.json
 
 The [synthetic example](docs/examples/benchmark.json) trades lower median time for higher CPU package energy. Both clients show the settings that changed and the variation across repeated runs. Ctrl+C in the comparison window copies the displayed lines as JSON; Escape closes it. [Input requirements and limitations](docs/evidence/benchmarks.md): unmatched conditions or any failed run invalidate the comparison. No controller, sudo, hardware access, stress test or settings change. This is separate from legacy `benchmark`.
 
-An [active or interrupted privileged legacy benchmark](docs/evidence/benchmarks.md#interrupted-legacy-benchmark) blocks Managed tuning and command previews even after the process exits. Check `tufctl explain` and preserve the recovery marker. Do not delete it or assume a reboot restored the previous settings.
+An [active or interrupted privileged legacy benchmark](docs/evidence/benchmarks.md#interrupted-legacy-benchmark) blocks Managed tuning and command previews even after the process exits. Check `tufctl explain` in Managed. In legacy mode, `tufctl status --json` reports `benchmark_blocker`; automatic profile restore, manual apply and `recover restore` are blocked too. Safe mode does not clear benchmark state. Preserve the recovery marker. Do not delete it or assume a reboot restored the previous settings.
 
 ### Manual platform and cooling (experimental)
 

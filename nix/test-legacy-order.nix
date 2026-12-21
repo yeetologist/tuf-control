@@ -41,6 +41,7 @@ pkgs.testers.runNixOSTest {
     virtualisation.memorySize = 1024;
   };
   testScript = ''
+    import json
     machine.start()
     machine.wait_for_unit('multi-user.target')
     machine.wait_for_unit('lactd.service')
@@ -62,6 +63,18 @@ pkgs.testers.runNixOSTest {
     machine.succeed('test ! -e /tmp/mode-request && echo Nvidia >/run/fixture/vendor')
     machine.succeed(switch)
     machine.succeed('test -e /tmp/mode-request')
+    marker='/var/lib/tuf-bench/active.json'
+    machine.succeed('mkdir -m 700 /var/lib/tuf-bench && echo private >'+marker+' && flock -n /run/tuf-control.lock true')
+    machine.fail('systemctl start tuf-restore.service')
+    machine.succeed('journalctl -b -u tuf-restore.service -o cat | grep "legacy benchmark"')
+    user='su -s /bin/sh operator -c '
+    status=json.loads(machine.succeed(user+'"tufctl status --json"'))
+    assert status['blocked'] and 'benchmark' in status['benchmark_blocker'] and 'private' not in json.dumps(status)
+    for args in ['profile apply balanced', 'recover restore']:
+        assert 'legacy benchmark' in machine.fail(user+'"tufctl '+args+'" 2>&1')
+    machine.succeed('grep -qx private '+marker+' && test ! -e /var/lib/tuf-control/interrupted && test ! -e /var/lib/tuf-control/config.json && test ! -e /run/tuf-control.active')
+    machine.succeed('rm '+marker)
+    assert not json.loads(machine.succeed(user+'"tufctl status --json"'))['blocked']
     machine.succeed('touch /var/lib/tuf-control/interrupted')
     machine.fail('systemctl start tuf-restore.service')
     machine.succeed('test -e /var/lib/tuf-control/interrupted && test $(wc -l </run/restores) = 2')

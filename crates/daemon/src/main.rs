@@ -20,6 +20,22 @@ const PENDING: &str = "/var/lib/tuf-control/undervolted";
 const ORIGINAL: &str = "/run/tuf-control.snapshot";
 const ROLLED_BACK: &str = "/var/lib/tuf-control/last-fallback";
 const FAULT: &str = "/var/lib/tuf-control/interrupted";
+const BENCHMARK: &str = "/var/lib/tuf-bench";
+fn benchmark_clear(directory: &Path) -> Result<()> {
+    use std::io::ErrorKind;
+    match directory.symlink_metadata() {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+        Ok(dir) if dir.is_dir() => (),
+        _ => return Err(Error::other("legacy benchmark state directory unavailable")),
+    }
+    match directory.join("active.json").symlink_metadata() {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        Ok(_) => Err(Error::other(
+            "legacy benchmark active or interrupted; inspect recovery state",
+        )),
+        Err(_) => Err(Error::other("legacy benchmark marker unavailable")),
+    }
+}
 fn remove(path: &str) -> Result<()> {
     match fs::remove_file(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -266,6 +282,12 @@ fn dispatch(req: Option<Request>) -> Result<Value> {
     if let Some(Request::Charge { percent }) = req {
         return legacy_charge(percent);
     }
+    let benchmark = benchmark_clear(Path::new(BENCHMARK));
+    if matches!(req, None | Some(Request::Apply { .. } | Request::Restore))
+        && let Err(e) = benchmark
+    {
+        return Err(e);
+    }
     if let Some(Request::Safe | Request::Restore) = req {
         return recover(matches!(req, Some(Request::Restore)));
     }
@@ -290,7 +312,8 @@ fn dispatch(req: Option<Request>) -> Result<Value> {
         Some(Request::Status) => Ok(json!({
             "config": c,
             "active": active,
-            "blocked": blocked,
+            "blocked": blocked || benchmark.is_err(),
+            "benchmark_blocker": benchmark.err().map(|e| e.to_string()),
             "failure": notice(blocked),
             "source": supply().ok(),
             "platform": platform().ok(),
