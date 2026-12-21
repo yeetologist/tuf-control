@@ -26,7 +26,10 @@ let
                 if y-start>=26 and matches(other,(y+start)//2)==wide:
                     runs.append((start+y)//2)
                 start=y+1
-        return runs[-1] if runs else None
+        if wide:
+            return runs[-1] if runs else None
+        isolated=[y for y in runs if all(y==other_y or abs(y-other_y)>70 for other_y in runs)]
+        return isolated[-1] if isolated else None
     def wait_for(read):
         end=time.monotonic()+6
         while time.monotonic()<end:
@@ -44,11 +47,14 @@ let
         assert (w.get_geometry().width,w.get_geometry().height)==(940,800)
         scroll_down()
     assert status() is None
+    def automation():
+        return json.loads(subprocess.check_output(['tufctl','explain','--json'],timeout=3))
+    assert not automation()['paused']
     click(wait_for(lambda: button('3f332a',False)))
     if not delayed_refresh:
         scroll_down()
     confirm=wait_for(lambda: button('bee470',True))
-    assert status() is None
+    assert status() is None and not automation()['paused']
     click(confirm)
     running=wait_for(lambda: stage('running'))
     assert running['workload'] is None and running['observed']['enforced_limit_mw']==90567,running
@@ -78,7 +84,12 @@ let
     else:
         click(revert)
         restored=wait_for(lambda: stage('restored'))
-        wait_for(lambda: button('bee470',True) is None and button('3f332a',False))
+        info=json.loads(subprocess.check_output(['tufctl','gpu','powerd','status','--json'],timeout=3))
+        if info.get('manual_only'):
+            assert info['start_blocker']
+            wait_for(lambda: button('bee470',True) is None and button('3f332a',False) is None)
+        else:
+            wait_for(lambda: button('bee470',True) is None and button('3f332a',False))
     assert restored['id']==running['id'] and restored['reason']=='explicit revert',restored
     assert restored['restoration_verified'] and restored['after']['enforced_limit_mw']==55000,restored
   '';
