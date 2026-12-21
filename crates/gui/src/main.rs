@@ -1,6 +1,7 @@
 mod accessories;
 mod automation;
 mod battery;
+mod comparison;
 mod cpu;
 mod curve;
 mod display;
@@ -447,6 +448,25 @@ fn main() {
             automation::open(&args.collect::<Vec<_>>());
             return;
         }
+        Some(flag) if flag == "--bench-compare" => {
+            let report = args
+                .next()
+                .filter(|_| args.next().is_none())
+                .ok_or("expected --bench-compare FILE")
+                .and_then(|path| tuf_protocol::benchmark::load(path.as_ref()));
+            match report {
+                Ok(report) => comparison::show(
+                    "BENCHMARKS   /   OFFLINE COMPARISON",
+                    "benchmark",
+                    report.lines,
+                ),
+                Err(e) => {
+                    eprintln!("Cannot compare: {e}");
+                    std::process::exit(2);
+                }
+            }
+            return;
+        }
         Some(flag) if flag == "--gpu-compare" => {
             let comparison = args
                 .next()
@@ -459,7 +479,11 @@ fn main() {
                 );
                 std::process::exit(2);
             };
-            graphics::show_comparison(tuf_protocol::graphics::compare::lines(&comparison));
+            comparison::show(
+                "GRAPHICS   /   OFFLINE COMPARISON",
+                "graphics",
+                tuf_protocol::graphics::compare::lines(&comparison),
+            );
             return;
         }
         Some(flag) if flag == "--vf-draft" => {
@@ -475,7 +499,7 @@ fn main() {
         }
         Some(_) => {
             eprintln!(
-                "Usage: tuf-control [--automation-simulate FILE [--policy STORE] | --vf-draft FILE | --gpu-compare BEFORE AFTER]"
+                "Usage: tuf-control [--bench-compare FILE | --automation-simulate FILE [--policy STORE] | --vf-draft FILE | --gpu-compare BEFORE AFTER]"
             );
             std::process::exit(2);
         }

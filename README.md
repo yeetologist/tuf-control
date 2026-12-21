@@ -113,6 +113,15 @@ tuf-control --automation-simulate docs/examples/automation.json
 
 Both clients use templates unless you append `--policy STORE.json` with a standalone v2 policy store (not a workload export). No daemon, application scan, command execution or hardware change. The GUI lets you compare sources, toggle Automatic or Paused (`P`), and copy the same JSON (`Ctrl+C`). Each change is an independent what-if, not an event history. See [scenario fields and precedence](docs/evidence/automation.md). Legacy `automation enable`, `disable` and `map` are separate and **not** simulation commands.
 
+### Compare saved CPU benchmark results (offline)
+
+```sh
+tufctl bench compare docs/examples/benchmark.json --json
+tuf-control --bench-compare docs/examples/benchmark.json
+```
+
+The [synthetic example](docs/examples/benchmark.json) trades lower median time for higher CPU package energy. Both clients show the settings that changed and the variation across repeated runs. Ctrl+C in the comparison window copies the displayed lines as JSON; Escape closes it. [Input requirements and limitations](docs/evidence/benchmarks.md): unmatched conditions or any failed run invalidate the comparison. No controller, sudo, hardware access, stress test or settings change. This is separate from legacy `benchmark`.
+
 ### Manual platform and cooling (experimental)
 
 `services.tuf-control.nativeCooling = true;` opts **managed** deployments into manual control of the ACPI platform profile and both ASUS fan curves. Off by default, including in test specialisations. Disable competing tuners (including tuned and GameMode) and inspect running services before use. The module masks known conflicting units; this is not a lock against other privileged writers. A fresh isolated boot is preferable. Do not run the legacy stack alongside it.

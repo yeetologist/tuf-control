@@ -1,0 +1,87 @@
+use serde_json::{Value, json};
+use std::path::Path;
+use tuf_core::benchmark::{Experiment, Metric};
+
+pub struct Report {
+    pub data: Value,
+    pub lines: Vec<String>,
+}
+
+fn metric(name: &str, units: &str, m: &Metric) -> String {
+    let (a, b) = (&m.baseline, &m.candidate);
+    let variation = if m.ranges_overlap {
+        "ranges overlap · inconclusive"
+    } else {
+        "ranges separate"
+    };
+    format!(
+        "{name} ({units}): {:.1} [{}–{}] → {:.1} [{}–{}] · {:+.2}% · {variation}",
+        a.median, a.min, a.max, b.median, b.min, b.max, m.delta_percent
+    )
+}
+
+#[doc=include_str!("../../core/docs/benchmark.md")]
+pub fn load(path: &Path) -> Result<Report, &'static str> {
+    let input = crate::snapshot::load(path)
+        .ok_or("expected a local experiment JSON file with unique keys")?;
+    let experiment: Experiment =
+        serde_json::from_value(input).map_err(|_| "invalid fixed-work experiment format")?;
+    let result = experiment.compare()?;
+    let mut data = json!(result);
+    let a = &data["baseline"];
+    let b = &data["candidate"];
+    let conditions = &a["conditions"];
+    let mut lines = vec![
+        format!(
+            "Offline · {} runs per configuration · median [min–max]",
+            result.repetitions
+        ),
+        format!(
+            "{} revision {} → {} revision {}",
+            a["workload"], a["revision"], b["workload"], b["revision"]
+        ),
+        format!(
+            "{} · {} threads × {} batches · {} · {} · {}",
+            conditions["fixture"],
+            conditions["threads"],
+            conditions["batches"],
+            conditions["source"],
+            conditions["platform"],
+            conditions["gpu_mode"]
+        ),
+        metric("Duration", "ms", &result.elapsed_ms),
+        result.package_mj.as_ref().map_or_else(
+            || "CPU package energy unavailable · no efficiency comparison".to_owned(),
+            |m| metric("CPU package energy", "mJ", m),
+        ),
+        format!(
+            "Starts {}–{} m°C · sampled peaks {} → {} m°C",
+            result.start_mc.min, result.start_mc.max, result.peak_mc[0], result.peak_mc[1]
+        ),
+    ];
+    let mut changed = Vec::new();
+    for (key, value) in a["cpu"].as_object().ok_or("missing CPU settings")? {
+        let next = &b["cpu"][key];
+        if value != next {
+            changed.push(key.clone());
+            lines.push(format!("{key}: {value} → {next}"));
+        }
+    }
+    lines.push(
+        match changed.len() {
+            0 => "Repeat comparison · no CPU setting changed",
+            1 => "Single CPU setting changed",
+            _ => "Workload comparison · multiple CPU settings changed",
+        }
+        .to_owned(),
+    );
+    lines.push(
+        "Reported results only · no stability, voltage or whole-system energy claim".to_owned(),
+    );
+    data["changed_cpu_settings"] = json!(changed);
+    data["offline"] = json!(true);
+    data["version"] = json!(1);
+    data["lines"] = json!(lines);
+    data["writable"] = json!(false);
+    Ok(Report { data, lines })
+}

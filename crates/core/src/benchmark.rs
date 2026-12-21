@@ -1,0 +1,308 @@
+use crate::{
+    graphics::Mode,
+    policy::{CpuSettings, Epp, PlatformProfile, PowerSource},
+    valid_id,
+};
+use serde::{Deserialize, Serialize};
+
+#[derive(Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum PackageMeter {
+    CpuPackageCounter,
+}
+
+#[derive(Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Conditions {
+    machine: String,
+    bios: String,
+    kernel: String,
+    gpu_driver: String,
+    source: PowerSource,
+    platform: PlatformProfile,
+    gpu_mode: Mode,
+    cooling: String,
+    gpu_policy: String,
+    display: String,
+    fixture: String,
+    charging: bool,
+    meter: Option<PackageMeter>,
+    threads: u8,
+    batches: u16,
+}
+
+impl Conditions {
+    fn valid(&self) -> bool {
+        (1..=16).contains(&self.threads)
+            && (1..=500).contains(&self.batches)
+            && [
+                &self.machine,
+                &self.bios,
+                &self.kernel,
+                &self.gpu_driver,
+                &self.cooling,
+                &self.gpu_policy,
+                &self.display,
+                &self.fixture,
+            ]
+            .into_iter()
+            .all(|id| {
+                !id.is_empty()
+                    && id.len() <= 96
+                    && id
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"._-+".contains(&c))
+            })
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Configuration {
+    workload: String,
+    revision: u64,
+    cpu: CpuSettings,
+    conditions: Conditions,
+}
+
+#[derive(Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum Outcome {
+    Correct,
+    Incorrect,
+    Interrupted,
+    Cancelled,
+    EnvironmentChanged,
+    ThermalAbort,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Run {
+    outcome: Outcome,
+    elapsed_ms: u32,
+    start_mc: u32,
+    peak_mc: u32,
+    package_mj: Option<u32>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Series {
+    configuration: Configuration,
+    runs: Vec<Run>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Experiment {
+    version: u8,
+    baseline: Series,
+    candidate: Series,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Range {
+    pub min: u32,
+    pub median: f64,
+    pub max: u32,
+}
+
+impl Range {
+    fn measured(mut values: Vec<u32>) -> Option<Self> {
+        values.sort_unstable();
+        let (&min, &max) = (values.first()?, values.last()?);
+        let mid = values.len() / 2;
+        let median = if values.len().is_multiple_of(2) {
+            f64::from(values[mid]).midpoint(f64::from(values[mid - 1]))
+        } else {
+            f64::from(values[mid])
+        };
+        Some(Self { min, median, max })
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct Metric {
+    pub baseline: Range,
+    pub candidate: Range,
+    pub delta_percent: f64,
+    pub ranges_overlap: bool,
+}
+
+impl Metric {
+    fn new(baseline: Range, candidate: Range) -> Self {
+        let ranges_overlap = baseline.max >= candidate.min && candidate.max >= baseline.min;
+        let delta_percent = 100.0 * (candidate.median / baseline.median - 1.0);
+        Self {
+            baseline,
+            candidate,
+            delta_percent,
+            ranges_overlap,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct Comparison<'a> {
+    pub start_mc: Range,
+    baseline: &'a Configuration,
+    candidate: &'a Configuration,
+    pub repetitions: usize,
+    pub elapsed_ms: Metric,
+    pub package_mj: Option<Metric>,
+    pub peak_mc: [u32; 2],
+}
+
+impl Series {
+    fn validate(&self) -> Result<(), &'static str> {
+        let config = &self.configuration;
+        if !config.conditions.valid()
+            || !valid_id(&config.workload)
+            || !config.cpu.valid()
+            || config.cpu.epp == Epp::Platform
+        {
+            return Err("invalid benchmark configuration or unresolved CPU settings");
+        }
+        if !(3..=31).contains(&self.runs.len()) {
+            return Err("expected 3–31 measured runs per configuration");
+        }
+        for run in &self.runs {
+            if run.outcome != Outcome::Correct {
+                return Err("failed or interrupted run invalidates the experiment");
+            }
+            if run.elapsed_ms == 0
+                || run.start_mc == 0
+                || run.peak_mc < run.start_mc
+                || run.peak_mc >= 92_000
+                || run.package_mj == Some(0)
+                || (run.package_mj.is_some() && config.conditions.meter.is_none())
+            {
+                return Err(
+                    "invalid measurement, missing meter identity or thermal cutoff reached",
+                );
+            }
+        }
+        Ok(())
+    }
+    fn times(&self) -> Option<Range> {
+        Range::measured(self.runs.iter().map(|r| r.elapsed_ms).collect())
+    }
+    fn energy(&self) -> Option<Range> {
+        Range::measured(
+            self.runs
+                .iter()
+                .map(|r| r.package_mj)
+                .collect::<Option<_>>()?,
+        )
+    }
+    fn peak(&self) -> u32 {
+        self.runs
+            .iter()
+            .map(|r| r.peak_mc)
+            .max()
+            .unwrap_or_default()
+    }
+}
+
+impl Experiment {
+    #[doc=include_str!("../docs/benchmark.md")]
+    pub fn compare(&self) -> Result<Comparison<'_>, &'static str> {
+        if self.version != 1 {
+            return Err("unsupported benchmark format");
+        }
+        let (a, b) = (&self.baseline, &self.candidate);
+        a.validate()?;
+        b.validate()?;
+        if a.configuration.conditions != b.configuration.conditions || a.runs.len() != b.runs.len()
+        {
+            return Err("different benchmark conditions or repetition counts");
+        }
+        let starts = Range::measured(a.runs.iter().chain(&b.runs).map(|r| r.start_mc).collect())
+            .ok_or("missing temperatures")?;
+        if starts.max - starts.min > 3000 {
+            return Err("starting temperatures differ by more than 3 °C");
+        }
+        Ok(Comparison {
+            start_mc: starts,
+            baseline: &a.configuration,
+            candidate: &b.configuration,
+            repetitions: a.runs.len(),
+            elapsed_ms: Metric::new(
+                a.times().ok_or("missing baseline")?,
+                b.times().ok_or("missing candidate")?,
+            ),
+            package_mj: a.energy().zip(b.energy()).map(|(a, b)| Metric::new(a, b)),
+            peak_mc: [a.peak(), b.peak()],
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn experiment() -> Experiment {
+        let run = json!({"elapsed_ms":100,"start_mc":41000,"peak_mc":77000,"outcome":"correct","package_mj":2000});
+        let series = json!({"configuration":{"workload":"compile","revision":1,"cpu":CpuSettings::default(),"conditions":{
+            "machine":"synthetic","bios":"example","kernel":"kernel","gpu_driver":"test","source":"ac","platform":"balanced","gpu_mode":"Hybrid",
+            "cooling":"factory","gpu_policy":"default","display":"internal","fixture":"example-v1","charging":false,"meter":"cpu_package_counter","threads":4,"batches":1
+        }},"runs":[run,run,run]});
+        serde_json::from_value(json!({"version":1,"baseline":series,"candidate":series})).unwrap()
+    }
+
+    #[test]
+    fn median_and_overlap_do_not_drop_missing_readings() {
+        let mut e = experiment();
+        e.candidate.runs[1].elapsed_ms = 20;
+        e.candidate.runs[2].elapsed_ms = 80;
+        e.candidate.runs[0].package_mj = None;
+        let comparison = e.compare().unwrap();
+        assert!(comparison.elapsed_ms.ranges_overlap);
+        assert!((comparison.elapsed_ms.delta_percent + 20.0).abs() < 1e-6);
+        assert!(comparison.package_mj.is_none());
+        let even = Range::measured(vec![u32::MAX, 10, 11, 2]).unwrap();
+        assert!((even.median - 10.5).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn invalid_results_are_not_averaged_away() {
+        for outcome in [
+            Outcome::Incorrect,
+            Outcome::Interrupted,
+            Outcome::Cancelled,
+            Outcome::EnvironmentChanged,
+            Outcome::ThermalAbort,
+        ] {
+            let mut e = experiment();
+            e.baseline.runs[1].outcome = outcome;
+            assert!(e.compare().is_err());
+        }
+        let mut e = experiment();
+        e.candidate.runs[2].start_mc = 44_000;
+        assert!(e.compare().is_ok());
+        e.candidate.runs[2].start_mc += 1;
+        assert!(e.compare().is_err());
+        e.candidate.runs[2].start_mc = 41_000;
+        e.candidate.runs[1].peak_mc = 92_000;
+        assert!(e.compare().is_err());
+    }
+
+    #[test]
+    fn fixed_work_and_environment_must_match() {
+        let mut e = experiment();
+        e.candidate.configuration.conditions.source = PowerSource::Battery;
+        assert!(e.compare().is_err());
+        e.baseline.configuration.conditions.source = PowerSource::Battery;
+        assert!(e.compare().is_ok());
+        e.baseline.configuration.conditions.gpu_mode = Mode::AsusMuxDgpu;
+        assert!(e.compare().is_err());
+        e.candidate.configuration.conditions.gpu_mode = Mode::AsusMuxDgpu;
+        e.candidate.configuration.conditions.batches += 1;
+        assert!(e.compare().is_err());
+        e.candidate.configuration.conditions.batches -= 1;
+        e.baseline.runs.pop();
+        assert!(e.compare().is_err());
+    }
+}

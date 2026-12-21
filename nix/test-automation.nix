@@ -1,5 +1,6 @@
 { pkgs, package }:
 let
+  benchmark = ../docs/examples/benchmark.json;
   example = ../docs/examples/automation.json;
   gui = pkgs.writeShellScript "automation-gui" ''
     set -euo pipefail
@@ -24,6 +25,16 @@ let
     timeout 3 xclip -o -sel clipboard | jq -e '.decision.reason=="paused" and .snapshot==null and .applied==false'
     xdotool key Escape
     wait "$app"
+    tuf-control --bench-compare ${benchmark} &
+    comparison=$!
+    window=$(timeout 12 xdotool search --sync --onlyvisible --name 'Offline benchmark comparison')
+    xdotool windowfocus "$window"
+    sleep .5
+    xdotool key ctrl+c
+    sleep .4
+    timeout 3 xclip -o -sel clipboard | jq -e --slurpfile expected <(tufctl bench compare ${benchmark} --json) '. == $expected[0].lines'
+    xdotool key Escape
+    wait "$comparison"
   '';
 in pkgs.testers.runNixOSTest {
   name = "tuf-automation";
@@ -59,6 +70,17 @@ in pkgs.testers.runNixOSTest {
     sample(json.dumps(dict(source='battery',automatic=True,now_ms=50,manual=dict(workload='gaming',lifetime=dict(until_ms=50)))))
     result=json.loads(machine.succeed(user('tufctl automation simulate /tmp/scenario.json --json')))
     assert result['manual_expired'] and result['decision']==dict(reason='source_default',workload='silent')
+    bench = 'tufctl bench compare ${benchmark}'
+    report = json.loads(machine.succeed(user(bench+' --json')))
+    assert report['offline'] and not report['writable'] and report['repetitions']==3
+    assert report['changed_cpu_settings']==['sustained_power_w']
+    assert round(report['elapsed_ms']['delta_percent'],2)==-10 and report['package_mj']['delta_percent']==12.5
+    machine.fail(user(bench+' --apply'))
+    experiment = json.loads(machine.succeed('cat ${benchmark}'))
+    experiment['candidate']['runs'][1]['outcome']='incorrect'
+    sample(json.dumps(experiment))
+    machine.fail(user('tufctl bench compare /tmp/scenario.json'))
+    machine.fail(user('tuf-control --bench-compare /tmp/scenario.json'))
     machine.succeed('mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix')
     machine.succeed(user('timeout 35 ${gui}'),timeout=45)
     isolated()

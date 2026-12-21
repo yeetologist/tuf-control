@@ -1,5 +1,6 @@
 pub mod accessory;
 pub mod automation;
+pub mod benchmark;
 pub mod charging;
 pub mod cooling;
 pub mod cpu;
