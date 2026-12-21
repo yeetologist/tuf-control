@@ -1374,6 +1374,18 @@ fn command_scope_releases_on_disconnect_and_cannot_steal_a_pin() -> Result<()> {
         );
         return Ok(());
     }
+    let lock = fs::File::create(f.paths().lock)?;
+    lock.try_lock().map_err(Error::other)?;
+    assert!(!f.paths().benchmark.exists());
+    let reply = scope("compile")?.1;
+    assert!(
+        reply["error"]
+            .as_str()
+            .is_some_and(|s| s.contains("benchmark")),
+        "{reply}"
+    );
+    assert!(explain()?["command_preview"].is_null());
+    drop(lock);
     assert!(scope("unknown")?.1["error"].is_string());
     action(Action::Pin {
         workload: "gaming".into(),

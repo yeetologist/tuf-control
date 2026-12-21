@@ -81,6 +81,10 @@ pkgs.testers.runNixOSTest {
         return json.loads(managed.succeed(operator("explain")))
     assert explain()["decision"]["reason"] == "disabled"
     managed.fail(scope + "touch /tmp/ran")
+    locked = "flock -n /run/tuf-control.lock " + run_user(scope + "touch /tmp/ran")
+    assert "transaction or benchmark" in managed.fail(locked+" 2>&1")
+    managed.succeed("test ! -e /tmp/ran && test ! -e /var/lib/tuf-bench/active.json")
+    assert explain()["command_preview"] is None
     for bad in ["run compile", "run --preview compile", "run --preview-workload missing"]:
         managed.fail(run_user("tufctl " + bad + " -- touch /tmp/ran"))
     assert preview("pin gaming")["decision"] == dict(reason="pinned",workload="gaming")

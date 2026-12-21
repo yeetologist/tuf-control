@@ -199,6 +199,10 @@ impl Controller {
             .writer
             .try_lock()
             .map_err(|_| Error::other("controller busy"))?;
+        let _transaction = match action {
+            Change::Command(..) => Some(self.paths.lock()?),
+            Change::Manual(_) => None,
+        };
         let data = self.status()?;
         if self.paths.detected_source()?
             != source(&data).ok_or_else(|| Error::other("unknown power source"))?

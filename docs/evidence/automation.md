@@ -46,6 +46,14 @@ The compositor supplies other fields including titles to the unprivileged agent.
 
 `server::tests::command_scope_releases_on_disconnect_and_cannot_steal_a_pin` exercises supply change, competing preview, pin/release, pause, policy invalidation, a stale peer closing after replacement, and a broken recovery journal. `nix/test.nix` exercises the normal-user CLI, literal arguments, nested refusal, missing program, exit 37 and abrupt wrapper death. No performance workload or stress test is required.
 
+### Admission during a legacy benchmark
+
+The privileged `tuf-bench.py` takes the exclusive `/run/tuf-control.lock` before it calls `main`. That includes a period before the [interruption marker](benchmarks.md#interrupted-legacy-benchmark) exists. With only the file lock held, the socket regression in `command_scope_releases_on_disconnect_and_cannot_steal_a_pin` previously returned `decision.reason: command`. That authorizes the CLI to start a real program.
+
+Managed `preview_action` now takes the same nonblocking transaction lock for command admission, including the marker check and scope registration. A busy lock leaves no scope. `nix/test.nix` exercises an ordinary user's `touch` under a separately held lock and checks that no file was created. Explanations and manual what-if actions are not launch requests and do not take this extra lock.
+
+The lock is **not** held across client receipt, process creation or child execution. An unprivileged wrapper cannot hold up recovery for the life of an arbitrary program. This is an admission check, not end-to-end benchmark exclusivity or a way to stop an already running program.
+
 ## CPU session precedence
 
 `nix build .#test-cpu` with an otherwise healthy battery fixture initially returned `disabled` after the guest applied Balanced. Cooling already refused changes. `Paths::cpu_options` sets `can_reduce` from `Journal::blocks` and returns a valid `restore` without an error for a restorable session. The preview previously checked CPU errors only. The isolated `restorable_cpu_sessions_block_even_without_an_error` regression failed on the same input without a cache, clock or client.
