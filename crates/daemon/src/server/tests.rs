@@ -409,6 +409,39 @@ fn interrupted_power_wait_resamples_without_socket_failure_backoff() -> Result<(
 }
 
 #[test]
+fn power_sample_survives_a_busy_controller_writer() -> Result<()> {
+    use std::{sync::mpsc, time::Duration};
+    let f = Fixture::new("busy-sample")?;
+    let c = full_session(&f)?;
+    c.handle(&Request::AutomationPreview {
+        change: tuf_core::automation::Action::Select {
+            workload: "gaming".into(),
+        },
+    })?;
+    let held = c.hold_writer();
+    fs::write(f.0.join("sys/class/power_supply/ACAD/online"), "0")?;
+    thread::scope(|s| {
+        let (tx, rx) = mpsc::channel();
+        let controller = &c;
+        let worker = s.spawn(move || tx.send(controller.sample()).unwrap());
+        let pending = rx.recv_timeout(Duration::from_millis(100));
+        drop(held);
+        worker.join().unwrap();
+        assert!(matches!(pending, Err(mpsc::RecvTimeoutError::Timeout)));
+        rx.recv().unwrap()
+    })?;
+    assert_eq!(fs::read_to_string(f.threshold())?.trim(), "80");
+    let report = c.handle(&Request::Explain {})?;
+    assert_eq!(report["source"], "battery");
+    assert!(report["manual_lifetime"].is_null());
+    assert_eq!(
+        c.handle(&Request::BatteryStatus)?["journal"]["full"]["end"],
+        "unplugged"
+    );
+    Ok(())
+}
+
+#[test]
 fn power_bursts_are_coalesced_and_cannot_supply_a_charge_target() -> Result<()> {
     let f = Fixture::new("events")?;
     let c = full_session(&f)?;

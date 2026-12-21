@@ -32,6 +32,8 @@ Proceed through automation, benchmarks, selective backend retirement and [M12 ce
 
 [M9 event replay](docs/evidence/automation.md#offline-event-replay): offline CLI and GPUI share the controller resolver over up to 128 ordered observations. Source, fmt, strict Clippy, 231 workspace tests, release, flake, packages, 27 isolated CLI checks and the automation VM (23.87 s) passed. No other guest reruns or live changes. Logs in ignored `target/m9/replay/`. Whole-workload activation, stabilization and physical event verification remain open. Do not enable unverified controls.
 
+[M9 sampling under contention](docs/evidence/automation.md#sampling-during-a-transaction): reproduced a consumed sample returning early during a writer. One sample now waits, restores a synthetic 80% limit on unplug and clears the source-scoped override. Source, fmt, strict Clippy, 232 workspace tests, release, flake, packages and controller (96.75 s), powerd (72.84 s) and render (95.22 s) guests passed. No other guest reruns or host changes. Logs in ignored `target/m9/contention/`. This is not proof of physical event delivery or continuous power monitoring.
+
 ## Phase 0 and first M1–M3 slice
 
 Branch `central-control` starts at `06788a0` (local main one commit beyond the host lock at `bcb8917`). Source check, formatting, strict Clippy and 15 workspace tests passed before implementation. At that starting revision, CLI/GUI directly invoked ASUS helpers and the socket service could modify recovery markers during status. The old power timer hit its systemd start limit. See [baseline](docs/evidence/fa507ui-baseline.md). Private backups are outside Git. Recheck deployment before testing; no assumption that the temporary masks persist.

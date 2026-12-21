@@ -243,10 +243,15 @@ impl Controller {
         }
         Ok(())
     }
+    #[cfg(test)]
+    pub(super) fn hold_writer(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.writer.lock().unwrap()
+    }
     pub(super) fn sample(&self) -> Result<()> {
-        let Ok(_lease) = self.writer.try_lock() else {
-            return Ok(());
-        };
+        let _lease = self
+            .writer
+            .lock()
+            .map_err(|_| Error::other("controller writer unavailable"))?;
         if self.powerd_enabled() {
             self.powerd_tick();
         }

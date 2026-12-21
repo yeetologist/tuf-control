@@ -37,6 +37,14 @@ In Managed, preview actions update one in-memory controller session only. A pin 
 
 `crates/daemon/src/server/tests.rs::preview_*` uses a synthetic AC → battery Gaming pin with a 60 Hz battery variant, missing app facts, source changes, changed revisions and a broken charge journal. The threshold, saved fixture and broken journal remain unchanged. `nix/test.nix` exercises the packaged CLI and shared dashboard response, restart, timed selection, saved AC rule and power-event fallback. This is not live activation, event delivery proof on the laptop, or verification of an applied workload.
 
+## Sampling during a transaction
+
+Legacy `nix/module.nix` restarts a four-second timer for power changes. The central udev and resume hooks in `nix/central.nix` instead notify `server::sample`, which coalesces bursts and rereads current facts. Previously `Controller::sample` returned success without doing anything if another request held the writer mutex. A consumed wakeup could then leave a source-scoped manual preview or a [one-time charge override](controller.md#one-time-full-charge) waiting for the periodic fallback.
+
+The single sampling thread now waits for the current in-process writer and reconciles the latest state before returning to its event wait. It does not enqueue one operation per event, retry a failed hardware write, wait on another process's file lock, or change client admission. A poisoned writer returns an error. A stalled writer can still delay observation; an unplug and reconnect between actual reads can still be missed. This does not establish physical notification latency or enable automatic workload changes.
+
+`power_sample_survives_a_busy_controller_writer` failed before the change because the only sample returned while the test still held the writer. With synthetic AC loss, a saved 80% limit, temporary 100% and a Gaming preview, the same sample after release observes battery, ends the override as `unplugged`, verifies 80% and clears the source-scoped preview. No second sample or timer tick is needed.
+
 ## One window sample
 
 Previously `Session::explain` always supplied absent application facts. With `niriSession`, an explicit `tufctl explain --apps` or **Check Niri windows once** now asks the user agent for a single preview. No new service, launch hook, power-event action or recurring window poll. The display agent refuses while a display trial or interrupted recovery is outstanding. It requests the configured IDs and revision first; no configured IDs means no window query.
