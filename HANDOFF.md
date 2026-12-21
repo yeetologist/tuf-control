@@ -26,6 +26,8 @@ Proceed through automation, benchmarks, selective backend retirement and [M12 ce
 
 [M9/M10 command admission](docs/evidence/automation.md#admission-during-a-legacy-benchmark): reproduced command acceptance before the benchmark marker existed. The shared lock now blocks command admission, not manual previews or recovery for the lifetime of a child. Source, fmt, strict Clippy, 229 workspace tests, release, flake and packages passed. Controller (106.62 s) and automation (21.86 s) guests passed. Logs in ignored `target/m10/admission/`. No live changes. Whole-workload activation and exclusive supervised benchmark execution remain open.
 
+[M10 distinct render timestamps](docs/evidence/graphics.md#distinct-render-timestamps): reproduced one repeated busy observation counting as three. Reject duplicate timestamps before appending; both saved and live load evidence require valid samples. Source, fmt, strict Clippy, 229 workspace tests, release, flake, packages and the render (97.62 s) and render handoff (36.17 s) guests passed. Logs in ignored `target/m10/heartbeat/`. No physical render, deployment or host changes. No inference of sensor update frequency or workload attribution.
+
 ## Phase 0 and first M1–M3 slice
 
 Branch `central-control` starts at `06788a0` (local main one commit beyond the host lock at `bcb8917`). Source check, formatting, strict Clippy and 15 workspace tests passed before implementation. At that starting revision, CLI/GUI directly invoked ASUS helpers and the socket service could modify recovery markers during status. The old power timer hit its systemd start limit. See [baseline](docs/evidence/fa507ui-baseline.md). Private backups are outside Git. Recheck deployment before testing; no assumption that the temporary masks persist.

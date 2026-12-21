@@ -69,10 +69,9 @@ impl Record {
             .as_mut()
             .ok_or_else(|| Error::other("no render session"))?
             .data;
-        if !s.live(sample.at_ms) || s.samples.len() >= 48 {
+        if !s.renew(sample) {
             return Err(Error::other("render lease expired"));
         }
-        s.samples.push(sample);
         if finish && !s.loaded() {
             return Err(Error::other("GPU load not verified"));
         }
