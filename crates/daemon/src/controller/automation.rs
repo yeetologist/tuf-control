@@ -47,16 +47,22 @@ fn source(data: &Value) -> Option<PowerSource> {
 fn restrictions(data: &Value) -> Restrictions {
     let trial = &data["powerd"];
     let battery = &data["battery"];
+    let cpu = &data["cpu"];
+    let cpu_session = cpu["can_reduce"] == true;
+    let cpu_active =
+        cpu_session && cpu["journal"]["stage"] == "applied" && cpu["restore"].is_object();
     Restrictions {
         recovery: battery["interrupted"] == true
             || data["mode"] == "managed" && !battery["error"].is_null()
             || battery["expired_session"] == true
             || battery["journal"]["stage"] == "drifted"
-            || data["cpu"]["backend_enabled"] == true && !data["cpu"]["error"].is_null()
+            || cpu["backend_enabled"] == true && !cpu["error"].is_null()
+            || cpu_session && !cpu_active
             || data["cooling"]["owner"] == "unknown" && !data["cooling"]["error"].is_null()
             || !trial["error"].is_null()
             || trial["journal"]["stage"] == "unverified",
-        exclusive: trial["journal"].is_object() && trial["journal"]["stage"] != "restored",
+        exclusive: cpu_active
+            || trial["journal"].is_object() && trial["journal"]["stage"] != "restored",
     }
 }
 
@@ -197,4 +203,18 @@ impl Controller {
         }
         self.explain(&data, Some(action), None)
     }
+}
+
+#[test]
+fn restorable_cpu_sessions_block_even_without_an_error() {
+    let mut data = json!({"mode":"managed","cpu":{"backend_enabled":true,"can_reduce":true,"journal":{"stage":"applied"},"restore":{}}});
+    let active = restrictions(&data);
+    assert!(active.exclusive && !active.recovery);
+    data["cpu"]["journal"]["stage"] = json!("reduced_with_snapshot");
+    assert!(restrictions(&data).recovery);
+    data["cpu"]["journal"]["stage"] = json!("applied");
+    data["cpu"]["can_reduce"] = json!(false);
+    data["cpu"]["restore"] = Value::Null;
+    let expired = restrictions(&data);
+    assert!(!expired.recovery && !expired.exclusive);
 }

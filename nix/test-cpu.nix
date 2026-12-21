@@ -49,6 +49,11 @@ in pkgs.testers.runNixOSTest {
         echo FA507UI >class/dmi/id/product_name
         echo FA507UI >class/dmi/id/board_name
         echo 1 >class/power_supply/ACAD/online
+        echo Mains >class/power_supply/ACAD/type
+        mkdir -p class/power_supply/BAT9
+        echo Battery >class/power_supply/BAT9/type
+        echo 1 >class/power_supply/BAT9/present
+        echo 80 >class/power_supply/BAT9/charge_control_end_threshold
         echo balanced >firmware/acpi/platform_profile
         echo quiet balanced performance >firmware/acpi/platform_profile_choices
         ln -s ../../$hw class/hwmon/hwmon5
@@ -111,6 +116,9 @@ in pkgs.testers.runNixOSTest {
     smu = "/run/cpu/sys/kernel/ryzen_smu_drv"
     freq = "/run/cpu/sys/devices/system/cpu/cpufreq"
     journal = "/var/lib/tuf-control-central/cpu.json"
+    def decision():
+        return json.loads(machine.succeed(op("explain")))["decision"]["reason"]
+    assert decision() == "disabled"
     assert len(cpu("status")["frequency"]["policies"]) == 16
     preview = cpu("workload balanced")
     assert not preview["applied"] and preview["preview"]["settings"]["slow_ppt_w"] == 20
@@ -128,10 +136,15 @@ in pkgs.testers.runNixOSTest {
     assert result["stage"] == "applied" and result["co_readback"] is None, result
     machine.succeed(f"grep -qx '20 20 25 80' {smu}/limits && grep -qx balance_power {freq}/policy0/energy_performance_preference")
     machine.fail(op("cooling factory quiet --apply"))
+    assert decision() == "exclusive", decision()
+    machine.fail("su -s /bin/sh operator -c 'tufctl run --preview-workload compile -- touch /tmp/ran'")
+    machine.succeed("test ! -e /tmp/ran")
     machine.succeed("systemctl restart tuf-controld")
     machine.wait_until_succeeds(op("cpu status"), timeout=20)
+    assert decision() == "exclusive"
     assert cpu("restore")["preview"]["limits"]["stapm_w"] == 65
     assert cpu("restore --apply")["stage"] == "restored"
+    assert decision() == "disabled"
     machine.succeed(f"grep -qx '65 70 80 93' {smu}/limits && grep -qx power {freq}/policy0/energy_performance_preference && grep -qx balance_performance {freq}/policy15/energy_performance_preference")
     machine.fail(op("cpu restore --apply"))
     cpu("workload balanced --apply")
@@ -139,6 +152,7 @@ in pkgs.testers.runNixOSTest {
     assert cpu("reduce --keep-snapshot")["snapshot"] == before
     reduced = cpu("reduce --keep-snapshot --apply")
     assert reduced["recovery_incomplete"] and reduced["co_locked"] and reduced["snapshot_retained"], reduced
+    assert decision() == "recovery"
     assert not reduced["limits_restored"] and reduced["stage"] == "reduced_with_snapshot", reduced
     machine.succeed(f"grep -qx '20 20 25 80' {smu}/limits && grep -qx balance_power {freq}/policy0/energy_performance_preference")
     machine.fail(op("cpu workload balanced --apply"))
