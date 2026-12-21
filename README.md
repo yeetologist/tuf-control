@@ -143,7 +143,7 @@ An [active or interrupted privileged legacy benchmark](docs/evidence/benchmarks.
 
 ### Manual platform and cooling (experimental)
 
-`services.tuf-control.nativeCooling = true;` opts **managed** deployments into manual control of the ACPI platform profile and both ASUS fan curves. Off by default, including in test specialisations. Disable competing tuners (including tuned and GameMode) and inspect running services before use. The module masks known conflicting units; this is not a lock against other privileged writers. A fresh isolated boot is preferable. Do not run the legacy stack alongside it.
+`services.tuf-control.nativeCooling = true;` opts **managed** deployments into manual control of the ACPI platform profile and both ASUS fan curves. Off by default, including in test specialisations. Disable competing tuners (including tuned and GameMode) and inspect running services before use. The module masks known conflicting units; this is not a lock against other privileged writers. Native cooling, CPU tuning and accessory writes also [check for active and queued services](docs/evidence/cooling.md#runtime-writer-admission). If a legacy unit is still active or ownership cannot be checked, inspect the deployment instead of retrying the write. A fresh isolated boot is preferable. Do not run the legacy stack alongside it.
 
 ```sh
 tufctl cooling status --json

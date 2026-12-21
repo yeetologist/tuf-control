@@ -206,6 +206,45 @@ pub(super) fn stop(c: &Connection, id: &str, expected: &[u8]) -> Result<()> {
     Err(Error::other("powerd shutdown unverified"))
 }
 
+pub(in crate::controller) fn check_native_writers() -> Result<()> {
+    check_writers(&connect()?, false, None)
+}
+
+fn check_writers(c: &Connection, graphics_trial: bool, expected: Option<&str>) -> Result<()> {
+    if Path::new("/run/tuf-control.sock").try_exists()? {
+        return Err(Error::other("legacy controller socket still present"));
+    }
+    let mut names = super::super::thermal::WRITERS
+        .map(|s| format!("{s}.service"))
+        .to_vec();
+    names.extend([
+        "tuf-controld.socket".into(),
+        "tuf-controld@*.service".into(),
+        "tuf-clean-shutdown.service".into(),
+        "tuf-power.timer".into(),
+    ]);
+    if graphics_trial {
+        names.extend([
+            "nvidia-powerd.service".into(),
+            "tuf-powerd@*.service".into(),
+            "supergfxd.service".into(),
+        ]);
+    }
+    let states = graphics::unit_states(c, &names.iter().map(String::as_str).collect::<Vec<_>>())
+        .ok_or_else(|| Error::other("unknown power service owners"))?;
+    if states.values().any(|s| s.job_pending) {
+        return Err(Error::other("power service job pending"));
+    }
+    if states.iter().any(|(name, s)| {
+        Some(name.as_str()) != expected
+            && !(graphics_trial && name == "supergfxd.service")
+            && !matches!(s.active_state.as_str(), "inactive" | "failed")
+    }) {
+        return Err(Error::other("competing power service"));
+    }
+    Ok(())
+}
+
 pub(super) fn isolated(paths: &Paths, c: &Connection, trial: Option<&str>) -> Result<String> {
     paths.isolated()?;
     for name in [
@@ -217,33 +256,9 @@ pub(super) fn isolated(paths: &Paths, c: &Connection, trial: Option<&str>) -> Re
             return Err(Error::other(format!("{name} not masked")));
         }
     }
-    if Path::new("/run/tuf-control.sock").try_exists()? {
-        return Err(Error::other("legacy controller socket still present"));
-    }
-    let mut names = super::super::thermal::WRITERS
-        .map(|s| format!("{s}.service"))
-        .to_vec();
-    names.extend([
-        "nvidia-powerd.service".into(),
-        "tuf-powerd@*.service".into(),
-        "tuf-controld.socket".into(),
-        "tuf-controld@*.service".into(),
-        "tuf-clean-shutdown.service".into(),
-        "tuf-power.timer".into(),
-        "supergfxd.service".into(),
-    ]);
     let expected = trial.map(unit).transpose()?;
-    let states = graphics::unit_states(c, &names.iter().map(String::as_str).collect::<Vec<_>>())
-        .ok_or_else(|| Error::other("unknown power service owners"))?;
-    if states.values().any(|s| s.job_pending) {
-        return Err(Error::other("power service job pending"));
-    }
-    if states.iter().any(|(name, s)| {
-        Some(name) != expected.as_ref()
-            && name != "supergfxd.service"
-            && !matches!(s.active_state.as_str(), "inactive" | "failed")
-    }) || (trial.is_none() && owner(c)?.is_some())
-    {
+    check_writers(c, true, expected.as_deref())?;
+    if trial.is_none() && owner(c)?.is_some() {
         return Err(Error::other("competing power service"));
     }
     let (key, s) =

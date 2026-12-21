@@ -110,6 +110,7 @@ fn apply(
 
 fn guard(paths: &Paths, journal: &Journal) -> Result<()> {
     paths.isolated()?;
+    (paths.check_writers)()?;
     if paths.detected_source()? != journal.source {
         return Err(Error::other(
             "power source changed during cooling transaction",

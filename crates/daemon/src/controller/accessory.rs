@@ -148,6 +148,7 @@ impl Paths {
                 json!({"changed":false,"verified":true,"requested":change,"observed":value}),
             );
         }
+        (self.check_writers)()?;
         let mut record = Record {
             boot: boot_id(&self.boot)?,
             sequence: sequence

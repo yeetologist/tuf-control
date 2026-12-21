@@ -51,6 +51,11 @@ pkgs.testers.runNixOSTest {
     status = json.loads(machine.succeed(op("status")))
     assert status["writable"] and status["cpu_rpm"] is None, status
     machine.fail("systemctl start asusd.service")
+    machine.succeed("systemd-run --unit=tuf-clean-shutdown --remain-after-exit --service-type=oneshot /run/current-system/sw/bin/true")
+    machine.succeed("systemctl is-active tuf-clean-shutdown && test $(systemctl show -P SubState tuf-clean-shutdown) = exited")
+    assert 'competing power service' in machine.fail(op('workload gaming --apply')+' 2>&1')
+    machine.succeed('test ! -e /var/lib/tuf-control-central/cooling.json && test $(cat /run/fixture/sys/firmware/acpi/platform_profile) = balanced')
+    machine.succeed('systemctl is-active tuf-clean-shutdown && systemctl stop tuf-clean-shutdown')
     machine.succeed(op("workload gaming"))
     machine.succeed("test ! -e /var/lib/tuf-control-central/cooling.json")
     result = json.loads(machine.succeed(op("workload gaming --apply")))

@@ -33,6 +33,7 @@ pub(super) enum LactAccess {
 pub(super) struct Paths {
     pub now: fn() -> u64,
     pub policy: fn(&str) -> Policy,
+    pub check_writers: fn() -> Result<()>,
     pub cooling: bool,
     pub display: bool,
     pub lact: LactAccess,
@@ -62,6 +63,7 @@ impl Default for Paths {
                     .unsigned_abs()
             },
             policy: upower::policy,
+            check_writers: powerd::check_native_writers,
             renderer: std::env::var_os("TUF_RENDER")
                 .map(PathBuf::from)
                 .filter(|p| p.starts_with("/nix/store")),

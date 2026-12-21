@@ -221,6 +221,7 @@ impl Paths {
         }
         last.parent_inode = Some(session.device.parent_inode()?);
         self.isolated()?;
+        (self.check_writers)()?;
         if self.detected_source()? != session.source || session.device.state()? != expected {
             return Err(Error::other("state changed during factory review"));
         }

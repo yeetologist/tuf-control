@@ -66,6 +66,7 @@ impl Fake {
             sys: self.root.clone(),
             journal: self.root.join("battery.json"),
             cooling: true,
+            check_writers: || Ok(()),
             ..Paths::default()
         }
     }

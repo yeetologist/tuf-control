@@ -552,7 +552,9 @@ impl Paths {
             cooling,
             source,
         };
+        (self.check_writers)()?;
         let mut j = self.cpu_plan(request, &hw, last.as_ref())?;
+        (self.check_writers)()?;
         hw.guard()?;
         j.save(self, Stage::Pending)?;
         let plan = j.clone();

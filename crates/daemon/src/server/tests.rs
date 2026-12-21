@@ -58,6 +58,7 @@ impl Fixture {
             units: self.0.join("units"),
             now: || 100,
             policy: |_| crate::upower::Policy::Absent,
+            check_writers: || Ok(()),
             sys: self.0.join("sys"),
             cpuinfo: self.0.join("cpuinfo"),
             boot: self.0.join("boot"),

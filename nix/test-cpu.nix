@@ -146,6 +146,13 @@ in pkgs.testers.runNixOSTest {
     assert decision()=='disabled'
     preview = cpu("workload balanced")
     assert not preview["applied"] and preview["preview"]["settings"]["slow_ppt_w"] == 20
+    machine.succeed('systemd-run --collect --unit=writer-gate --service-type=oneshot --no-block /run/current-system/sw/bin/sleep infinity')
+    machine.succeed('systemd-run --unit=tuf-clean-shutdown --property=After=writer-gate.service --remain-after-exit --service-type=oneshot --no-block /run/current-system/sw/bin/true')
+    waiting = 'systemctl list-jobs --no-legend | grep "tuf-clean-shutdown.service .*start .*waiting"'
+    machine.wait_until_succeeds(waiting,timeout=5)
+    assert 'power service job pending' in machine.fail(op('cpu workload balanced --apply')+' 2>&1')
+    machine.succeed(waiting)
+    machine.succeed('systemctl stop tuf-clean-shutdown writer-gate')
     machine.fail(op("cpu workload gaming --apply"))
     machine.succeed(f"test ! -e {smu}/commands && test ! -e {journal}")
     plan = json.loads(machine.succeed(op("policy plan balanced")))

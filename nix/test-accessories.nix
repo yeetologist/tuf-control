@@ -72,6 +72,9 @@ pkgs.testers.runNixOSTest {
     assert initial["rgb"]["verification"]=="acknowledgement only"
     for preview in ["brightness 2", "overdrive off", "rgb static '#123456'"]:
         assert not run(preview)["applied"]
+    machine.succeed('touch /run/tuf-control.sock')
+    assert 'legacy controller socket still present' in machine.fail(cmd('brightness 2 --apply')+' 2>&1')
+    machine.succeed('test -f /run/tuf-control.sock && rm /run/tuf-control.sock')
     machine.fail(cmd("brightness 4 --apply"))
     machine.fail(cmd("rgb static '#xx1234' --apply"))
     machine.fail(cmd("brightness restore --apply"))

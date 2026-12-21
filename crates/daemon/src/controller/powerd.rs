@@ -9,6 +9,7 @@ use std::{
     thread,
     time::Duration,
 };
+pub(super) use system::check_native_writers;
 use tuf_core::{
     policy::PowerSource,
     powerd::{self, Preview, Reading, SECONDS},
