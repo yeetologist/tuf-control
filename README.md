@@ -155,7 +155,7 @@ tufctl gpu compare before.json after.json
 tuf-control --gpu-compare before.json after.json
 ```
 
-The CLI and GUI compare idle mode, PCI identities, cached display connectors and service states separately. `incomplete` means a comparison lacks evidence, not a disconnect. Even four `same` results do not prove restoration. No `--apply` option.
+The CLI and GUI compare idle mode, PCI identities, runtime power states, cached display connectors and service states separately. For example, a matching NVIDIA adapter can go from `active` to `suspended` while its connector comparison is `incomplete`. A missing adapter is not evidence of suspension. Even five `same` results do not prove restoration. No `--apply` option.
 
 [Switch previews](docs/evidence/graphics.md#switch-ownership-checks) flag potential conflicts with ASUS shutdown settings, LACT reapplication, NVIDIA power services and pending systemd jobs. A clear preview is not permission to switch or proof of a safe return route.
 

@@ -584,16 +584,25 @@ Before and after, the deployment, tracked service states and active invocation i
 
 A controller restart discards `last_transition`. Comparing a post-reboot snapshot with a saved observation should not require replaying a pending request or granting the controller access to arbitrary files. `tufctl gpu compare BEFORE AFTER` and `tuf-control --gpu-compare BEFORE AFTER` read two regular JSON files locally. `protocol::snapshot` reuses the V/F import limits (256 KiB each, no final symlink, metadata consistency and duplicate-key rejection). The original status files can contain private profile or service names. Protect them; the comparison exports only selected observations, never the entire input.
 
-`core::graphics::compare` evaluates four independent questions. Each answer is `same`, `different` or `incomplete`:
+`core::graphics::compare` evaluates five separate questions. Each answer is `same`, `different` or `incomplete`:
 
 - **Mode:** compare the current `Mode` and `Config` result only if they agree, the mode is advertised and neither `PendingMode` nor `PendingUserAction` indicates work. See supergfxctl 5.2.7 `src/zbus_iface.rs` and `controller.rs`. No inference from the last target or from two absent backends.
 - **PCI adapters:** compare address to vendor/device ID, independent of enumeration order. This is not a hardware serial number. A missing inventory or different set of adapters prevents a complete connector comparison.
+- **Runtime power:** `before.runtime` and `after.runtime` show the saved PCI runtime status by address. Only matching, nonempty PCI inventories with an `active` or `suspended` reading for every adapter can yield `same` or `different`. Transitional, unsupported, error and missing states yield `incomplete`. An absent adapter is not a sleeping adapter. The readings do not establish physical power draw or sleep duration.
 - **Connectors:** compare the same PCI function and DRM port name, ignoring only the `cardN-` prefix. Linux `drm_sysfs_connector_add` derives that prefix from the primary index. Moving DP-1 to a different PCI function is not simple renumbering. Null, unknown, sleeping or contradictory evidence cannot establish equality. A missing port is not an observed disconnection.
 - **Services:** compare supergfxd, stock powerd, LACT and ASUS unit states, not invocation identity, enablement or GPU allocation. Missing, transitional or failed states, pending jobs or an observed trial unit prevent a complete comparison.
 
 The CLI JSON marks `offline: true`, `writable: false`, `restoration_verified: false` even for identical files. Input files are unauthenticated. This is a review aid, not a rollback command or receipt. It cannot verify capture order, physical output, sleep power, Niri layout, configuration persistence or exclusive ownership.
 
 Verification: the pre-change packaged CLI failed the comparison command in `nix/test-graphics.nix`. After the change, the guest saved a dedicated snapshot, rebooted, observed Hybrid with suspended NVIDIA and DP-1 on AMD, then stopped its controller. The operator CLI reported a different mode, incomplete route evidence and a newly observed AMD connector in JSON and terminal output, and rejected `--apply`. `nix/test-curve.nix` opened and closed the comparison window under a normal user on Xvfb. Synthetic cases cover card renumbering, adapter replacement, a moved port, changed power service, ambiguous input and unresolved mode. Separate packaged checks rejected empty, oversized, duplicate-key, invalid, writable, symlink and FIFO inputs. This was not a physical trial.
+
+### Runtime power across a reboot
+
+The original offline comparison used `devices[].runtime` only to decide whether connector evidence was available. It could not distinguish an active → suspended NVIDIA adapter from unavailable DRM observations in the summary. For Q71–72, both clients now use `protocol::graphics::compare::lines` to show each adapter's saved runtime readings, including an unchanged suspended state. An unmatched address or replacement is labelled separately, not shown as a power transition of the original GPU.
+
+`hardware::graphics::scan` reads Linux `power/runtime_status` during the original inventory. Unlike supergfxctl 5.2.7 `src/pci_device.rs::get_runtime_status`, which can return `Off` on a read error, the importer maps missing or unrecognized values to `unknown` and never echoes untrusted runtime strings. The comparison performs no new hardware, controller or backend reads. It does not change the independent connector, mode or restoration checks.
+
+The original comparison returned no runtime result in the synthetic active → suspended and unknown → unknown cases. The packaged graphics guest now checks `active → suspended` on NVIDIA and `active` on Radeon across the dedicated → Hybrid guest reboot. PCI identities stayed the same, runtime differed and connector evidence was incomplete. The controller was stopped during comparison and the helper accepted zero connections after reboot. The packaged CLI passed 288 synthetic runtime pairs and missing-state, absent-adapter, replacement and empty-inventory checks. This does not verify physical switching or power impact.
 
 ### Offline transition checks
 

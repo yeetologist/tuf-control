@@ -516,10 +516,14 @@ in pkgs.testers.runNixOSTest {
     machine.succeed('systemctl stop tuf-controld && test ! -S /run/tuf-control/control.sock')
     comparison=run('compare /var/tmp/dedicated.json /tmp/after.json')
     assert comparison['mode']=='different' and comparison['connectors']=='incomplete',comparison
+    assert comparison['adapters']=='same' and comparison['runtime']=='different',comparison
+    assert comparison['before']['runtime']['0000:02:00.0']=='active'
+    assert comparison['after']['runtime']=={'0000:02:00.0':'suspended','0000:03:00.0':'active'}
     assert not comparison['restoration_verified'] and not comparison['writable'] and comparison['offline']
     output=machine.succeed(terminal.replace('gpu status','gpu compare /var/tmp/dedicated.json /tmp/after.json'))
     assert 'AsusMuxDgpu → Hybrid' in output and 'Cached DRM connectors: incomplete' in output,output
     assert '0000:03:00.0 DP-1 · not observed → connected, enabled' in output,output
+    assert 'GPU runtime power: different' in output and '0000:02:00.0 · active → suspended' in output,output
     machine.fail(op('compare /var/tmp/dedicated.json /tmp/after.json --apply'))
     machine.wait_for_unit('tuf-nvml.socket')
     assert accepted()==0

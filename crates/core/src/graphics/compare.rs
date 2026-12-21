@@ -23,6 +23,7 @@ fn difference<T: PartialEq>(before: Option<&T>, after: Option<&T>) -> Difference
 pub struct Comparison {
     pub mode: Difference,
     pub adapters: Difference,
+    pub runtime: Difference,
     pub connectors: Difference,
     pub services: Difference,
     pub before: Evidence,
@@ -33,6 +34,7 @@ pub struct Comparison {
 pub struct Evidence {
     pub mode: Option<Mode>,
     pub adapters: BTreeMap<String, String>,
+    pub runtime: BTreeMap<String, String>,
     pub connectors: BTreeMap<String, String>,
     pub services: BTreeMap<String, String>,
     pub connectors_complete: bool,
@@ -139,6 +141,13 @@ impl Evidence {
         Some(())
     }
 
+    fn stable_runtime(&self) -> Option<&BTreeMap<String, String>> {
+        self.runtime
+            .values()
+            .all(|s| matches!(s.as_str(), "active" | "suspended"))
+            .then_some(&self.runtime)
+    }
+
     fn read(sample: &Value) -> Option<Self> {
         let devices = sample["devices"].as_array()?;
         if devices.len() > 16 || sample["writable"] != false || sample["owner"] != "unmanaged" {
@@ -147,6 +156,7 @@ impl Evidence {
         let mut evidence = Self {
             mode: idle_mode(&sample["supergfxd"]),
             adapters: BTreeMap::new(),
+            runtime: BTreeMap::new(),
             connectors: BTreeMap::new(),
             services: BTreeMap::new(),
             connectors_complete: true,
@@ -157,6 +167,23 @@ impl Evidence {
             if evidence.adapters.insert(address.to_owned(), id).is_some() {
                 return None;
             }
+            let runtime = device["runtime"]
+                .as_str()
+                .filter(|v| {
+                    matches!(
+                        *v,
+                        "active"
+                            | "suspended"
+                            | "suspending"
+                            | "resuming"
+                            | "unsupported"
+                            | "error"
+                    )
+                })
+                .unwrap_or("unknown");
+            evidence
+                .runtime
+                .insert(address.to_owned(), runtime.to_owned());
             evidence.ports(device, address)?;
         }
         evidence.connectors_complete &= !evidence.connectors.is_empty();
@@ -193,6 +220,11 @@ pub fn compare(before: &Value, after: &Value) -> Option<Comparison> {
         (!before.adapters.is_empty()).then_some(&before.adapters),
         (!after.adapters.is_empty()).then_some(&after.adapters),
     );
+    let runtime = if adapters == Difference::Same {
+        difference(before.stable_runtime(), after.stable_runtime())
+    } else {
+        Difference::Incomplete
+    };
     let connectors = if adapters == Difference::Same {
         difference(
             before.connectors_complete.then_some(&before.connectors),
@@ -204,6 +236,7 @@ pub fn compare(before: &Value, after: &Value) -> Option<Comparison> {
     Some(Comparison {
         mode: difference(before.mode.as_ref(), after.mode.as_ref()),
         adapters,
+        runtime,
         connectors,
         services: difference(
             before.services_complete.then_some(&before.services),

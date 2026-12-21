@@ -72,6 +72,24 @@ pub fn lines(c: &Comparison) -> Vec<String> {
         &a.adapters,
         &b.adapters,
     );
+    rows.push(format!("GPU runtime power: {}", label(c.runtime)));
+    for key in a
+        .runtime
+        .keys()
+        .chain(b.runtime.keys().filter(|k| !a.runtime.contains_key(*k)))
+    {
+        let left = a.runtime.get(key).map_or("not observed", String::as_str);
+        let right = b.runtime.get(key).map_or("not observed", String::as_str);
+        if a.adapters.get(key) != b.adapters.get(key) {
+            rows.push(format!(
+                "{key} · Before: {left} · After: {right} · Adapter not matched"
+            ));
+        } else if left == right {
+            rows.push(format!("{key} · {left} in both"));
+        } else {
+            rows.push(format!("{key} · {left} → {right}"));
+        }
+    }
     section(
         &mut rows,
         "Cached DRM connectors",
@@ -119,7 +137,7 @@ mod tests {
         after["devices"][0]["external"][0]["connector"] = json!("card7-DP-1");
         after["devices"].as_array_mut().unwrap().reverse();
         let c = compare(&before, &after).unwrap();
-        for result in [c.connectors, c.adapters, c.mode, c.services] {
+        for result in [c.connectors, c.adapters, c.runtime, c.mode, c.services] {
             assert_eq!(result, Difference::Same);
         }
         assert_eq!(report(&c)["restoration_verified"], false);
@@ -155,6 +173,59 @@ mod tests {
             assert_eq!(c.mode, Difference::Incomplete);
             assert_eq!(c.connectors, Difference::Incomplete);
             assert_eq!(c.services, Difference::Incomplete);
+        }
+    }
+
+    #[test]
+    fn sleeping_gpu_is_distinct_from_missing_connector_evidence() {
+        let before = sample();
+        let mut after = before.clone();
+        after["devices"][0]["runtime"] = json!("suspended");
+        after["devices"][0]["edp"] = Value::Null;
+        after["devices"][0]["external"] = Value::Null;
+        let c = compare(&before, &after).unwrap();
+        assert_eq!(c.adapters, Difference::Same);
+        assert_eq!(c.connectors, Difference::Incomplete);
+        assert_eq!(report(&c)["runtime"], "different");
+        assert!(
+            lines(&c)
+                .join("\n")
+                .contains("0000:01:00.0 · active → suspended")
+        );
+        let same = compare(&after, &after).unwrap();
+        assert_eq!(report(&same)["runtime"], "same");
+        assert!(
+            lines(&same)
+                .join("\n")
+                .contains("0000:01:00.0 · suspended in both")
+        );
+        after["devices"][0]["device"] = json!("1234");
+        let replaced = compare(&before, &after).unwrap();
+        assert_eq!(replaced.runtime, Difference::Incomplete);
+        assert!(lines(&replaced).join("\n").contains("Adapter not matched"));
+        after["devices"].as_array_mut().unwrap().remove(0);
+        let missing = compare(&before, &after).unwrap();
+        assert_eq!(missing.runtime, Difference::Incomplete);
+        assert!(lines(&missing).join("\n").contains("After: not observed"));
+    }
+
+    #[test]
+    fn unresolved_runtime_is_not_a_power_state_match() {
+        for value in [
+            "suspending",
+            "resuming",
+            "unsupported",
+            "error",
+            "unknown",
+            "private-state",
+        ] {
+            let mut data = sample();
+            data["devices"][1]["runtime"] = json!(value);
+            let c = compare(&data, &data).unwrap();
+            let result = report(&c);
+            assert_eq!(result["runtime"], "incomplete");
+            assert!(!result.to_string().contains("private-state"));
+            assert!(!lines(&c).join("\n").contains("private-state"));
         }
     }
 
