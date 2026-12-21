@@ -812,6 +812,17 @@ The packaged recovery guest checks partial removal, missing firmware mirrors, sp
 
 The test driver supplies PCI rediscovery and driver links; the action does not create them. The AMD panel, MUX, configuration and PM policy remained intact. Success does not establish hardware recovery. Before any physical disable trial, a separate guarded recovery route must handle a clear flag with missing functions **without replaying the firmware write**. A global PCI rescan can affect unrelated devices and is not authorized by this test.
 
+### PCI rescan scope in a recovery guest
+
+The [failed re-enable](#guest-re-enable-and-failed-rescan) leaves a distinct recovery problem: rediscovering functions when the disable flag is already clear. Linux 7.3.5 [PCI sysfs ABI](https://github.com/gregkh/linux/blob/v7.3.5/Documentation/ABI/testing/sysfs-bus-pci) and [`drivers/pci/pci-sysfs.c`](https://github.com/gregkh/linux/blob/v7.3.5/drivers/pci/pci-sysfs.c) distinguish three scopes. `rescan_store` covers all buses. `dev_rescan_store` scans the device's **parent** bus, so selecting the bridge device itself includes its siblings. `bus_rescan_store` targets that bus and descendants. For an empty non-root bus it uses [`pci_rescan_bus_bridge_resize`](https://github.com/gregkh/linux/blob/v7.3.5/drivers/pci/probe.c), which can assign bridge resources before adding devices. This is not a read-only operation or limited to one function.
+
+`test-pci-return` uses the actual guest kernel and QEMU `pci-testdev` devices (`1b36:0005`), not a sysfs directory fixture. It checks for two distinct single-bus bridges and unbound test endpoints before removing anything. The first bus has functions 0 and 1 of one device. A separate endpoint on the second bus is deliberately left out of the guest inventory as a control.
+
+- The first bus rescan restored just the missing function, and then both functions after the bus was emptied. The neighboring endpoint stayed absent in both cases. A separate scan of its own bus restored it.
+- With one function and the neighboring endpoint removed again, the bridge **device** rescan brought both back. The wider scope is a negative control in a disposable VM, not a proposed laptop action.
+
+Read-only inspection on the Dedicated FA507UI found `1022:14ed` at `0000:00:01.1`, secondary and subordinate bus 1, with just `0000:01:00.0` and `.1` on that bus. This observation does not establish that the bridge persists when disabled, matches Hybrid topology, or that PCI resource assignment and driver rebinding will succeed. No laptop PCI writes, module changes or new recovery commands. A future physical path still requires identity and topology checks before and after the action, an explicit single-use authorization, durable interruption handling and independent return evidence.
+
 ### Hybrid switch fallback
 
 `core::graphics::Switching::preview` previously showed no blocker for Integrated → Hybrid with no graphical sessions and default logout handling. The forward route does not kill GPU clients, but the failure path can. In supergfxctl 5.2.7 `controller.rs::set_gfx_mode`, a failed staged switch clears the pending fields and can attempt the reverse route. `actions.rs::action_list_for_switch` for Hybrid → Integrated can stop the display manager and NVIDIA power service, invoke `KillNvidia`, unload drivers and remove PCI devices. `lib.rs::kill_nvidia_lsof` can forcibly terminate clients of `/dev/nvidia0` when its prerequisites are present. A logind session count is not a client inventory.
