@@ -182,3 +182,80 @@ fn invalid_inputs_fail_even_when_a_higher_priority_request_would_win() {
     s.running = Some(vec!["x".into(); 129]);
     assert!(s.simulate(&store).is_err());
 }
+
+#[test]
+fn session_drops_source_override_even_if_ac_returns_before_next_query() {
+    let store = PolicyStore::default();
+    let mut session = Session::default();
+    for next in [Some(PowerSource::Battery), None] {
+        session
+            .update(
+                &Action::Select {
+                    workload: "gaming".into(),
+                },
+                &store,
+                PowerSource::Ac,
+                0,
+            )
+            .unwrap();
+        session.observe(next, 1);
+        session.observe(Some(PowerSource::Ac), 2);
+        let report = session
+            .explain(&store, PowerSource::Ac, 2, None, Restrictions::default())
+            .unwrap();
+        assert_eq!(report.decision, Decision::Disabled);
+        assert!(report.manual_lifetime.is_none());
+    }
+}
+
+#[test]
+fn session_expiry_includes_sleep_and_keeps_pause_separate() {
+    let store = PolicyStore::default();
+    let mut session = Session::default();
+    let source = PowerSource::Ac;
+    session
+        .update(&Action::Pause {}, &store, source, 4)
+        .unwrap();
+    for minutes in [1, 0, 1441] {
+        let result = session.update(
+            &Action::Timed {
+                workload: "render".into(),
+                minutes,
+            },
+            &store,
+            source,
+            4,
+        );
+        assert_eq!(result.is_ok(), minutes == 1);
+    }
+    let at = |now_ms| {
+        session
+            .explain(&store, source, now_ms, None, Restrictions::default())
+            .unwrap()
+            .decision
+    };
+    assert_eq!(at(60_003).workload(), Some("render"));
+    assert_eq!(at(60_004), Decision::Paused);
+    session.observe(Some(source), 100_000);
+    session
+        .update(&Action::Resume {}, &store, source, 100_000)
+        .unwrap();
+    assert!(!session.paused());
+}
+
+#[test]
+fn stored_rules_are_validated_even_if_disabled_and_import_cannot_enable_them() {
+    let mut store = PolicyStore {
+        rules: scenario().rules,
+        ..PolicyStore::default()
+    };
+    store.permissions.automatic_switching = true;
+    let imported = crate::policy::sanitize_import(store.clone()).unwrap().store;
+    assert_eq!(imported.rules, store.rules);
+    assert!(!imported.permissions.automatic_switching);
+    store.rules[0].id = store.rules[1].id.clone();
+    assert!(!store.valid());
+    store.rules = imported.rules;
+    store.workloads.remove("compile");
+    assert!(!store.valid());
+}

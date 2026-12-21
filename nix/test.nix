@@ -55,6 +55,7 @@ pkgs.testers.runNixOSTest {
     plan = json.loads(machine.succeed(operator("policy plan gaming ac")))
     assert plan["workload_id"] == "gaming" and not plan["executable"], plan
     machine.fail(operator("policy restore 0"))
+    machine.fail(operator("automation preview pause"))
     machine.succeed("test ! -e /var/lib/tuf-control-central/battery.json")
     machine.succeed("test ! -e /var/lib/tuf-control-central/policy.json")
     machine.succeed("systemctl restart tuf-controld.service")
@@ -67,6 +68,24 @@ pkgs.testers.runNixOSTest {
     before = json.loads(managed.succeed(operator("battery status")))
     assert before["name"] == "BAT9" and before["writable"], before
     assert before["threshold_percent"] == 100, before
+    def preview(command):
+        result = json.loads(managed.succeed(operator("automation preview " + command)))
+        assert result["preview_only"] and not result["applied"], result
+        return result
+    def explain():
+        return json.loads(managed.succeed(operator("explain")))
+    assert explain()["decision"]["reason"] == "disabled"
+    assert preview("pin gaming")["decision"] == dict(reason="pinned",workload="gaming")
+    assert preview("pause")["decision"]["reason"] == "pinned"
+    assert preview("release")["decision"]["reason"] == "paused"
+    assert preview("resume")["decision"]["reason"] == "disabled"
+    timed = preview("select compile 30")
+    assert timed["manual_lifetime"]["until_ms"] == timed["now_ms"] + 1800000
+    for bad in ["pin missing", "select compile 0", "select compile 1441", "pause --apply"]:
+        managed.fail(operator("automation preview " + bad))
+    assert explain()["decision"] == timed["decision"]
+    assert json.loads(managed.succeed(operator("status")))["automation"]["decision"] == timed["decision"]
+    managed.succeed(f"test $(cat {attr}) = 100 && test ! -e /var/lib/tuf-control-central/policy.json")
     managed.fail(operator("battery set 39"))
     managed.succeed(operator("battery set 80"))
     managed.succeed(f"test $(cat {attr}) = 80")
@@ -74,6 +93,7 @@ pkgs.testers.runNixOSTest {
     managed.wait_until_succeeds(operator("status"), timeout=20)
     previous = json.loads(managed.succeed(operator("battery status")))
     assert previous["previous_percent"] == 100, previous
+    assert explain()["decision"]["reason"] == "disabled"
     managed.succeed(operator("battery restore"))
     managed.succeed(f"test $(cat {attr}) = 100")
     managed.fail(operator("battery restore"))
@@ -133,6 +153,17 @@ pkgs.testers.runNixOSTest {
     assert "turbo_rust" in exp["presets"]["cooling"], exp
     mplan = json.loads(managed.succeed(operator("policy plan compile")))
     assert mplan["source"] == "ac" and not mplan["executable"], mplan
+    import shlex
+    store = json.loads(managed.succeed(operator("policy status")))["store"]
+    store["permissions"]["automatic_switching"] = True
+    store["rules"] = [dict(id="on-ac", workload="compile", priority=40, when=dict(source="ac"))]
+    managed.succeed("echo " + shlex.quote(json.dumps(store)) + " >/tmp/store.json")
+    managed.succeed(operator("policy save /tmp/store.json"))
+    result = explain()
+    assert result["decision"] == dict(reason="rule", rule="on-ac", workload="compile"), result
+    managed.succeed("echo 0 > /run/fixture/power/ACAD/online; tuf-controld power-event")
+    managed.wait_until_succeeds(operator("explain") + " | grep source_default", timeout=12)
+    assert explain()["decision"]["workload"] == store["source_defaults"]["battery"]
     managed.succeed(f"test $(cat {attr}) = 80")
   '';
 }

@@ -333,6 +333,8 @@ pub struct PolicyStore {
     pub workloads: BTreeMap<String, Workload>,
     pub presets: Presets,
     pub source_defaults: BTreeMap<PowerSource, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<crate::automation::Rule>,
     #[serde(default)]
     pub permissions: Permissions,
 }
@@ -525,6 +527,7 @@ impl PolicyStore {
     pub fn valid(&self) -> bool {
         self.version == POLICY_VERSION
             && self.permissions.valid()
+            && crate::automation::valid_rules(&self.rules, self)
             && self.workloads.len() <= MAX_WORKLOADS
             && self.presets.lighting.len() <= MAX_PRESETS
             && self.presets.lighting.keys().all(|id| valid_preset_id(id))
@@ -613,6 +616,7 @@ impl Default for PolicyStore {
                 cooling: BTreeMap::from([("turbo_rust".to_owned(), CoolingPreset::default())]),
                 gpu: BTreeMap::new(),
             },
+            rules: Vec::new(),
             source_defaults: BTreeMap::from([
                 (PowerSource::Battery, "silent".to_owned()),
                 (PowerSource::UsbC, "balanced".to_owned()),

@@ -90,6 +90,10 @@ pub enum Request {
         minutes: u16,
     },
     CancelFull,
+    Explain {},
+    AutomationPreview {
+        change: tuf_core::automation::Action,
+    },
     PolicyStatus,
     PolicyPlan {
         id: String,
@@ -173,7 +177,9 @@ pub fn render_journal() -> Result<Value> {
 fn exchange(request: Request, timeout: Duration) -> Result<Value> {
     let central_only = matches!(
         request,
-        Request::GpuCurve {}
+        Request::Explain {}
+            | Request::AutomationPreview { .. }
+            | Request::GpuCurve {}
             | Request::GpuAudit {}
             | Request::RenderStart { .. }
             | Request::RenderPulse { .. }
@@ -210,6 +216,8 @@ fn reject_unknown() -> Result<()> {
     for s in [
         r#"{"version":2,"request":{"op":"safe"}}"#,
         r#"{"version":1,"request":{"op":"exec"}}"#,
+        r#"{"version":1,"request":{"op":"explain","source":"ac"}}"#,
+        r#"{"version":1,"request":{"op":"automation_preview","change":{"action":"pin","workload":"gaming","apply":true}}}"#,
         r#"{"version":1,"request":{"op":"gpu_probe","wake":true}}"#,
         r#"{"version":1,"request":{"op":"gpu_audit","apply":true}}"#,
         r#"{"version":1,"request":{"op":"gpu_audit","id":"override"}}"#,

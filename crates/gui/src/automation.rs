@@ -141,3 +141,99 @@ pub(super) fn open(args: &[OsString]) {
         cx.activate(true);
     });
 }
+
+use super::{Panel, Request, button, status::Snapshot};
+use gpui::Div;
+use tuf_core::automation::Action;
+
+fn change_button(
+    label: &'static str,
+    change: Action,
+    cx: &mut Context<Panel>,
+) -> impl IntoElement + use<> {
+    button(format!("preview-{label}"), label, false, cx, move |s, c| {
+        s.send(
+            Request::AutomationPreview {
+                change: change.clone(),
+            },
+            c,
+        );
+    })
+}
+
+impl Panel {
+    pub(super) fn automation_card(&self, snapshot: &Snapshot, cx: &mut Context<Self>) -> Div {
+        let info = &snapshot.data["automation"];
+        let mut view = card().child(title("QUICK SETTINGS   /   AUTOMATION PREVIEW"));
+        if !snapshot.fresh() {
+            return view.child("Waiting for a fresh sample");
+        }
+        if let Some(error) = info["error"].as_str() {
+            return view.child(error.to_owned());
+        }
+        if info["preview_only"] != true {
+            return view.child("Preview unavailable");
+        }
+        for line in info["lines"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(serde_json::Value::as_str)
+        {
+            view = view.child(line.to_owned());
+        }
+        if snapshot.data["mode"] != "managed" {
+            return view;
+        }
+        let mut controls = row().flex_wrap();
+        for id in info["workloads"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(serde_json::Value::as_str)
+        {
+            let workload = id.to_owned();
+            controls = controls.child(button(
+                format!("preview-workload-{id}"),
+                workload.clone(),
+                self.preview_workload == id,
+                cx,
+                move |s, _| s.preview_workload.clone_from(&workload),
+            ));
+        }
+        let mut actions = row().flex_wrap().child(if info["paused"] == true {
+            change_button("Resume rules", Action::Resume {}, cx)
+        } else {
+            change_button("Pause rules", Action::Pause {}, cx)
+        });
+        if !info["manual_lifetime"].is_null() {
+            actions = actions.child(change_button("Release override", Action::Release {}, cx));
+        }
+        if info["workloads"]
+            .as_array()
+            .is_some_and(|ids| ids.iter().any(|id| id == &self.preview_workload))
+        {
+            let workload = self.preview_workload.clone();
+            actions = actions
+                .child(change_button(
+                    "Until source change",
+                    Action::Select {
+                        workload: workload.clone(),
+                    },
+                    cx,
+                ))
+                .child(change_button(
+                    "30 minutes",
+                    Action::Timed {
+                        workload: workload.clone(),
+                        minutes: 30,
+                    },
+                    cx,
+                ))
+                .child(change_button("Pin", Action::Pin { workload }, cx));
+        }
+        view.child("Choose a workload and duration. Preview is shared until controller restart.")
+            .child(controls)
+            .child(actions)
+    }
+}

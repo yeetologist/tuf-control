@@ -47,6 +47,7 @@ gpu draft FILE [FIRST LAST shift MHZ|flatten ANCHOR|restore] (offline JSON only)
 gpu render [--apply --confirm-stress] (5 s FurMark Vulkan + Dynamic Boost; no sudo)
 gpu powerd status | trial [--apply] | workload ID [--apply] | revert TRIAL_ID (15 s service trial only)
 Legacy only: gpu list | gpu mode Hybrid|AsusMuxDgpu|Integrated | screen 60|165
+explain | automation preview pause|resume|release|pin ID|select ID [MINUTES] (session preview, no apply)
 automation simulate FILE [--policy STORE] (offline preview only)
 Legacy only: automation enable|disable|map BATTERY USB_C AC
 undervolt lock|allow-experimental|restore-experimental|reset
@@ -150,12 +151,38 @@ fn run(a: &[&str], interactive: bool) -> Result<()> {
     };
     show(&out)
 }
+fn preview(args: &[&str]) -> Result<Request> {
+    use tuf_core::automation::Action;
+    let change = match args {
+        ["pause"] => Action::Pause {},
+        ["resume"] => Action::Resume {},
+        ["release"] => Action::Release {},
+        ["pin", id] => Action::Pin {
+            workload: (*id).to_owned(),
+        },
+        ["select", id] => Action::Select {
+            workload: (*id).to_owned(),
+        },
+        ["select", id, minutes] => Action::Timed {
+            workload: (*id).to_owned(),
+            minutes: minutes
+                .parse()
+                .ok()
+                .filter(|n| (1..=1440).contains(n))
+                .ok_or_else(|| Error::other("expected 1..=1440 minutes"))?,
+        },
+        _ => return Err(Error::other(HELP)),
+    };
+    Ok(Request::AutomationPreview { change })
+}
 fn controller_request(a: &[&str]) -> Result<Option<Request>> {
     if let Some(req) = policy::request(a)? {
         return Ok(Some(req));
     }
     Ok(Some(match a {
         ["status"] => Status,
+        ["explain"] => Request::Explain {},
+        ["automation", "preview", rest @ ..] => preview(rest)?,
         ["gpu", "status"] => Request::GpuStatus {},
         ["gpu", "probe"] => Request::GpuProbe {},
         ["gpu", "curve"] => Request::GpuCurve {},
@@ -181,7 +208,10 @@ fn controller_request(a: &[&str]) -> Result<Option<Request>> {
             percent: charge_limit(value)?,
         },
         ["gpu", "status" | "probe" | "curve" | "audit", ..]
-        | ["status" | "capabilities" | "battery" | "charge", ..] => return Err(Error::other(HELP)),
+        | [
+            "status" | "explain" | "capabilities" | "battery" | "charge",
+            ..,
+        ] => return Err(Error::other(HELP)),
         _ => return Ok(None),
     }))
 }
@@ -326,6 +356,16 @@ fn output(text: &str) -> Result<()> {
 }
 
 fn controller_output(value: &Value, interactive: bool) -> Result<String> {
+    if interactive
+        && value["preview_only"] == true
+        && let Some(rows) = value["lines"].as_array()
+    {
+        return Ok(rows
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join("\n"));
+    }
     if interactive && value["devices"].is_array() && value["nvml_enabled"].is_boolean() {
         let mut rows = tuf_protocol::graphics::rows(value);
         rows.extend(tuf_protocol::graphics::curve_rows(value));

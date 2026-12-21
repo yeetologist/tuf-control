@@ -80,6 +80,20 @@ tufctl policy restore 0
 
 Saving, migrating, importing or restoring a policy revision never writes to hardware. Review permissions before saving a policy store. The central controller does not execute full workloads, restore CPU settings automatically or apply GPU power settings.
 
+### Central automation preview
+
+```sh
+tufctl explain --json
+tufctl automation preview select compile       # until observed supply changes
+tufctl automation preview select render 30     # 30 minutes
+tufctl automation preview pin gaming
+tufctl automation preview pause
+tufctl automation preview release
+tufctl automation preview resume
+```
+
+**No workload is applied.** `explain` reads the central decision; Managed also offers shared preview controls in **Quick settings → Automation preview**. Select a workload and then its duration. `pause` holds back ordinary rules and defaults, not overrides; `release` drops the override. A controller restart clears the preview. These requests never fall back to the legacy socket. See [saved rules and limitations](docs/evidence/automation.md#central-preview).
+
 ### Automation simulator (offline)
 
 ```sh

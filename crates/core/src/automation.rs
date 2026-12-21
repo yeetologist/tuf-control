@@ -33,7 +33,7 @@ pub struct Scenario {
     pub rules: Vec<Rule>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Manual {
     pub workload: String,
@@ -48,7 +48,7 @@ pub enum Lifetime {
     UntilMs(u64),
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Rule {
     pub id: String,
@@ -57,7 +57,7 @@ pub struct Rule {
     pub when: Conditions,
 }
 
-#[derive(Default, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Conditions {
     pub source: Option<PowerSource>,
@@ -148,9 +148,29 @@ pub struct Simulation {
     pub snapshot: Option<ResolvedWorkload>,
 }
 
+pub(crate) fn valid_rules(rules: &[Rule], store: &PolicyStore) -> bool {
+    let mut ids = BTreeSet::new();
+    rules.len() <= 64
+        && rules.iter().all(|rule| {
+            valid_id(&rule.id)
+                && ids.insert(&rule.id)
+                && store.workloads.contains_key(&rule.workload)
+                && rule.when.valid()
+        })
+}
+
+impl Manual {
+    fn expired(&self, source: Option<PowerSource>, now_ms: u64) -> bool {
+        match self.lifetime {
+            Lifetime::Pinned => false,
+            Lifetime::UntilSourceChange(start) => Some(start) != source,
+            Lifetime::UntilMs(deadline) => now_ms >= deadline,
+        }
+    }
+}
+
 impl Scenario {
     fn valid(&self, store: &PolicyStore) -> bool {
-        let mut ids = BTreeSet::new();
         store.valid()
             && self.battery_percent.is_none_or(|n| n <= 100)
             && self
@@ -168,13 +188,7 @@ impl Scenario {
                 .manual
                 .as_ref()
                 .is_none_or(|m| store.workloads.contains_key(&m.workload))
-            && self.rules.len() <= 64
-            && self.rules.iter().all(|rule| {
-                valid_id(&rule.id)
-                    && ids.insert(&rule.id)
-                    && store.workloads.contains_key(&rule.workload)
-                    && rule.when.valid()
-            })
+            && valid_rules(&self.rules, store)
     }
 
     fn select(&self, store: &PolicyStore, expired: bool, best: Option<&Match>) -> Decision {
@@ -235,11 +249,10 @@ impl Scenario {
             })
             .collect();
         matches.sort_by_key(|r| std::cmp::Reverse(r.priority));
-        let manual_expired = self.manual.as_ref().is_some_and(|m| match m.lifetime {
-            Lifetime::Pinned => false,
-            Lifetime::UntilSourceChange(source) => source != self.source,
-            Lifetime::UntilMs(deadline) => self.now_ms >= deadline,
-        });
+        let manual_expired = self
+            .manual
+            .as_ref()
+            .is_some_and(|m| m.expired(Some(self.source), self.now_ms));
         let decision = self.select(store, manual_expired, matches.first());
         let snapshot = decision
             .workload()
@@ -267,6 +280,9 @@ impl Scenario {
         })
     }
 }
+
+mod session;
+pub use session::{Action, Session};
 
 #[cfg(test)]
 mod tests;

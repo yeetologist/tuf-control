@@ -1,0 +1,112 @@
+use super::{Lifetime, Manual, PolicyStore, PowerSource, Restrictions, Scenario, Simulation};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Action {
+    Pause {},
+    Resume {},
+    Release {},
+    Select { workload: String },
+    Pin { workload: String },
+    Timed { workload: String, minutes: u16 },
+}
+
+#[derive(Default, Clone)]
+pub struct Session {
+    paused: bool,
+    manual: Option<(u64, Manual)>,
+}
+
+impl Session {
+    #[must_use]
+    pub const fn paused(&self) -> bool {
+        self.paused
+    }
+
+    pub fn observe(&mut self, source: Option<PowerSource>, now_ms: u64) {
+        if self
+            .manual
+            .as_ref()
+            .is_some_and(|(_, m)| m.expired(source, now_ms))
+        {
+            self.manual = None;
+        }
+    }
+
+    #[doc = include_str!("../../docs/session.md")]
+    pub fn update(
+        &mut self,
+        action: &Action,
+        store: &PolicyStore,
+        source: PowerSource,
+        now_ms: u64,
+    ) -> Result<(), String> {
+        let (workload, lifetime) = match action {
+            Action::Pause {} => {
+                self.paused = true;
+                return Ok(());
+            }
+            Action::Resume {} => {
+                self.paused = false;
+                return Ok(());
+            }
+            Action::Release {} => {
+                self.manual = None;
+                return Ok(());
+            }
+            Action::Select { workload } => (workload, Lifetime::UntilSourceChange(source)),
+            Action::Pin { workload } => (workload, Lifetime::Pinned),
+            Action::Timed { workload, minutes } => {
+                if !(1..=1440).contains(minutes) {
+                    return Err("override requires 1..=1440 minutes".into());
+                }
+                let until = now_ms
+                    .checked_add(u64::from(*minutes) * 60_000)
+                    .ok_or("invalid deadline")?;
+                (workload, Lifetime::UntilMs(until))
+            }
+        };
+        if !store.workloads.contains_key(workload) {
+            return Err("unknown workload".into());
+        }
+        self.manual = Some((
+            store.revision,
+            Manual {
+                workload: workload.clone(),
+                lifetime,
+            },
+        ));
+        Ok(())
+    }
+
+    #[doc = include_str!("../../docs/automation.md")]
+    pub fn explain(
+        &self,
+        store: &PolicyStore,
+        source: PowerSource,
+        now_ms: u64,
+        battery_percent: Option<u8>,
+        restrictions: Restrictions,
+    ) -> Result<Simulation, String> {
+        let manual = self
+            .manual
+            .as_ref()
+            .filter(|(revision, _)| *revision == store.revision)
+            .map(|(_, m)| m.clone());
+        Scenario {
+            source,
+            now_ms,
+            battery_percent,
+            restrictions,
+            manual,
+            automatic: store.permissions.automatic_switching,
+            paused: self.paused,
+            rules: store.rules.clone(),
+            focused: None,
+            running: None,
+            command: None,
+        }
+        .simulate(store)
+    }
+}

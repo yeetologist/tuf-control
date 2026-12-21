@@ -133,6 +133,7 @@ pub fn migrate_legacy(legacy: &Config) -> Result<MigrationReport, String> {
         workloads,
         presets,
         source_defaults,
+        rules: Vec::new(),
         permissions: Permissions::default(),
     };
     if !store.valid() {

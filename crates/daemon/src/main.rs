@@ -246,6 +246,8 @@ fn is_central_only(req: &Request) -> bool {
             | Request::PowerdRevert { .. }
             | Request::DisplayPolicy
             | Request::Capabilities
+            | Request::Explain {}
+            | Request::AutomationPreview { .. }
             | Request::PolicyStatus
             | Request::PolicyPlan { .. }
             | Request::PolicySave { .. }

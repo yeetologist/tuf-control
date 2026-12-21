@@ -14,11 +14,16 @@ pub struct Simulator {
 impl Simulator {
     #[must_use]
     pub fn load(path: &Path, policy: Option<&Path>) -> Option<Self> {
-        let scenario = serde_json::from_value(crate::snapshot::load(path)?).ok()?;
+        let input = crate::snapshot::load(path)?;
+        let use_stored_rules = input.get("rules").is_none();
+        let mut scenario: Scenario = serde_json::from_value(input).ok()?;
         let store = match policy {
             Some(path) => serde_json::from_value(crate::snapshot::load(path)?).ok()?,
             None => PolicyStore::default(),
         };
+        if use_stored_rules {
+            scenario.rules.clone_from(&store.rules);
+        }
         Some(Self {
             scenario,
             store,
@@ -68,6 +73,48 @@ fn lines(result: &Simulation, custom: bool) -> Vec<String> {
         ),
         reason(&result.decision),
     ];
+    rows.extend(details(result));
+    rows
+}
+
+#[must_use]
+pub fn central_lines(result: &Simulation, report: &Value) -> Vec<String> {
+    let mut rows = vec![
+        "Preview only · No workload applied · Application detection unavailable".into(),
+        format!(
+            "{} · {} · revision {} · automatic {}{}",
+            if report["persisted"] == true {
+                "Saved policy"
+            } else {
+                "Templates"
+            },
+            result.source.as_str(),
+            report["revision"],
+            if report["automatic"] == true {
+                "on"
+            } else {
+                "off"
+            },
+            if report["paused"] == true {
+                " · paused"
+            } else {
+                ""
+            }
+        ),
+        reason(&result.decision),
+    ];
+    if let Some(Lifetime::UntilMs(end)) = result.manual_lifetime {
+        rows.push(format!(
+            "Time remaining: {} s",
+            end.saturating_sub(result.now_ms).div_ceil(1000)
+        ));
+    }
+    rows.extend(details(result));
+    rows
+}
+
+fn details(result: &Simulation) -> Vec<String> {
+    let mut rows = Vec::new();
     if let Some(lifetime) = result.manual_lifetime {
         let expiry = match lifetime {
             Lifetime::Pinned => "until released".into(),

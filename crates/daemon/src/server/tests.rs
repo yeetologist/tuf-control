@@ -1123,3 +1123,108 @@ fn audit_rejects_shared_access_and_transaction_contention() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn preview_uses_controller_samples_and_never_applies() -> Result<()> {
+    use tuf_core::automation::Action;
+    let f = Fixture::new("preview")?;
+    let c = Controller::new(f.paths(), "managed");
+    let explain = || c.handle(&Request::Explain {});
+    let action = |change| c.handle(&Request::AutomationPreview { change });
+    let supply = f.0.join("sys/class/power_supply/ACAD/online");
+    let pin = Request::AutomationPreview {
+        change: Action::Pin {
+            workload: "gaming".into(),
+        },
+    };
+    assert_eq!(explain()?["decision"]["reason"], "disabled");
+    for mode in ["observe", "baseline"] {
+        let observer = Controller::new(f.paths(), mode);
+        assert_eq!(observer.handle(&Request::Explain {})?["applied"], false);
+        assert!(observer.handle(&pin).is_err());
+    }
+    let mut store = tuf_core::policy::PolicyStore::default();
+    store
+        .workloads
+        .get_mut("gaming")
+        .ok_or_else(|| Error::other("missing gaming"))?
+        .variants
+        .insert(
+            tuf_core::policy::PowerSource::Battery,
+            tuf_core::policy::Layer {
+                display_hz: tuf_core::policy::Control::Set(60),
+                ..Default::default()
+            },
+        );
+    let file = f.paths().journal.with_file_name("policy.json");
+    let saved = serde_json::to_vec(&store)?;
+    fs::write(&file, &saved)?;
+    let report = round_trip(&c, pin)?["result"].clone();
+    assert_eq!(report["variant"], false);
+    assert_eq!(report["decision"]["reason"], "pinned");
+    assert_eq!(report["battery_percent"], 64);
+    assert_eq!(report["preview_only"], true);
+    assert_eq!(report["applied"], false);
+    assert_eq!(
+        c.handle(&Request::Status)?["automation"]["lines"],
+        report["lines"]
+    );
+    fs::write(&supply, "0")?;
+    assert!(action(Action::Pause {}).is_err());
+    c.sample()?;
+    let battery = explain()?;
+    assert_eq!(battery["source"], "battery");
+    assert_eq!(battery["decision"], report["decision"]);
+    assert_eq!(battery["variant"], true);
+    assert_eq!(battery["snapshot"]["display_hz"]["value"], 60);
+    action(Action::Select {
+        workload: "compile".into(),
+    })?;
+    action(Action::Pause {})?;
+    fs::write(&supply, "1")?;
+    c.sample()?;
+    fs::write(&supply, "0")?;
+    c.sample()?;
+    assert_eq!(explain()?["decision"]["reason"], "paused");
+    action(Action::Resume {})?;
+    assert_eq!(explain()?["decision"]["reason"], "disabled");
+    fs::write(supply, "?")?;
+    c.sample()?;
+    assert!(explain().is_err());
+    assert!(c.handle(&Request::Status)?["automation"]["error"].is_string());
+    assert_eq!(fs::read_to_string(f.threshold())?, "100");
+    assert!(!f.paths().journal.exists());
+    assert_eq!(fs::read(file)?, saved);
+    Ok(())
+}
+
+#[test]
+fn preview_rules_use_saved_revision_and_do_not_expose_app_ids() -> Result<()> {
+    use tuf_core::automation::Action;
+    let f = Fixture::new("preview-rules")?;
+    let c = Controller::new(f.paths(), "managed");
+    let mut store = tuf_core::policy::PolicyStore::default();
+    store.permissions.automatic_switching = true;
+    store.rules = serde_json::from_value(json!([
+        {"id":"private","priority":100,"workload":"gaming","when":{"running":"private.application"}},
+        {"id":"build","priority":50,"workload":"compile","when":{"source":"ac","battery_above":63}}
+    ]))?;
+    c.handle(&Request::AutomationPreview {
+        change: Action::Pin {
+            workload: "silent".into(),
+        },
+    })?;
+    c.handle(&Request::PolicySave { store, note: None })?;
+    let report = round_trip(&c, Request::Explain {})?["result"].clone();
+    assert_eq!(report["decision"]["rule"], "build");
+    assert_eq!(report["revision"], 1);
+    assert!(!report.to_string().contains("private.application"));
+    assert!(report["manual_lifetime"].is_null());
+    fs::write(f.paths().journal, "broken")?;
+    c.sample()?;
+    let blocked = c.handle(&Request::Explain {})?;
+    assert_eq!(blocked["decision"]["reason"], "recovery");
+    assert!(blocked["snapshot"].is_null());
+    assert_eq!(fs::read_to_string(f.paths().journal)?, "broken");
+    Ok(())
+}

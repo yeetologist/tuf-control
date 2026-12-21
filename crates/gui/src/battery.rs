@@ -325,6 +325,9 @@ impl Panel {
             .when(data["accessories"].is_object(), |v| {
                 v.child(self.accessory_card(snapshot, cx))
             })
+            .when(data["automation"].is_object(), |v| {
+                v.child(self.automation_card(snapshot, cx))
+            })
             .when(!self.msg.is_empty(), |v| {
                 v.child(div().text_color(rgb(GOLD)).child(self.msg.clone()))
             })

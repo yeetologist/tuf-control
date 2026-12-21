@@ -1,4 +1,5 @@
 mod accessory;
+mod automation;
 mod conservation;
 mod cpu;
 mod graphics;
@@ -206,6 +207,7 @@ pub(super) struct Controller {
     paths: Paths,
     mode: String,
     latest: RwLock<(Instant, Value)>,
+    automation: Mutex<tuf_core::automation::Session>,
     writer: Mutex<()>,
     graphics_lock: Mutex<tuf_core::graphics::Tracker>,
     powerd_lease: Mutex<Option<std::fs::File>>,
@@ -217,6 +219,7 @@ impl Controller {
             paths,
             mode: mode.to_owned(),
             latest,
+            automation: Mutex::default(),
             writer: Mutex::new(()),
             graphics_lock: Mutex::default(),
             powerd_lease: Mutex::new(None),
@@ -230,6 +233,7 @@ impl Controller {
             .write()
             .map_err(|_| Error::other("cache unavailable"))?;
         if latest.0 <= now {
+            self.observe_source(&v)?;
             *latest = (now, v);
         }
         Ok(())
@@ -318,7 +322,16 @@ impl Controller {
     }
     pub(super) fn handle(&self, request: &Request) -> Result<Value> {
         match request {
-            Request::Status | Request::Inspect | Request::Capabilities => self.status(),
+            Request::Status => {
+                let mut data = self.status()?;
+                data["automation"] = self
+                    .explain(&data, None)
+                    .unwrap_or_else(|e| json!({"error":e.to_string()}));
+                Ok(data)
+            }
+            Request::Explain {} => self.explain(&self.status()?, None),
+            Request::AutomationPreview { change } => self.preview_action(change),
+            Request::Inspect | Request::Capabilities => self.status(),
             Request::PowerdStatus {} => Ok(self.powerd_status()),
             Request::PowerdPreview { .. }
             | Request::RenderStart { .. }

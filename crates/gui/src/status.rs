@@ -41,6 +41,33 @@ fn limit(value: &Value) -> Option<u8> {
 }
 
 impl Snapshot {
+    fn permits_cpu(&self, request: &Request) -> bool {
+        let info = &self.data["cpu"];
+        self.fresh()
+            && self.data["mode"] == "managed"
+            && self.data["supported"] == true
+            && match request {
+                Request::CpuProbe => info["can_probe"] == true,
+                Request::CpuRestore { expected } | Request::CpuRestoreReduced { expected } => {
+                    tuf_protocol::cpu_restore(info).is_ok_and(|r| {
+                        std::mem::discriminant(&r) == std::mem::discriminant(request)
+                    }) && serde_json::to_value(expected).is_ok_and(|v| v == info["restore"])
+                }
+                Request::CpuReduceKeep { expected } => {
+                    info["can_retain_snapshot"] == true
+                        && serde_json::to_value(expected).is_ok_and(|v| v == info["restore"])
+                }
+                Request::CpuReduce => info["can_reduce"] == true,
+                Request::CpuApply {
+                    preview,
+                    confirm_co,
+                } => tuf_protocol::cpu_preview(info, &preview.id).is_ok_and(|p| {
+                    p == *preview && (p.settings.curve_optimizer_steps < 0) == *confirm_co
+                }),
+                _ => false,
+            }
+    }
+
     fn next_target(&self, previous: &Controller, draft: i32) -> i32 {
         let battery = &self.data["battery"];
         if let Controller::Central(old) = previous {
@@ -126,6 +153,9 @@ impl Controller {
             && (info["journal"].is_null() || info["journal"]["stage"] == "restored")
     }
     pub(super) fn permits(&self, request: &Request) -> bool {
+        if matches!(request, Request::AutomationPreview { .. }) {
+            return matches!(self, Self::Central(s) if s.fresh() && s.data["mode"] == "managed" && s.data["automation"]["preview_only"] == true);
+        }
         match (self, request) {
             (
                 _,
@@ -152,34 +182,7 @@ impl Controller {
                 | Request::CpuRestoreReduced { .. }
                 | Request::CpuReduceKeep { .. }
                 | Request::CpuReduce,
-            ) => {
-                let info = &s.data["cpu"];
-                s.fresh()
-                    && s.data["mode"] == "managed"
-                    && s.data["supported"] == true
-                    && match request {
-                        Request::CpuProbe => info["can_probe"] == true,
-                        Request::CpuRestore { expected }
-                        | Request::CpuRestoreReduced { expected } => {
-                            tuf_protocol::cpu_restore(info).is_ok_and(|r| {
-                                std::mem::discriminant(&r) == std::mem::discriminant(request)
-                            }) && serde_json::to_value(expected).is_ok_and(|v| v == info["restore"])
-                        }
-                        Request::CpuReduceKeep { expected } => {
-                            info["can_retain_snapshot"] == true
-                                && serde_json::to_value(expected)
-                                    .is_ok_and(|v| v == info["restore"])
-                        }
-                        Request::CpuReduce => info["can_reduce"] == true,
-                        Request::CpuApply {
-                            preview,
-                            confirm_co,
-                        } => tuf_protocol::cpu_preview(info, &preview.id).is_ok_and(|p| {
-                            p == *preview && (p.settings.curve_optimizer_steps < 0) == *confirm_co
-                        }),
-                        _ => false,
-                    }
-            }
+            ) => s.permits_cpu(request),
             (Self::Central(s), Request::AccessoryApply { .. }) => {
                 s.fresh()
                     && s.data["mode"] == "managed"
@@ -276,6 +279,8 @@ fn request(req: Request) -> Result<(String, Option<Value>), String> {
     let v = call(req).map_err(|e| e.to_string())?;
     let mut message = if accessory {
         super::accessories::receipt(&v)
+    } else if v["preview_only"] == true {
+        "Automation preview updated • Hardware unchanged".into()
     } else if v["restoration_verified"].is_boolean() {
         "Dynamic Boost trial updated · Check the latest trial state".into()
     } else if v["observed_limits"].is_object() {
@@ -550,6 +555,22 @@ mod tests {
             data,
             received: Instant::now(),
         })
+    }
+
+    #[test]
+    fn preview_actions_require_fresh_managed_preview_support() {
+        let req = Request::AutomationPreview {
+            change: tuf_core::automation::Action::Pause {},
+        };
+        let mut data = managed();
+        assert!(!central(data.clone()).permits(&req));
+        data["automation"] = json!({"preview_only":true});
+        assert!(central(data.clone()).permits(&req));
+        data["mode"] = json!("observe");
+        assert!(!central(data.clone()).permits(&req));
+        data["mode"] = json!("managed");
+        data["age_ms"] = json!(15_000);
+        assert!(!central(data).permits(&req));
     }
 
     #[test]
