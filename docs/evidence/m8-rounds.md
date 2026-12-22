@@ -689,3 +689,31 @@ comparison before guarded review. Review the **Round 6** attempt (two boots
 back after SAFE), not a new request. Keep SAFE until the original six-mask
 return is verified. Preserve the private backup, failure records and both
 reviewed MUX journals through cleanup. Push local commits when authenticated.
+
+## Round 8 — Managed Dedicated reconciliation passed
+
+The eighth boot is the planned Managed Dedicated closure: generation 66,
+Dedicated image, tty2, AC, external cable still disconnected, zero graphical
+sessions. One-shot consumed; SAFE remains default. Firmware views 0/0,
+NVIDIA fb0 and eDP-1 active, all 45 PCI rows, audio registrations, PCM
+endpoints and runtime policies match Round 1. No Xid, AER, reset or link
+loss. The known NVIDIA SBIOS warnings recur; backlight provider is nvidia_0
+with 15/100 reported.
+
+Pinned Dedicated backend started once and matched the root D-Bus owner,
+service PID, executable, immutable Dedicated configuration and restricted
+mounts. Two observations reported Nvidia, Dedicated, no pending action,
+zero graphical sessions and no transaction. The root-only `review-mux`
+request matched the Round 6 originating boot and archived exactly the
+original Hybrid → Dedicated attempt. Receipt: archived true, source Hybrid,
+target AsusMuxDgpu, hardware_write false. Archive is 0600 and no-clobber;
+unresolved journal, permit and attempt names are gone. Firmware remains 0/0
+and no new graphics write occurred. Both physical MUX directions now have
+verified post-reboot routing and guarded reconciliation.
+
+No failed Eco record was altered; the private Round 4B failure archive and
+both copies remain checksummed. No PCI or firmware operation in this round.
+Next: reconnect the monitor to its original NVIDIA USB-C port, wait for DP,
+verify the route, then prepare the original six-mask desktop as the one final
+boot. Keep tty2 and AC until the route check. Do not use the desktop or start
+Niri on tty1 yet.

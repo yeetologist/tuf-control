@@ -189,3 +189,9 @@ Operator approved Rounds 8–9, temporary selections, pinned Dedicated startup,
 guarded review and cleanup. AC on, monitor disconnected until Round 8 checks,
 tty2. No automatic reboot or new GPU write. SAFE default. Preserve Round 6
 attempt for review and retain the failure archive.
+
+**Current: [Round 8 Dedicated reconciliation passed](docs/evidence/m8-rounds.md#round-8--managed-dedicated-reconciliation-passed).**
+Both controller MUX directions are physically verified and journal-reviewed.
+SAFE default, no one-shot. Reconnect the original external monitor cable and
+report the DP route before final desktop preparation. Preserve the Round 4B
+archive. One final boot remains after route verification.
