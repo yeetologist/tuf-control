@@ -25,16 +25,29 @@ fn receive(socket: &mut UnixStream) -> Result<Request> {
         socket.set_read_timeout(Some(remaining))?;
         let count = socket.read(&mut buffer)?;
         if count == 0 {
-            return decode(&bytes[..]);
+            let request = decode(&bytes[..])?;
+            if matches!(request, Request::BenchmarkBaseline {}) {
+                return Err(Error::other("baseline requires an open stream"));
+            }
+            return Ok(request);
         }
         if bytes.len() + count > usize::try_from(MAX).map_err(Error::other)? {
             return Err(Error::other("request too large"));
         }
         bytes.extend_from_slice(&buffer[..count]);
+        if bytes.last() == Some(&0) {
+            bytes.pop();
+            let request = decode(&bytes[..])?;
+            if !matches!(request, Request::BenchmarkBaseline {}) {
+                return Err(Error::other("unexpected duplex request"));
+            }
+            return Ok(request);
+        }
     }
 }
 fn serve(mut socket: UnixStream, controller: &Controller) -> Result<()> {
     let reply = match receive(&mut socket).and_then(|req| match req {
+        Request::BenchmarkBaseline {} => controller.benchmark_baseline(&socket),
         Request::BenchmarkWindow {} => controller.benchmark_window(&socket),
         Request::CommandPreview { workload } => controller.command_preview(&workload, &socket),
         _ => controller.handle(&req),

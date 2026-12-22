@@ -9,6 +9,11 @@ use crate::{
 use serde::{Deserialize, Serialize};
 pub use session::Session;
 
+pub const BASELINE_BATCHES: u8 = 32;
+pub const BASELINE_FIXTURE: &str = "pbkdf2-sha256-10k-ring-v1";
+pub const MAX_BATCH_MS: u64 = 500;
+pub const MAX_RUN_MS: u64 = 10_000;
+
 const CUTOFF_MC: u32 = 92_000;
 const START_SPAN_MC: u32 = 3000;
 

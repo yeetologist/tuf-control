@@ -155,7 +155,9 @@ impl Controller {
     pub(super) fn permits(&self, request: &Request) -> bool {
         if matches!(
             request,
-            Request::BenchmarkSensors {} | Request::BenchmarkWindow {}
+            Request::BenchmarkSensors {}
+                | Request::BenchmarkWindow {}
+                | Request::BenchmarkBaseline {}
         ) {
             return matches!(self, Self::Central(s) if s.fresh() && s.data["mode"] == "managed" && s.data["supported"] == true && s.data["cpu"]["backend_enabled"] == true);
         }

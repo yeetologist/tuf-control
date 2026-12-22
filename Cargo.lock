@@ -5780,6 +5780,7 @@ dependencies = [
 name = "tuf-protocol"
 version = "0.1.0"
 dependencies = [
+ "ring",
  "rustix 1.1.6",
  "serde",
  "serde_json",

@@ -1,3 +1,5 @@
+mod baseline;
+pub use baseline::run;
 use serde_json::{Value, json};
 use std::path::Path;
 use tuf_core::benchmark::{Experiment, Metric, Session};
@@ -113,6 +115,19 @@ pub fn sensor_summary(data: &Value) -> String {
         Some(false) => "off",
         None => "unknown",
     };
+    if data["kind"] == "cpu_benchmark_baseline" {
+        let energy = data["package_mj"]
+            .as_u64()
+            .map_or_else(|| "unavailable".to_owned(), |n| format!("{n} mJ"));
+        return format!(
+            "CPU baseline · {} correct batches · AC · {} · {} µs work / {} ms supervised · sampled peak {} m°C · CPU package energy {energy} · Settings unchanged by test · Not a stability test",
+            number(&data["batches"]),
+            data["platform"].as_str().unwrap_or("unknown"),
+            number(&data["work_us"]),
+            number(&data["elapsed_ms"]),
+            number(&data["peak_mc"])
+        );
+    }
     if data["kind"] == "cpu_benchmark_window" {
         return format!(
             "{} samples / {} ms · AC · {} · {} · boost {boost} · Tctl {}–{} m°C · minimum fans {} / {} RPM · CPU package meter {meter} · No benchmark started",

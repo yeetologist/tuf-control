@@ -56,6 +56,7 @@ pub enum Request {
     },
     BenchmarkSensors {},
     BenchmarkWindow {},
+    BenchmarkBaseline {},
     CpuStatus,
     CpuProbe,
     CpuApply {
@@ -189,8 +190,11 @@ pub fn render_journal() -> Result<Value> {
 }
 
 fn exchange(request: Request, timeout: Duration) -> Result<Value> {
-    if matches!(request, Request::CommandPreview { .. }) {
-        return Err(Error::other("command preview requires an open scope"));
+    if matches!(
+        request,
+        Request::CommandPreview { .. } | Request::BenchmarkBaseline {}
+    ) {
+        return Err(Error::other("request requires an open scope"));
     }
     let s = submit(request, timeout)?;
     result(&serde_json::from_reader(s.take(MAX * 2))?)
@@ -201,6 +205,7 @@ fn submit(request: Request, timeout: Duration) -> Result<UnixStream> {
         request,
         Request::BenchmarkSensors {}
             | Request::BenchmarkWindow {}
+            | Request::BenchmarkBaseline {}
             | Request::Explain {}
             | Request::CommandPreview { .. }
             | Request::ApplicationRules {}
@@ -225,11 +230,16 @@ fn submit(request: Request, timeout: Duration) -> Result<UnixStream> {
     }
     s.set_read_timeout(Some(timeout))?;
     s.set_write_timeout(Some(timeout.min(Duration::from_secs(3))))?;
+    let duplex = matches!(request, Request::BenchmarkBaseline {});
     s.write_all(&serde_json::to_vec(&Message {
         version: 1,
         request,
     })?)?;
-    s.shutdown(std::net::Shutdown::Write)?;
+    if duplex {
+        s.write_all(&[0])?;
+    } else {
+        s.shutdown(std::net::Shutdown::Write)?;
+    }
     Ok(s)
 }
 
@@ -274,6 +284,7 @@ fn reject_unknown() -> Result<()> {
     for s in [
         r#"{"version":2,"request":{"op":"safe"}}"#,
         r#"{"version":1,"request":{"op":"exec"}}"#,
+        r#"{"version":1,"request":{"op":"benchmark_baseline","batches":1}}"#,
         r#"{"version":1,"request":{"op":"benchmark_window","duration":50}}"#,
         r#"{"version":1,"request":{"op":"benchmark_sensors","apply":true}}"#,
         r#"{"version":1,"request":{"op":"command_preview","workload":"gaming","argv":["exec"]}}"#,

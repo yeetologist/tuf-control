@@ -134,6 +134,12 @@ With `managedCpu` enabled, use `tufctl bench sensors --json` or **CPU → Check 
 
 For a [short observation window](docs/evidence/benchmarks.md#cpu-starting-conditions), use `tufctl bench window --json` or **CPU → Check CPU conditions · 1 s**. This requires conventional AC and both fans turning. It checks five samples, including temperature range and minimum fan speeds, while excluding other controller transactions. A changed environment or an incomplete window gives no result. No settings change, load, automatic retry or permission to run a benchmark.
 
+### Supervised CPU baseline (Managed, explicit CPU load)
+
+With `managedCpu` enabled, **CPU → CPU baseline… → Confirm CPU stress** or `tufctl bench baseline --confirm-stress --json` starts a [single-thread CPU baseline](docs/evidence/benchmarks.md#supervised-cpu-baseline). This runs real work, unlike `bench window`. Save work, stay on conventional AC, keep vents clear and supervise. Never use sudo. Cancel in the dashboard or interrupt the CLI with Ctrl+C. An interrupted run has no result; do not automatically retry.
+
+The controller checks a new starting window, then authorizes 32 small batches individually. The client verifies every answer. `work_us` covers the computation and result checks; `elapsed_ms` includes supervision. No SMU command, settings change, CO reset or restoration. This is neither a stability verdict nor a comparison file.
+
 ### Compare saved CPU benchmark results (offline)
 
 ```sh

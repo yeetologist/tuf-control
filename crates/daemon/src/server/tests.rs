@@ -1708,3 +1708,73 @@ fn cancelled_or_changed_conditions_release_the_transaction() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn cpu_baseline_requires_duplex_even_on_managed() -> Result<()> {
+    let f = Fixture::new("baseline-framing")?;
+    let c = Controller::new(window_fixture(&f)?, "managed");
+    let reply = round_trip(&c, Request::BenchmarkBaseline {})?;
+    assert!(reply["error"].as_str().unwrap().contains("open stream"));
+    let (mut client, server) = UnixStream::pair()?;
+    client.write_all(br#"{"version":1,"request":{"op":"cpu_reduce"}}"#)?;
+    client.write_all(&[0])?;
+    serve(server, &c)?;
+    let reply: Value = serde_json::from_reader(client)?;
+    assert!(
+        reply["error"]
+            .as_str()
+            .unwrap()
+            .contains("unexpected duplex")
+    );
+    assert!(!f.0.join("cpu.json").exists());
+    Ok(())
+}
+
+#[test]
+fn cpu_baseline_aborts_before_the_next_permit() -> Result<()> {
+    use std::io::Read;
+    let f = Fixture::new("baseline-abort")?;
+    let c = Controller::new(window_fixture(&f)?, "managed");
+    let sensor = f.paths().sys.join("class/hwmon/hwmon2/temp1_input");
+    for reason in ["acknowledgement", "cutoff", "disconnect", "timeout"] {
+        fs::write(&sensor, "45000")?;
+        let (mut client, server) = UnixStream::pair()?;
+        client.write_all(br#"{"version":1,"request":{"op":"benchmark_baseline"}}"#)?;
+        client.write_all(&[0])?;
+        thread::scope(|scope| -> Result<()> {
+            let controller = &c;
+            let handle = scope.spawn(move || serve(server, controller));
+            let mut permit = [0; 9];
+            client.read_exact(&mut permit)?;
+            if rustix::process::geteuid().is_root() {
+                assert_eq!(permit[0], b'{');
+                return handle.join().unwrap();
+            }
+            assert_eq!(permit[0], 1);
+            assert!(fs::File::open(f.paths().lock)?.try_lock().is_err());
+            match reason {
+                "disconnect" => {
+                    drop(client);
+                    let _ = handle.join().unwrap();
+                    return Ok(());
+                }
+                "cutoff" => {
+                    fs::write(&sensor, "92000")?;
+                    client.write_all(&[1])?;
+                }
+                "timeout" => (),
+                _ => client.write_all(&[2])?,
+            }
+            let reply: Value = serde_json::from_reader(client)?;
+            let error = reply["error"].as_str().unwrap();
+            assert!(reason == "timeout" || error.contains(reason), "{error}");
+            handle.join().unwrap()
+        })?;
+        c.handle(&Request::BenchmarkSensors {})?;
+        fs::File::open(f.paths().lock)?
+            .try_lock()
+            .map_err(Error::other)?;
+    }
+    assert!(!f.0.join("cpu.json").exists());
+    Ok(())
+}

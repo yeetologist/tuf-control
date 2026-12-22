@@ -22,7 +22,8 @@ pub struct Window {
 }
 
 impl Reading {
-    fn validate(self) -> Result<[u32; 2], &'static str> {
+    #[doc = include_str!("../../docs/benchmark-window.md")]
+    pub fn validate(self) -> Result<[u32; 2], &'static str> {
         if self.tctl_mc <= 0 {
             return Err("invalid CPU temperature");
         }
@@ -37,6 +38,14 @@ impl Reading {
 }
 
 impl Window {
+    #[doc = include_str!("../../docs/benchmark-window.md")]
+    pub fn check_start(&self, temperature: u32) -> Result<(), &'static str> {
+        if self.peak_mc.max(temperature) - self.min_mc.min(temperature) > super::START_SPAN_MC {
+            return Err("CPU temperature span exceeds 3 °C");
+        }
+        Ok(())
+    }
+
     #[doc = include_str!("../../docs/benchmark-window.md")]
     pub fn collect<E: From<&'static str>>(
         mut sample: impl FnMut() -> Result<Reading, E>,
@@ -65,11 +74,9 @@ impl Window {
             }
             previous = Some(current.at_ms);
             let mc = current.tctl_mc.unsigned_abs();
+            result.check_start(mc)?;
             result.min_mc = result.min_mc.min(mc);
             result.peak_mc = result.peak_mc.max(mc);
-            if result.peak_mc - result.min_mc > super::START_SPAN_MC {
-                return Err("CPU temperature span exceeds 3 °C".into());
-            }
             for (minimum, rpm) in result.min_rpm.iter_mut().zip(speeds) {
                 *minimum = (*minimum).min(rpm);
             }

@@ -1,8 +1,90 @@
 use super::{GOLD, Panel, Request, button, card, guarded, row, status::Snapshot, title};
 use gpui::{Div, div, prelude::*, rgb};
 use serde_json::Value;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use tuf_core::cpu::Preview;
 use tuf_protocol::cpu_preview;
+
+#[derive(Default)]
+pub(super) struct Baseline(Option<Arc<AtomicBool>>);
+impl Baseline {
+    pub(super) fn running(&self) -> bool {
+        self.0.is_some()
+    }
+    fn cancel(&self) {
+        if let Some(token) = &self.0 {
+            token.store(true, Ordering::Release);
+        }
+    }
+}
+impl Drop for Baseline {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+impl Panel {
+    fn start_baseline(&mut self, cx: &mut Context<Self>) {
+        if self.busy || !self.controller.permits(&Request::BenchmarkBaseline {}) {
+            return;
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.baseline.0 = Some(Arc::clone(&cancel));
+        self.busy = true;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { tuf_protocol::benchmark::run(&cancel) })
+                .await;
+            let _ = this.update(cx, |s, cx| {
+                s.busy = false;
+                let cancelled = s
+                    .baseline
+                    .0
+                    .take()
+                    .is_some_and(|token| token.load(Ordering::Acquire));
+                s.msg = if cancelled {
+                    "CPU baseline cancelled".into()
+                } else {
+                    match result {
+                        Ok(data) => tuf_protocol::benchmark::sensor_summary(&data),
+                        Err(e) => format!("CPU baseline stopped: {e}"),
+                    }
+                };
+                s.send(Request::Status, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    pub(super) fn running_baseline(&self, cx: &mut Context<Self>) -> Div {
+        let stopping = self
+            .baseline
+            .0
+            .as_ref()
+            .is_some_and(|token| token.load(Ordering::Acquire));
+        card()
+            .child(title("CPU   /   SUPERVISED BASELINE"))
+            .child("Checking conditions and running 32 single-thread batches. Stay on AC.")
+            .child(
+                super::button_view(
+                    "cancel-baseline",
+                    if stopping {
+                        "Stopping…"
+                    } else {
+                        "Cancel CPU baseline"
+                    },
+                    true,
+                )
+                .on_click(cx.listener(|s, _, _, cx| {
+                    s.baseline.cancel();
+                    cx.notify();
+                })),
+            )
+    }
+}
 
 fn summary(p: &Preview) -> String {
     let t = p.settings;
@@ -57,6 +139,22 @@ impl Panel {
                 cx,
                 |s, c| s.send(Request::BenchmarkWindow {}, c),
             ));
+        if self.controller.permits(&Request::BenchmarkBaseline {}) {
+            let armed = self.confirm.as_deref() == Some("bench-baseline");
+            let label = if armed {
+                "Confirm CPU stress · 32 batches"
+            } else {
+                "CPU baseline…"
+            };
+            actions = actions.child(button("bench-baseline", label, armed, cx, move |s,c| {
+                if armed {
+                    s.start_baseline(c);
+                } else {
+                    s.confirm=Some("bench-baseline".into());
+                    s.msg="Single-thread CPU stress at current settings · Save work, stay on AC and supervise".into();
+                }
+            }));
+        }
         if info["can_probe"] == true {
             actions = actions.child(guarded(
                 "cpu-probe",
@@ -213,4 +311,13 @@ fn cpu_observations_distinguish_missing_and_mixed_policies() {
     let text = policies(&info);
     assert!(text.contains("powersave / power / boost false"));
     assert!(text.contains("powersave / balance_power / boost false"));
+}
+
+#[test]
+fn closing_dashboard_cancels_baseline() {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let trial = Baseline(Some(Arc::clone(&cancel)));
+    assert!(trial.running());
+    drop(trial);
+    assert!(cancel.load(Ordering::Acquire));
 }

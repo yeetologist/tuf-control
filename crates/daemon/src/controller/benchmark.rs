@@ -1,14 +1,17 @@
 use super::{Controller, Paths, Record};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use serde_json::{Value, json};
-use std::io::{Error, Result};
+use std::io::{Error, Read, Result, Write};
 use std::os::unix::net::UnixStream;
+use std::time::Duration;
+use tuf_core::benchmark::{BASELINE_BATCHES, BASELINE_FIXTURE, MAX_BATCH_MS, MAX_RUN_MS};
 use tuf_core::{
     benchmark::window::{INTERVAL_MS, Reading, Window},
     cooling::State,
     cpu::Frequency,
 };
 use tuf_hardware::{battery, cooling, cpu, discovery};
+use tuf_protocol::now_ms;
 
 impl Controller {
     pub(super) fn benchmark_sensors(&self) -> Result<Value> {
@@ -115,6 +118,17 @@ impl Controller {
     }
 
     pub(crate) fn benchmark_window(&self, socket: &UnixStream) -> Result<Value> {
+        self.observe(socket, false)
+    }
+
+    pub(crate) fn benchmark_baseline(&self, socket: &UnixStream) -> Result<Value> {
+        if rustix::net::sockopt::socket_peercred(socket)?.uid.is_root() {
+            return Err(Error::other("CPU baseline requires an unprivileged client"));
+        }
+        self.observe(socket, true)
+    }
+
+    fn observe(&self, socket: &UnixStream, run: bool) -> Result<Value> {
         if self.mode != "managed" || self.paths.ryzen.is_none() || !self.paths.cooling {
             return Err(Error::other("requires Managed with CPU control enabled"));
         }
@@ -152,6 +166,9 @@ impl Controller {
         self.window_guard()?;
         check()?;
         wait(socket, 0)?;
+        if run {
+            return self.collect_baseline(socket, &baseline, &observation);
+        }
         let mut report = json!(observation);
         report["kind"] = json!("cpu_benchmark_window");
         report["source"] = json!("ac");
@@ -163,4 +180,81 @@ impl Controller {
         report["applied"] = json!(false);
         Ok(report)
     }
+}
+
+impl Controller {
+    fn checked_temperature(&self, expected: &Conditions) -> Result<u32> {
+        if self.paths.benchmark_conditions()? != *expected {
+            return Err(Error::other("CPU environment changed during baseline"));
+        }
+        let sys = &self.paths.sys;
+        let reading = Reading {
+            at_ms: now_ms(),
+            tctl_mc: cpu::tctl(sys)?,
+            fan_rpm: cooling::rpm(sys),
+            package_meter_available: false,
+        };
+        reading.validate().map_err(Error::other)?;
+        Ok(reading.tctl_mc.unsigned_abs())
+    }
+
+    fn collect_baseline(
+        &self,
+        mut socket: &UnixStream,
+        baseline: &Conditions,
+        window: &Window,
+    ) -> Result<Value> {
+        socket.set_read_timeout(Some(Duration::from_millis(MAX_BATCH_MS)))?;
+        socket.set_write_timeout(Some(Duration::from_millis(MAX_BATCH_MS)))?;
+        let start_mc = self.checked_temperature(baseline)?;
+        window.check_start(start_mc).map_err(Error::other)?;
+        let mut peak = start_mc;
+        let start = now_ms();
+        let mut previous = start;
+        for index in 1..=BASELINE_BATCHES {
+            let at = now_ms();
+            check_time(start, previous, at)?;
+            let mut permit = [0; 9];
+            permit[0] = index;
+            permit[1..].copy_from_slice(&at.to_le_bytes());
+            socket.write_all(&permit)?;
+            let mut ack = [0];
+            socket.read_exact(&mut ack)?;
+            if ack != [index] {
+                return Err(Error::other("invalid CPU baseline acknowledgement"));
+            }
+            check_time(start, at, now_ms())?;
+            peak = peak.max(self.checked_temperature(baseline)?);
+            previous = at;
+        }
+        let end = now_ms();
+        check_time(start, previous, end)?;
+        if end == start {
+            return Err(Error::other("missing CPU baseline duration"));
+        }
+        self.window_guard()?;
+        peak = peak.max(self.checked_temperature(baseline)?);
+        check_time(start, previous, now_ms())?;
+        wait(socket, 0)?;
+        Ok(
+            json!({"kind":"cpu_benchmark_baseline", "fixture":BASELINE_FIXTURE,
+            "threads":1,"batches":BASELINE_BATCHES,"source":"ac","platform":baseline.cooling.profile,
+            "battery_status":baseline.status,"frequency":baseline.frequency,"cooling":baseline.cooling,
+            "window":window,"elapsed_ms":end-start,"start_mc":start_mc,"peak_mc":peak,
+            "package_mj":null,"applied":false,"environment_rechecked":true}),
+        )
+    }
+}
+
+fn check_time(start: u64, previous: u64, now: u64) -> Result<()> {
+    if now
+        .checked_sub(previous)
+        .is_none_or(|gap| gap > MAX_BATCH_MS)
+        || now
+            .checked_sub(start)
+            .is_none_or(|total| total > MAX_RUN_MS)
+    {
+        return Err(Error::other("CPU baseline timed out"));
+    }
+    Ok(())
 }

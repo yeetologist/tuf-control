@@ -45,6 +45,7 @@ struct Panel {
     blocked: bool,
     graphics: graphics::Sample,
     render: render::Trial,
+    baseline: cpu::Baseline,
     powerd_preview: Option<(tuf_protocol::BootInstant, tuf_core::powerd::Preview)>,
     inspect: Value,
 }
@@ -194,6 +195,7 @@ impl Panel {
             blocked: false,
             graphics: None,
             render: render::Trial::default(),
+            baseline: cpu::Baseline::default(),
             powerd_preview: None,
             inspect: Value::Null,
         };
@@ -414,6 +416,7 @@ impl Panel {
 impl Render for Panel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = match &self.controller {
+            _ if self.baseline.running() => self.running_baseline(cx),
             _ if self.render.cancel.is_some() => self.running_render(cx),
             Controller::Legacy(readings) => self.legacy(readings, cx),
             Controller::Central(snapshot) => self.battery(snapshot, cx),

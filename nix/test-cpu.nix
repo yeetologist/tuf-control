@@ -138,6 +138,8 @@ in pkgs.testers.runNixOSTest {
     assert 'benchmark' in cpu('status')['error']
     assert 'benchmark' in machine.fail(op('bench sensors')+' 2>&1')
     assert 'benchmark' in machine.fail(op('bench window')+' 2>&1')
+    baseline = 'bench baseline --confirm-stress'
+    assert 'benchmark' in machine.fail(op(baseline)+' 2>&1')
     machine.fail(op('cpu workload balanced --apply'))
     machine.fail(op('cooling factory quiet --apply'))
     machine.fail("su -s /bin/sh operator -c 'tufctl run --preview-workload compile -- touch /tmp/ran'")
@@ -159,6 +161,22 @@ in pkgs.testers.runNixOSTest {
     assert window['battery_status']=='Not charging' and window['platform']=='balanced' and not window['boost'],window
     assert window['package_meter_available'] and '123456789' not in json.dumps(window)
     assert not any(window[k] for k in ['applied','started','run_available'])
+    machine.fail(op('bench baseline'))
+    machine.fail(op(baseline+' --apply'))
+    machine.fail('tufctl '+baseline)
+    machine.fail('flock -n /run/tuf-control.lock '+op(baseline))
+    run = json.loads(machine.succeed(op(baseline)))
+    assert run['kind']=='cpu_benchmark_baseline' and run['outcome']=='correct',run
+    assert run['fixture']=='pbkdf2-sha256-10k-ring-v1' and run['threads']==1 and run['batches']==32,run
+    assert 0<run['elapsed_ms']<=10000 and 0<run['work_us']<=(run['elapsed_ms']+1)*1000,run
+    assert run['window']['samples']==5 and run['start_mc']==run['peak_mc']==48250,run
+    assert run['environment_rechecked'] and not run['applied'] and run['package_mj'] is None,run
+    assert run['source']=='ac' and run['platform']=='balanced' and not run['frequency']['boost'],run
+    assert len(run['frequency']['policies'])==16 and '123456789' not in json.dumps(run),run
+    machine.succeed('echo 92000 >/run/cpu/sys/class/hwmon/hwmon2/temp1_input')
+    cutoff = machine.fail(op(baseline)+' 2>&1')
+    assert 'cutoff' in cutoff,cutoff
+    machine.succeed('echo 48250 >/run/cpu/sys/class/hwmon/hwmon2/temp1_input')
     machine.fail(op('bench window --apply'))
     machine.fail('flock -n /run/tuf-control.lock '+op('bench window'))
     machine.fail(op('bench sensors --apply'))
@@ -203,6 +221,7 @@ in pkgs.testers.runNixOSTest {
     machine.succeed(f"grep -qx '20 20 25 80' {smu}/limits && grep -qx balance_power {freq}/policy0/energy_performance_preference")
     machine.fail(op("cooling factory quiet --apply"))
     assert 'active command, CPU or charging session' in machine.fail(op('bench window')+' 2>&1')
+    assert 'active command, CPU or charging session' in machine.fail(op(baseline)+' 2>&1')
     assert decision() == "exclusive", decision()
     roles = json.loads(machine.succeed(op('capabilities')))["control_map"]
     assert roles["cpu_limits"]["state"]=="session" and roles["cooling"]["state"]=="blocked"
