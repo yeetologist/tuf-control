@@ -98,7 +98,7 @@ impl Conditions {
     }
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "reason", rename_all = "snake_case")]
 pub enum Decision {
     Recovery,
@@ -289,6 +289,15 @@ mod activation;
 pub use activation::{Activation, WorkloadRestore};
 mod replay;
 pub use replay::{Replay, Step};
+mod lifecycle;
+pub use lifecycle::{
+    ActivationIntent, ActivationOrigin, ActiveState, AdmissionGates, BlockReason, ConflictState,
+    ControllerMode, EvidenceTrust, ExecutionMode, FailureSeverity, GateStatus, JournalState,
+    LifecycleConfig, LifecycleEngine, LifecycleInput, LifecycleIntent, MonitorPolicy, NoOpReason,
+    OverrideSnapshot, OwnershipState, QuarantineEntry, RecoveryState, RestoreBlocked,
+    RestoreIntent, RevisionMatch, SessionExclusivity, SnapshotInvalidation, SnapshotStatus,
+    StepOutput, WriteAuthorization, WriteDenial,
+};
 mod session;
 pub use session::{Action, Applications, Evidence, Session};
 
