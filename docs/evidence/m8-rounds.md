@@ -528,3 +528,31 @@ handling is absent, not whether key events reach Linux or direct brightness
 control works. No hotkey capture, brightness write, service change or reboot.
 Retest normal desktop controls separately after restoration. Keep the
 transient maximum-level report separate from the console key limitation.
+
+### Round 5 — reviewed failed live return and armed Managed Hybrid
+
+The operator authorized review, preservation and the Managed Hybrid one-shot.
+The installed recovery CLI has no PCI trial archive command. A supervised,
+session-specific review under the hardware lock checked the exact original
+four files, previous-boot identity, claim chain, all 43 neighbors and fresh
+`hybrid_bindings_observed` with both drivers and endpoints. No active writers
+or concurrent transaction. The temporary archive procedure was checked on
+synthetic data for same-boot refusal, wrong digest, destination collision,
+unexpected success record and replay.
+
+Retained the original directory by a no-overwrite same-filesystem move into
+`round4b-failed-recovered/original` under the private Round 0 backup, after
+verifying a separate copy there. Independently verified both against all
+four pre-archive hashes. A separate review records **failed live return,
+Hybrid bindings observed after reboot**, no Eco hold, no `firmware.observed`.
+Retain this archive through cleanup. Not permission to retry. No PCI, MUX,
+brightness or dGPU write, service start, firmware retry or automatic reboot.
+
+After checking the backup, menu, image roots, normal kernel/initrd pairs,
+panel and AC, selected the existing Managed Hybrid entry for one boot.
+Independent EFI readback: SAFE selected and default, Hybrid one-shot. Both
+firmware views 1/0; AMD eDP-2 active, NVIDIA active, audio suspended. Next:
+Round 6 on tty2 with AC connected and monitor disconnected. Compare to
+Round 3 after unplug and Round 5. Obtain authorization for the pinned
+backend start, then for any Dedicated request. Do not confuse an immediate
+readback mismatch with proof of rejection or permission to repeat a write.

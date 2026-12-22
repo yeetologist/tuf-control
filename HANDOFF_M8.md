@@ -155,3 +155,9 @@ no one-shot. No automatic advance.
 Niri/Noctalia inactive; ACPI brightness error recurred. No brightness write.
 SAFE still selected and default. Preserve the Round 4B failed-return record
 pending explicit review; do not retry the firmware cycle.
+
+**Current: [Round 5 review complete, Round 6 Hybrid armed](docs/evidence/m8-rounds.md#round-5--reviewed-failed-live-return-and-armed-managed-hybrid).**
+Preserved failed 4B records and separate reboot recovery review in the
+private Round 0 backup. EFI one-shot Hybrid, SAFE default. Next: tty2, AC
+connected, monitor disconnected. No backend start or MUX change authorized.
+Do not retry Eco. Keep the private archive through cleanup.
