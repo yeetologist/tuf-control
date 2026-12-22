@@ -839,4 +839,70 @@ mod tests {
         assert!(c.permits(&Request::PowerdRevert { id: "one".into() }));
         assert!(!c.permits(&Request::PowerdRevert { id: "two".into() }));
     }
+
+    #[test]
+    fn control_map_presentation_never_authorizes_actions_and_matches_stale_formatting() {
+        let mut data = managed();
+        data["control_map"] = json!({
+            "gpu_switching": {
+                "state": "guarded_staging",
+                "backend": "pinned supergfxd",
+                "verification": "live gpu status required; post-reboot review"
+            },
+            "automation": {
+                "state": "manual",
+                "backend": "TUF Control (platform/cooling)",
+                "verification": "manual AC proposal eligible; thermal readback; no automatic activation"
+            }
+        });
+        let controller = central(data.clone());
+        let fan = json!({"enabled": false, "temp_c": vec![0; 8], "pwm": vec![0; 8]});
+        let expected: tuf_core::automation::Activation = serde_json::from_value(json!({
+            "workload": "desk",
+            "revision": 2,
+            "source": "ac",
+            "before": {"cpu": fan, "gpu": fan, "profile": "balanced"},
+            "target": {"profile": "quiet", "curves": null}
+        }))
+        .unwrap();
+        let restore: tuf_core::automation::WorkloadRestore = serde_json::from_value(json!({
+            "id": "one",
+            "workload": "desk",
+            "revision": 2,
+            "current": expected.before,
+            "restore": expected.before
+        }))
+        .unwrap();
+        assert!(!controller.permits(&Request::WorkloadActivate { expected }));
+        assert!(!controller.permits(&Request::WorkloadRestore { expected: restore }));
+        assert!(!controller.permits(&Request::GpuSwitch {
+            target: tuf_core::graphics::Mode::Hybrid,
+            expected_source: tuf_core::graphics::Mode::AsusMuxDgpu,
+        }));
+        let Controller::Central(fresh_snap) = &controller else {
+            panic!("expected central snapshot");
+        };
+        let fresh_age = fresh_snap
+            .age()
+            .and_then(|d| u64::try_from(d.as_millis()).ok());
+        assert_eq!(
+            tuf_protocol::control_map::lines_with_age(&fresh_snap.data, fresh_age),
+            tuf_protocol::control_map::lines(&data)
+        );
+        data["age_ms"] = json!(15_000);
+        let Controller::Central(stale_snap) = central(data.clone()) else {
+            panic!("expected central snapshot");
+        };
+        let stale_age = stale_snap
+            .age()
+            .and_then(|d| u64::try_from(d.as_millis()).ok());
+        assert_eq!(
+            tuf_protocol::control_map::lines_with_age(&stale_snap.data, stale_age),
+            tuf_protocol::control_map::lines(&data)
+        );
+        assert_eq!(
+            tuf_protocol::control_map::lines_with_age(&stale_snap.data, stale_age),
+            vec!["Control map stale · Refresh before reviewing ownership"]
+        );
+    }
 }

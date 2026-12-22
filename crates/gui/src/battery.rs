@@ -328,11 +328,14 @@ impl Panel {
             .when(data["automation"].is_object(), |v| {
                 v.child(self.automation_card(snapshot, cx))
             })
-            .when(snapshot.fresh() && data["control_map"].is_object(), |v| {
+            .when(data["control_map"].is_object(), |v| {
+                let age = snapshot
+                    .age()
+                    .and_then(|d| u64::try_from(d.as_millis()).ok());
                 v.child(
                     card()
                         .flex_shrink_0()
-                        .children(tuf_protocol::control_map::lines(data)),
+                        .children(tuf_protocol::control_map::lines_with_age(data, age)),
                 )
             })
             .when(!self.msg.is_empty(), |v| {
