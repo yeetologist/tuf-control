@@ -300,6 +300,8 @@ pub use lifecycle::{
 };
 mod session;
 pub use session::{Action, Applications, Evidence, Session};
+mod shadow;
+pub use shadow::{ShadowEffect, ShadowHarness, ShadowStep};
 
 #[cfg(test)]
 mod tests;
