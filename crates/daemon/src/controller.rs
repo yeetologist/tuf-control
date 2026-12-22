@@ -43,6 +43,7 @@ pub(super) struct Paths {
     pub accessories: bool,
     pub ryzen: Option<PathBuf>,
     pub legacy: PathBuf,
+    pub benchmark: PathBuf,
     pub units: PathBuf,
     pub sys: PathBuf,
     pub cpuinfo: PathBuf,
@@ -80,8 +81,9 @@ impl Default for Paths {
             } else {
                 LactAccess::Profiles
             },
-            graphics_switch: (std::env::var("TUF_GRAPHICS_SWITCH").as_deref() == Ok("1"))
-                .then(|| PathBuf::from("/run/tuf-mux")),
+            graphics_switch: std::env::var_os("TUF_GRAPHICS_SWITCH")
+                .map(PathBuf::from)
+                .filter(|p| p.starts_with("/nix/store") && p.ends_with("bin/supergfxd")),
             nvml: (std::env::var("TUF_NVML").as_deref() == Ok("1"))
                 .then(|| PathBuf::from("/run/tuf-nvml.sock")),
             accessories: std::env::var("TUF_ACCESSORIES").as_deref() == Ok("1"),
@@ -91,6 +93,7 @@ impl Default for Paths {
                 .map(PathBuf::from)
                 .filter(|p| p.starts_with("/nix/store")),
             legacy: "/var/lib/tuf-control".into(),
+            benchmark: crate::BENCHMARK.into(),
             units: "/etc/systemd/system".into(),
             sys: "/sys".into(),
             cpuinfo: "/proc/cpuinfo".into(),
@@ -108,6 +111,19 @@ fn boot_id(file: &Path) -> Result<String> {
     Ok(id)
 }
 impl Paths {
+    fn legacy_clear(&self) -> Result<()> {
+        for file in ["interrupted", "undervolted"] {
+            if self.legacy.join(file).try_exists()? {
+                return Err(Error::other(
+                    "legacy interruption or undervolt marker present",
+                ));
+            }
+        }
+        Ok(())
+    }
+    fn benchmark_clear(&self) -> Result<()> {
+        crate::benchmark_clear(&self.benchmark)
+    }
     fn battery(&self, managed: bool, supported: bool) -> Value {
         let mut state = json!({"owner":"unmanaged","writable":false,"interrupted":false});
         let device = match battery::discover(&self.sys) {

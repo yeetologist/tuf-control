@@ -229,13 +229,7 @@ impl Paths {
     }
     fn cpu_environment(&self) -> Result<(State, PowerSource)> {
         self.ryzen()?.preflight()?;
-        for file in ["interrupted", "undervolted"] {
-            if self.legacy.join(file).try_exists()? {
-                return Err(Error::other(
-                    "legacy interruption or undervolt marker present",
-                ));
-            }
-        }
+        self.legacy_clear()?;
         let (cooling, source) = self.verified_cooling()?;
         if cooling::rpm(&self.sys)
             .iter()

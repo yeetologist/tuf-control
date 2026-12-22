@@ -18,7 +18,7 @@ in pkgs.testers.runNixOSTest {
     imports = [ ./module.nix ] ++ pkgs.lib.optional verify ./verify-supergfx.nix;
     services.tuf-control = { enable = true; mode = if console then "recovery" else if controllerSwitch then "managed" else "observe"; users = [ "operator" ]; inherit package; } // pkgs.lib.optionalAttrs controllerSwitch { graphicsSwitch = true; } // pkgs.lib.optionalAttrs verify { verifyGraphicsMode = verifyMode; };
     users.users.operator.isNormalUser = true;
-    services.dbus.packages = pkgs.lib.optional (!verify) backend;
+    services.dbus.packages = pkgs.lib.optional (!verify && !controllerSwitch) backend;
     environment.systemPackages = [ pkgs.util-linux ] ++ pkgs.lib.optional (!verify) backend;
     systemd.services.fixture = {
       wantedBy = pkgs.lib.optional console "multi-user.target";
@@ -104,7 +104,10 @@ in pkgs.testers.runNixOSTest {
       after = [ "fixture.service" ];
       requires = [ "fixture.service" ];
       unitConfig.StartLimitIntervalSec = 0;
-      serviceConfig = if verify then {
+      environment.PATH = pkgs.lib.mkIf controllerSwitch (pkgs.lib.mkForce "${fake}/bin");
+      serviceConfig = if controllerSwitch then {
+        BindPaths = [ "/run/gfx/sys:/sys" "/run/gfx/config:/etc/supergfxd.conf" "/run/gfx/modprobe:/etc/modprobe.d" ];
+      } else if verify then {
         BindReadOnlyPaths = map (dir: "/run/gfx/sys/${dir}:/sys/${dir}") [ "bus" "class" "devices" ];
       } else {
         Environment = "IS_SERVICE=1";

@@ -17,6 +17,13 @@
       boot=read(boot_id)
       sample=start(source_mode)
       assert sample['can_switch'] is True and sample['switchable_targets']==[target_mode],sample
+      for marker in ['/var/lib/tuf-bench/active.json','/var/lib/tuf-control/interrupted','/var/lib/tuf-control/undervolted']:
+          machine.succeed(f'mkdir -p $(dirname {marker}); echo interrupted >{marker}')
+          blocked=json.loads(machine.succeed(status))
+          assert not blocked['can_switch'] and blocked['switchable_targets']==[],blocked
+          machine.fail(switch_cmd(target_arg+' --confirm'))
+          assert read(marker)=='interrupted' and read(mux)==str(1-flag)
+          machine.succeed(f'test ! -e {permit} && test ! -e {journal} && rm {marker}')
       machine.fail(switch_cmd(target_arg))
       machine.fail(switch_cmd('integrated --confirm'))
       machine.fail(switch_cmd(('dedicated' if flag else 'hybrid')+' --confirm'))

@@ -55,6 +55,7 @@ impl Fixture {
             accessories: false,
             ryzen: None,
             legacy: self.0.join("legacy"),
+            benchmark: self.0.join("benchmark"),
             units: self.0.join("units"),
             now: || 100,
             policy: |_| crate::upower::Policy::Absent,

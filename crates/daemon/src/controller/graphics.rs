@@ -399,56 +399,6 @@ impl Controller {
         recheck()
     }
 
-    fn stage_switch(
-        &self,
-        c: Option<&Connection>,
-        observation: Option<&(String, Switching)>,
-        pending_job: Option<bool>,
-        req: switch::Transition,
-        tracker: &mut tuf_core::graphics::Tracker,
-        v: &mut Value,
-    ) -> Result<()> {
-        if pending_job != Some(false) {
-            return Err(Error::other(
-                "graphics service state unavailable or job pending",
-            ));
-        }
-        let run_dir = self
-            .paths
-            .graphics_switch
-            .as_deref()
-            .ok_or_else(|| Error::other("controller graphics switching disabled"))?;
-        let c = c.ok_or_else(|| Error::other("missing system bus"))?;
-        let (owner, state) =
-            observation.ok_or_else(|| Error::other("supergfxd unavailable or unstable"))?;
-        let receipt = switch::execute(c, owner, state, req, v.get("previews"), run_dir)?;
-        let refreshed = backend(c);
-        v["last_transition"] =
-            json!(tracker.observe(refreshed.as_ref().map(|(o, s)| (o.as_str(), s))));
-        let refreshed_state = refreshed.as_ref().map(|(_, s)| s);
-        v["supergfxd"] = json!(refreshed_state);
-        let asus = asus_graphics(&self.paths.sys);
-        v["asus_graphics"] = json!(asus);
-        let open = sessions(c);
-        v["graphical_sessions"] = json!(open);
-        let previews = refreshed_state
-            .map(|s| s.previews(open, &v["services"], pending_job, asus, &v["devices"]));
-        v["previews"] = json!(previews);
-        let targets = switch::switchable_targets(
-            true,
-            refreshed_state,
-            v.get("previews"),
-            std::path::Path::new(switch::JOURNAL),
-        );
-        v["can_switch"] = json!(!targets.is_empty());
-        v["switchable_targets"] = json!(targets);
-        v["can_probe"] = json!(false);
-        v["can_read_curve"] = json!(false);
-        v["can_audit"] = json!(false);
-        v["switched"] = receipt;
-        Ok(())
-    }
-
     fn graphics_access(
         &self,
         request: &Request,
@@ -493,6 +443,15 @@ impl Controller {
         Ok((switch_enabled, private, vf, enabled, lease))
     }
 
+    fn graphics_inventory(&self) -> Result<Value> {
+        let mut v = tuf_hardware::graphics::inventory(&self.paths.sys)?;
+        v["writable"] = json!(false);
+        v["owner"] = json!("unmanaged");
+        v["manual_cap_mw"] = Value::Null;
+        v["dynamic_boost_active"] = Value::Null;
+        Ok(v)
+    }
+
     pub(super) fn graphics(&self, request: &Request) -> Result<Value> {
         let probe = matches!(request, Request::GpuProbe {});
         let curve = matches!(request, Request::GpuCurve {});
@@ -502,17 +461,15 @@ impl Controller {
             .graphics_lock
             .try_lock()
             .map_err(|_| Error::other("graphics observation busy"))?;
-        let mut v = tuf_hardware::graphics::inventory(&self.paths.sys)?;
-        v["writable"] = json!(false);
-        v["owner"] = json!("unmanaged");
-        v["manual_cap_mw"] = Value::Null;
-        v["dynamic_boost_active"] = Value::Null;
+        let mut v = self.graphics_inventory()?;
         let c = Builder::system()
             .ok()
             .and_then(|b| b.method_timeout(Duration::from_millis(500)).build().ok());
         let open = c.as_ref().and_then(sessions);
         v["graphical_sessions"] = json!(open);
-        let observed_services = c.as_ref().and_then(|bus| services(bus, curve || audit));
+        let observed_services = c
+            .as_ref()
+            .and_then(|bus| services(bus, curve || audit || switch_enabled));
         v["services"] = json!(observed_services.as_ref().map(|s| &s.states));
         let pending = observed_services.as_ref().map(|s| s.job_pending);
         v["graphics_service_job_pending"] = json!(pending);
@@ -544,7 +501,8 @@ impl Controller {
         v["private_lact"] = json!(private);
         v["can_audit"] = json!(private && can_curve && enabled);
         let targets = switch::switchable_targets(
-            switch_enabled,
+            switch_enabled
+                && self.mux_ready(c.as_ref(), observation.as_ref(), observed_services.as_ref()),
             backend_state,
             v.get("previews"),
             std::path::Path::new(switch::JOURNAL),
@@ -560,7 +518,7 @@ impl Controller {
             self.stage_switch(
                 c.as_ref(),
                 observation.as_ref(),
-                pending,
+                observed_services.as_ref(),
                 switch::Transition {
                     target,
                     expected_source,
