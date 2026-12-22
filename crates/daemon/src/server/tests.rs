@@ -1,5 +1,6 @@
 mod accessories;
 mod activation;
+mod policy_editor;
 use super::{Controller, Paths, serve};
 use crate::charge::{self, Record, Threshold};
 use serde_json::{Value, json};
