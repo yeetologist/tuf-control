@@ -157,3 +157,14 @@ refusal test. Switching VTs alone leaves the session online. Save work and
 log out of Niri normally, then use tty2 for the rest of this boot and for
 future text-only logins. Verify zero graphical sessions before separately
 approved backend start and MUX staging. No reboot or BIOS change needed now.
+
+### Round 1 — first tty2 check, same boot
+
+TTY2 is the active text login and hosts the conversation. TTY1 remains an
+**online** Wayland user session with Niri and Xwayland running. Both fresh
+controller reads still count one graphical session. The 45 PCI rows, PCM
+registrations, both NVIDIA routes, firmware 0/0 and SAFE fallback match the
+pre-switch observations. No new one-shot, backend start or MUX request.
+Leave tty2 logged in, save desktop work and quit Niri from the graphical
+session. Return to the existing tty2 session without logging back into tty1.
+Check for zero graphical sessions before proceeding.
