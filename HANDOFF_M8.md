@@ -49,3 +49,7 @@ Resume from the latest committed [round log](docs/evidence/m8-rounds.md).
 The operator requests a commit per round. The managed itinerary supersedes
 BIOS as the intended primary path only if all the new gates pass before entry.
 Round 0 is read-only; the session is not armed.
+
+The [missing-bridge exception](docs/evidence/graphics.md#emergency-return-with-no-visible-bridge)
+now has an isolated VM rehearsal. It is not physical recovery evidence and
+never weakens ordinary `enable-dgpu`. No live request or reboot occurred.

@@ -41,6 +41,29 @@ fn children(path: &Path) -> Option<Vec<String>> {
     Some(names)
 }
 
+pub(crate) fn branch_absent(sys: &Path) -> bool {
+    let root = sys.join("devices/pci0000:00");
+    let pci = sys.join("bus/pci/devices");
+    let buses = sys.join("class/pci_bus");
+    let missing = |path: &Path| {
+        path.symlink_metadata()
+            .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
+    };
+    root.is_dir()
+        && buses.is_dir()
+        && missing(&root.join(BRIDGE))
+        && missing(&pci.join(BRIDGE))
+        && missing(&buses.join("0000:01"))
+        && children(&pci).is_some_and(|list| list.is_empty())
+        && fs::read_dir(pci).is_ok_and(|mut entries| {
+            entries.all(|entry| {
+                entry.is_ok_and(|entry| {
+                    attribute(&entry.path().join("vendor")).is_some_and(|v| v != "0x10de")
+                })
+            })
+        })
+}
+
 pub(crate) fn observe(sys: &Path) -> Option<Branch> {
     let pci = sys.join("bus/pci/devices");
     let bridge = sys.join("devices/pci0000:00").join(BRIDGE);

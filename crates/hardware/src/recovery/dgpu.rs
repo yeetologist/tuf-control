@@ -2,7 +2,7 @@ use crate::{
     discovery,
     graphics::{
         self,
-        branch::{Branch, empty_branch},
+        branch::{Branch, branch_absent, empty_branch},
     },
 };
 use serde_json::{Value, json};
@@ -45,12 +45,45 @@ fn flag_identity(sys: &Path) -> Result<(u64, u64)> {
     Ok((opened.dev(), opened.ino()))
 }
 
+#[derive(Debug)]
+enum Topology {
+    Empty(Branch),
+    Missing(Value),
+}
+
+fn peer_identities(neighbors: &Value) -> Result<Value> {
+    let all = neighbors
+        .as_object()
+        .ok_or_else(|| Error::other("no PCI baseline"))?;
+    let mut ids = serde_json::Map::new();
+    for (name, row) in all {
+        let row = if matches!(name.as_str(), "0000:66:00.1" | "0000:66:00.6") {
+            &row[0]
+        } else {
+            row
+        };
+        let Some([_, _, _, vendor, device, class, _]) = row.as_array().map(Vec::as_slice) else {
+            return Err(Error::other("incomplete PCI baseline"));
+        };
+        ids.insert(name.clone(), json!([vendor, device, class]));
+    }
+    Ok(Value::Object(ids))
+}
+
+fn missing_peers(sys: &Path) -> Result<Value> {
+    let neighbors = super::pair::peers(sys)?;
+    if !branch_absent(sys) || discovery::power(sys)["source"] != "ac" {
+        return Err(Error::other("bridge absence or AC not confirmed"));
+    }
+    Ok(neighbors)
+}
+
 #[doc = include_str!("../../docs/dgpu-enable.md")]
 #[derive(Debug)]
 pub struct DgpuEnable {
     sys: PathBuf,
     cpuinfo: PathBuf,
-    branch: Branch,
+    topology: Topology,
     dev: u64,
     ino: u64,
 }
@@ -64,12 +97,37 @@ impl DgpuEnable {
                 "enable-dgpu requires disabled_absent state, observed {state:?}"
             )));
         }
+        let empty = empty_branch(sys)
+            .ok_or_else(|| Error::other("unverified or occupied NVIDIA PCI branch"))?;
+        Self::pin(sys, cpuinfo, Topology::Empty(empty))
+    }
+
+    #[doc=include_str!("../../docs/dgpu-enable.md")]
+    pub fn missing_bridge(baseline: &Value) -> Result<Self> {
+        let sys = Path::new("/sys");
+        let mut expected = peer_identities(&baseline["neighbors"])?;
+        let bridge = expected
+            .as_object_mut()
+            .and_then(|map| map.remove("0000:00:01.1"));
+        let current = missing_peers(sys)?;
+        if bridge != Some(json!(["0x1022", "0x14ed", "0x060400"]))
+            || peer_identities(&current)? != expected
+        {
+            return Err(Error::other(
+                "expected exactly the reviewed upstream bridge to be absent",
+            ));
+        }
+        let action = Self::pin(sys, Path::new("/proc/cpuinfo"), Topology::Missing(current))?;
+        action.verify()?;
+        Ok(action)
+    }
+
+    fn pin(sys: &Path, cpuinfo: &Path, topology: Topology) -> Result<Self> {
         let (dev, ino) = flag_identity(sys)?;
         Ok(Self {
             sys: sys.to_path_buf(),
             cpuinfo: cpuinfo.to_path_buf(),
-            branch: empty_branch(sys)
-                .ok_or_else(|| Error::other("unverified or occupied NVIDIA PCI branch"))?,
+            topology,
             dev,
             ino,
         })
@@ -78,9 +136,11 @@ impl DgpuEnable {
     #[doc = include_str!("../../docs/dgpu-enable.md")]
     pub fn verify(&self) -> Result<()> {
         let (state, _) = observe_dgpu_return(&self.sys, &self.cpuinfo);
-        if state != DgpuReturn::DisabledAbsent
-            || empty_branch(&self.sys).as_ref() != Some(&self.branch)
-        {
+        let stable = match &self.topology {
+            Topology::Empty(branch) => empty_branch(&self.sys).as_ref() == Some(branch),
+            Topology::Missing(peers) => missing_peers(&self.sys)? == *peers,
+        };
+        if state != DgpuReturn::DisabledAbsent || !stable {
             return Err(Error::other(
                 "dgpu state or PCI branch changed before write",
             ));
@@ -104,6 +164,7 @@ impl DgpuEnable {
         if (opened.dev(), opened.ino()) != (self.dev, self.ino) {
             return Err(Error::other("dgpu_disable replaced during open"));
         }
+        self.verify()?;
         file.write_all(b"0")?;
         Ok(self.readback())
     }
@@ -117,6 +178,7 @@ impl DgpuEnable {
         let report = json!({
             "outcome": "recovery_incomplete",
             "action": "enable_dgpu",
+            "missing_bridge_recovery":matches!(self.topology,Topology::Missing(_)),
             "before": DgpuReturn::DisabledAbsent,
             "after": after,
             "asus_graphics": firmware[0],

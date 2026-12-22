@@ -1484,3 +1484,25 @@ actual guest reboot. Negative controls include same-boot verification,
 missing hold receipt, prior permit, cleared flag and unexpected branch member.
 The VM restores modeled devices separately from enable, not as evidence of
 rediscovery. See [the six-stage boundary](#one-six-stage-session-boundary).
+
+### Emergency return with no visible bridge
+
+The regular empty-branch check still refuses missing or ambiguous topology.
+Only after an interrupted, recorded firmware or Eco leg, review the original
+PCI baseline and boot history. If the upstream bridge, bus and children have
+all disappeared, `tuf-recover enable-missing-bridge` is a **separate**
+emergency action, never an automatic retry. It requires the isolated AMD
+trial console, AC, FA507UI.313, the AMD panel alone, matching remaining PCI
+identities, stable peer observations, both disabled firmware views and a
+consistent intent chain. Its distinct private single-use permit binds the
+current boot, original boot and interrupted leg. It shares the unresolved
+journal with ordinary enable. No permit is issued by the application.
+
+The only request is WMI `dgpu_disable=0`. Exit 2 means flag clearance with
+review still required, not device return. No rescan or MUX write. Keep AMD
+routing and the records; check both firmware views and the topology again
+before planning driver recovery. Stop on ambiguous state or failed clearance.
+The packaged pair VM simulates bridge disappearance after reboot; wrong PCI
+identity, leftover links or children, a connected external display, ordinary
+consent and replay are rejected. This does not establish that the physical
+firmware will accept the request or that the bridge will return.

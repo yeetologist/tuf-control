@@ -11,8 +11,8 @@ use std::{
 };
 use tuf_hardware::recovery::DgpuEnable;
 
-const SESSION: &str = "/run/tuf-recover-dgpu";
-const STATE: &str = "/var/lib/tuf-recover-dgpu";
+pub(super) const SESSION: &str = "/run/tuf-recover-dgpu";
+pub(super) const STATE: &str = "/var/lib/tuf-recover-dgpu";
 
 fn boot_consent(boot_id_path: &Path) -> Result<String> {
     let raw = fs::read_to_string(boot_id_path)?;
@@ -41,7 +41,18 @@ fn enable_in(
     )?;
     let expected = boot_consent(boot_id_path)?;
     let action = DgpuEnable::prepare(sys, cpuinfo)?;
-    claim(session, &expected, uid)?;
+    apply(action, session, state, &expected, uid)
+}
+
+pub(super) fn apply(
+    action: DgpuEnable,
+    session: &Path,
+    state: &Path,
+    expected: &str,
+    uid: u32,
+) -> Result<(Value, u8)> {
+    let journal = state.join("unresolved");
+    claim(session, expected, uid)?;
     let mut record = File::options()
         .write(true)
         .create_new(true)

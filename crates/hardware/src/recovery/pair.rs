@@ -70,7 +70,7 @@ impl Request {
     }
 }
 
-fn peers(sys: &Path) -> Result<Value> {
+pub(super) fn peers(sys: &Path) -> Result<Value> {
     let pci = sys.join("bus/pci/devices");
     let mut nodes = BTreeMap::new();
     for entry in fs::read_dir(&pci)? {

@@ -207,6 +207,67 @@ fn trial_boot() -> Result<String> {
     Ok(boot.trim().to_owned())
 }
 
+fn disable_origin(state: &Path) -> Result<(String, String)> {
+    let read = |name: &str| read_private(&state.join(name), 0).map(|(_, data)| data);
+    let pair = read("pair.observed")?;
+    let firmware = read("firmware.intent")?;
+    let (boot, identity) = pair
+        .split_once(" pair-returned ")
+        .ok_or_else(|| Error::other("invalid PCI receipt"))?;
+    require(
+        !boot.is_empty()
+            && !identity.trim().is_empty()
+            && firmware == format!("{boot} firmware {identity}")
+            && read("pair.intent")?.starts_with(&format!("{boot} pair ")),
+        "broken PCI recovery chain",
+    )?;
+    if state.join("eco.intent").try_exists()? {
+        let eco = read("eco.intent")?;
+        require(
+            eco.starts_with(&format!("{boot} eco "))
+                && read("firmware.observed")? == eco.replacen(" eco ", " firmware-returned ", 1),
+            "broken firmware return chain",
+        )?;
+        Ok((boot.to_owned(), "eco".into()))
+    } else {
+        absent(&state.join("eco.intent"))?;
+        absent(&state.join("eco.observed"))?;
+        absent(&state.join("firmware.observed"))?;
+        Ok((boot.to_owned(), "firmware".into()))
+    }
+}
+
+pub(super) fn missing_bridge() -> Result<(Value, u8)> {
+    use crate::dgpu;
+    let _lease = gate::exclusive()?;
+    let boot = trial_boot()?;
+    let state = Path::new(STATE);
+    let session = Path::new(dgpu::SESSION);
+    let journal = Path::new(dgpu::STATE);
+    for dir in [state, session, journal] {
+        private_dir(dir, 0)?;
+    }
+    no_conflicts()?;
+    let (origin, leg) = disable_origin(state)?;
+    let expected = format!("{boot} enable-missing-bridge {origin} {leg}\n");
+    let (_, raw) = read_bounded(&state.join("pair.baseline"), 0, 131_072)?;
+    let baseline = serde_json::from_str(&raw).map_err(Error::other)?;
+    let action = DgpuEnable::missing_bridge(&baseline)?;
+    for _ in 0..3 {
+        isolated()?;
+        let (v, _) = observation();
+        require(
+            AmdConsole::isolated_panel(&v)
+                && v["dgpu_return"] == "disabled_absent"
+                && v["dgpu_branch"] == "unconfirmed",
+            "AMD recovery panel or firmware not confirmed",
+        )?;
+        action.verify()?;
+    }
+    no_conflicts()?;
+    dgpu::apply(action, session, journal, &expected, 0)
+}
+
 pub(super) fn verify_eco() -> Result<(Value, u8)> {
     let _lease = gate::exclusive()?;
     let boot = trial_boot()?;

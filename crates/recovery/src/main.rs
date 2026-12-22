@@ -54,6 +54,7 @@ fn run(op: &str) -> Result<(Value, u8)> {
             Ok((report, 2))
         }
         "enable-dgpu" => dgpu::enable(),
+        "enable-missing-bridge" => pair::missing_bridge(),
         "preview-pair" => pair::run(PairLeg::Pci, false),
         "trial-pair" => pair::run(PairLeg::Pci, true),
         "preview-firmware" => pair::run(PairLeg::FirmwareCycle, false),
@@ -62,7 +63,7 @@ fn run(op: &str) -> Result<(Value, u8)> {
         "trial-eco" => pair::run(PairLeg::EcoHold, true),
         "verify-eco" => pair::verify_eco(),
         _ => Err(Error::other(
-            "usage: tuf-recover inspect | safe | enable-dgpu | preview-pair | trial-pair | preview-firmware | trial-firmware | preview-eco | trial-eco | verify-eco",
+            "usage: tuf-recover inspect | safe | enable-dgpu | enable-missing-bridge | preview-pair | trial-pair | preview-firmware | trial-firmware | preview-eco | trial-eco | verify-eco",
         )),
     }
 }
