@@ -1,7 +1,8 @@
-{ pkgs, package, backend ? null, console ? false, verifyMode ? null, controllerSwitch ? false }:
+{ pkgs, package, backend ? null, console ? false, verifyMode ? null, controllerSwitch ? false, muxConsole ? null }:
 let
   verify = verifyMode != null;
-  hybrid = verifyMode == "Hybrid";
+  trial = muxConsole != null;
+  hybrid = verifyMode == "Hybrid" || muxConsole == "Hybrid";
   masks = [ "asusd.service" "asus-shutdown.service" "lactd.service" "tuf-initialize.service" "tuf-restore.service" "tuf-power.timer" ];
   fake = pkgs.runCommand "supergfx-test-commands" {} ''
     mkdir -p $out/bin
@@ -12,11 +13,11 @@ let
     done
   '';
 in pkgs.testers.runNixOSTest {
-  name = if verify then "tuf-supergfx-verify${pkgs.lib.optionalString hybrid "-hybrid"}" else if console then "tuf-supergfx-return" else if controllerSwitch then "tuf-supergfx-switch" else "tuf-supergfx";
+  name = if trial then "tuf-mux-console-${muxConsole}" else if verify then "tuf-supergfx-verify${pkgs.lib.optionalString hybrid "-hybrid"}" else if console then "tuf-supergfx-return" else if controllerSwitch then "tuf-supergfx-switch" else "tuf-supergfx";
   nodes.machine = { ... }: {
     boot.kernelParams = map (unit: "systemd.mask=${unit}") masks;
-    imports = [ ./module.nix ] ++ pkgs.lib.optional verify ./verify-supergfx.nix;
-    services.tuf-control = { enable = true; mode = if console then "recovery" else if controllerSwitch then "managed" else "observe"; users = [ "operator" ]; inherit package; } // pkgs.lib.optionalAttrs controllerSwitch { graphicsSwitch = true; } // pkgs.lib.optionalAttrs verify { verifyGraphicsMode = verifyMode; };
+    imports = [ ./module.nix ] ++ pkgs.lib.optional verify ./verify-supergfx.nix ++ pkgs.lib.optional trial ./mux-console.nix;
+    services.tuf-control = { enable = true; mode = if console then "recovery" else if controllerSwitch then "managed" else "observe"; users = [ "operator" ]; inherit package; } // pkgs.lib.optionalAttrs controllerSwitch { graphicsSwitch = true; } // pkgs.lib.optionalAttrs trial { muxConsoleMode = muxConsole; } // pkgs.lib.optionalAttrs verify { verifyGraphicsMode = verifyMode; };
     users.users.operator.isNormalUser = true;
     services.dbus.packages = pkgs.lib.optional (!verify && !controllerSwitch) backend;
     environment.systemPackages = [ pkgs.util-linux ] ++ pkgs.lib.optional (!verify) backend;
@@ -106,7 +107,7 @@ in pkgs.testers.runNixOSTest {
       unitConfig.StartLimitIntervalSec = 0;
       environment.PATH = pkgs.lib.mkIf controllerSwitch (pkgs.lib.mkForce "${fake}/bin");
       serviceConfig = if controllerSwitch then {
-        BindPaths = [ "/run/gfx/sys:/sys" "/run/gfx/config:/etc/supergfxd.conf" "/run/gfx/modprobe:/etc/modprobe.d" ];
+        BindPaths = [ "/run/gfx/sys:/sys" "/run/gfx/modprobe:/etc/modprobe.d" ] ++ pkgs.lib.optional (!trial) "/run/gfx/config:/etc/supergfxd.conf";
       } else if verify then {
         BindReadOnlyPaths = map (dir: "/run/gfx/sys/${dir}:/sys/${dir}") [ "bus" "class" "devices" ];
       } else {
@@ -169,7 +170,7 @@ in pkgs.testers.runNixOSTest {
   '' + (if verify then import ./test-supergfx-verify.nix { inherit verifyMode; } else if console then import ./test-supergfx-return.nix {
     fixture = pkgs.callPackage ./supergfxctl/enable-fixture.nix {};
     flags = pkgs.callPackage ./supergfxctl/enable-fixture.nix { splitScan = true; };
-  } else if controllerSwitch then import ./test-supergfx-switch.nix else ''
+  } else if trial then import ./test-mux-console.nix { inherit muxConsole; } else if controllerSwitch then import ./test-supergfx-switch.nix else ''
     machine.wait_for_unit('tuf-controld.service')
     status="su -s /bin/sh operator -c 'tufctl gpu status --json'"
     def start(mode):

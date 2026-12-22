@@ -35,6 +35,8 @@
       test-supergfx-verify-hybrid = import ./nix/test-supergfx.nix { inherit pkgs; package = app; verifyMode = "Hybrid"; };
       test-supergfx-return = import ./nix/test-supergfx.nix { inherit pkgs backend; package = app; console = true; };
       test-supergfx = import ./nix/test-supergfx.nix { inherit pkgs backend; package = app; };
+      test-mux-dedicated = import ./nix/test-supergfx.nix { inherit pkgs backend; package = app; controllerSwitch = true; muxConsole = "AsusMuxDgpu"; };
+      test-mux-hybrid = import ./nix/test-supergfx.nix { inherit pkgs backend; package = app; controllerSwitch = true; muxConsole = "Hybrid"; };
       test-supergfx-switch = import ./nix/test-supergfx.nix { inherit pkgs backend; package = app; controllerSwitch = true; };
       tuf-session = app;
       default = app; tuf-control = app; tufctl = app; tuf-controld = app;

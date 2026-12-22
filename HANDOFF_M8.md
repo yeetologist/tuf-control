@@ -58,3 +58,10 @@ never weakens ordinary `enable-dgpu`. No live request or reboot occurred.
 the packaged root-only CLI and pinned controller after each simulated MUX
 reboot, not a test driver moving the journal. Review PCI and dGPU records
 before any new staging request. No automatic clearance or live transition.
+
+Round 0 [offline checkpoint](docs/evidence/m8-rounds.md#round-0--offline-admission-checkpoint):
+`0dc2a22`, `7a563a1` and standalone Managed consoles verified against
+`3cd2a99`. Four images built, not installed or protected by temporary GC
+roots. Private admission still outstanding; non-interactive sudo unavailable.
+No merge, host configuration change or hardware operation. Resume on this
+branch and commit the sanitized result of every supervised round.

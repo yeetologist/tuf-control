@@ -42,3 +42,35 @@ snd_hda_intel, playback 3 and playback/capture 0 respectively. Registration
 is not playback. No hardware or host changes. No new boot entry or consent.
 Next: prepare and rehearse fallback and Managed MUX reconciliation offline;
 refresh the baseline and check private recovery state before live admission.
+
+## Round 0 — offline admission checkpoint
+
+This is **not** a boot receipt. The simulated integration with central-control
+`3cd2a99` passed source, format, strict Clippy, 295 workspace tests, 44
+overlapping guest tests, release, flake and package checks. Ten distinct VM
+suites passed: controller, graphics, supergfx-switch, supergfx-return, pair,
+recovery, guarded-pci, audio-isolation and both source-mode MUX consoles.
+The combined daemon and recovery executable were checked in four offline
+images: Managed Dedicated, Managed Hybrid, normal isolated recovery and
+AMD-only isolated trial. All match the running kernel and six masks; the
+AMD candidate has its own initrd and NVIDIA driver exclusion. The normal
+recovery and Managed candidates match the generation 66 initrd and modules.
+
+`nix/mux-console.nix` is opt-in, separate from normal deployment. Both
+Managed images require their own kernel flag, boot to a text console, mask
+competing writers and leave the pinned backend stopped until explicit
+start. The daemon has protected kernel tunables. The staging unit sees a
+source-specific immutable configuration over `/etc/supergfxd.conf` only
+inside its namespace, and read-only sysfs except for the WMI MUX attribute.
+The VMs checked mount permissions, refusal of the opposite firmware state,
+unchanged unrelated host configuration and one synthetic switch each.
+Review both directions using [the post-boot procedure](graphics.md#reviewed-mux-return).
+
+Desktop readback still matched round 0 (AC, 80%, Dedicated, both displays,
+NVIDIA audio suspended). No live actions. Non-interactive sudo was unavailable;
+private journals, boot entries, backup and rollback are **not** verified for
+this attempt. No trial entry, helper or permit installed. Do not reboot for
+this session yet. Next: authorized private preflight, independent fallback
+review and fresh backup before staging any temporary boot changes. A failed
+flag clear is not covered by the VM success case. Stay on AMD, stop and
+review rather than retry, rescan globally or force Dedicated.
