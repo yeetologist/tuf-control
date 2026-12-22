@@ -27,14 +27,14 @@ let
     timeout 3 xclip -o -sel clipboard | jq -e '.decision.reason=="paused" and .snapshot==null and .applied==false'
     xdotool key Escape
     wait "$app"
-    tuf-control --bench-compare ${ordered} &
+    tuf-control --bench-compare ${ordered} --policies /tmp/base.json /tmp/next.json &
     comparison=$!
     window=$(timeout 12 xdotool search --sync --onlyvisible --name 'Offline benchmark comparison')
     xdotool windowfocus "$window"
     sleep .5
     xdotool key ctrl+c
     sleep .4
-    timeout 3 xclip -o -sel clipboard | jq -e --slurpfile expected <(tufctl bench compare ${ordered} --json) '. == $expected[0].lines'
+    timeout 3 xclip -o -sel clipboard | jq -e --slurpfile expected <(tufctl bench compare ${ordered} --policies /tmp/base.json /tmp/next.json --json) '. == $expected[0].lines'
     xdotool key Escape
     wait "$comparison"
     tuf-control --automation-replay ${replay} &
@@ -111,6 +111,22 @@ in pkgs.testers.runNixOSTest {
     assert report['version']==1 and 'restoration unknown' in report['lines'][-1]
     for key in ['elapsed_ms','package_mj','peak_mc','start_mc','repetitions']:
         assert ordered[key]==report[key],key
+    assert not report['policy_files_checked'] and not ordered['policy_files_checked']
+    for side,path in [('baseline','/tmp/base.json'),('candidate','/tmp/next.json')]:
+        cfg=ordered[side]
+        base=dict(platform=dict(mode='set',value='balanced'),cooling=dict(mode='factory'),cpu=dict(mode='stock'),gpu=dict(mode='preserve'),display_hz=dict(mode='preserve'))
+        work=dict(name='Build',base=base,variants=dict(ac=dict(cpu=dict(mode='preset',value='build'))))
+        store=dict(version=2,revision=cfg['revision'],workloads={cfg['workload']:work},presets=dict(cpu=dict(build=cfg['cpu'])),source_defaults={})
+        machine.succeed('echo '+shlex.quote(json.dumps(store))+' >'+path)
+    policies=' --policies /tmp/base.json /tmp/next.json'
+    for path in ['${benchmark}','${ordered}']:
+        checked=json.loads(machine.succeed(user('tufctl bench compare '+path+policies+' --json')))
+        assert checked['policy_files_checked'] and checked['elapsed_ms']==report['elapsed_ms']
+    mismatch=json.loads(machine.succeed('cat ${ordered}'))
+    mismatch['candidate']['cpu']['sustained_power_w']=29
+    sample(json.dumps(mismatch))
+    machine.fail(user('tufctl bench compare /tmp/scenario.json'+policies))
+    machine.fail(user('tuf-control --bench-compare /tmp/scenario.json'+policies))
     for field,value in [('restoration','pending'),('outcome','interrupted'),('repetitions',4)]:
         bad=json.loads(machine.succeed('cat ${ordered}'))
         bad[field]=value

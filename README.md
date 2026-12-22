@@ -165,6 +165,8 @@ The [synthetic example](docs/examples/benchmark.json) trades lower median time f
 
 For a session with warm-ups, try `tufctl bench compare docs/examples/benchmark-session.json --json` or open the same file with `tuf-control --bench-compare`. [Ordered reports](docs/evidence/benchmarks.md#ordered-session-reports) require a complete alternating sequence and reported restoration. The clients check the file, not the laptop. Grouped reports remain readable but cannot establish run order or restoration.
 
+If you saved the standalone v2 policy stores for both runs, append `--policies BASELINE.json CANDIDATE.json` to either comparison command. This [cross-checks the workload IDs, revisions, CPU settings and platform](docs/evidence/benchmarks.md#saved-policy-cross-check) and rejects differences in the two policies’ cooling, GPU or display targets. Without both files, the report is labelled unchecked. A match does not prove the settings were applied or restored.
+
 An [active or interrupted privileged legacy benchmark](docs/evidence/benchmarks.md#interrupted-legacy-benchmark) blocks Managed tuning and command previews even after the process exits. Check `tufctl explain` in Managed. In legacy mode, `tufctl status --json` reports `benchmark_blocker`; automatic profile restore, manual apply and `recover restore` are blocked too. Safe mode does not clear benchmark state. Preserve the recovery marker. Do not delete it or assume a reboot restored the previous settings.
 
 ### Manual platform and cooling (experimental)

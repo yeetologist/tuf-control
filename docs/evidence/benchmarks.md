@@ -12,6 +12,14 @@ Starts across **all** runs must span at most 3 °C. A failed, cancelled, interru
 
 The offline comparison does not collect results or retire the legacy backend. Supervised alternating runs with warm-up, failure handling and verified restoration remain open. The [single baseline](#supervised-cpu-baseline) is separate.
 
+## Saved policy cross-check
+
+[Q171 and Q175](../architecture/decisions.md#q171--controlled-ab-comparisons) require controlled differences and reproducible configuration evidence. Neither a workload name nor a revision alone identifies the settings. At `ad31ea2`, changing the ordered example's candidate from 25 to 29 W still produced a comparison labelled Compile revision 6. The file was internally valid, but no check against the original 25 W AC preset was possible. This was an offline fixture, not an observed power change.
+
+For either report format, `--policies BASELINE.json CANDIDATE.json` supplies two standalone policy stores in that order (not workload exports or controller status envelopes). `protocol::benchmark::load` uses the same bounded, unique-key reader for all three inputs. `Comparison::check_policies` validates each store, checks its revision and workload ID and resolves the reported supply variant with `PolicyStore::resolve_workload` in manual mode. It requires explicit matching CPU settings and platform, including resolved EPP. Warnings, including clamped CO or a Dynamic Boost trial, reject the check. The two policies must also agree on GPU, display and cooling targets. Custom curves compare by contents, not preset name.
+
+`policy_files_checked: true` means the supplied files passed those checks. The policy files are not authenticated and the report's free-form cooling, GPU and display labels are not device readings. Matching Preserve or Unmanaged policies do not prove the hardware state matched. Neither the historical policy nor the comparison grants permission to run, tune or restore anything. Without the option, comparison remains available with an explicit unchecked label. The offline automation guest compares grouped and ordered examples against synthetic AC presets and checks that both packaged clients reject the mismatched 29 W report. It also compares GPUI clipboard lines with CLI output.
+
 ## CPU sensor snapshot
 
 `Request::BenchmarkSensors` is central-only, explicit and argument-free. It is not a status poll, automatic action, benchmark start or general sysfs reader. `Controller::benchmark_sensors` requires the Managed FA507UI CPU deployment, controller and process locks and a consistent cooling context, including the legacy benchmark marker guard. It compares all 16 frequency policy observations, boost, platform, paired curves and power source around the sensor reads. `sampled_at_ms` is a local boot-clock timestamp before reading the sensors. The checks do not exclude transient changes between reads.

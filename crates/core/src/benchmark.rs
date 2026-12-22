@@ -6,7 +6,10 @@ pub mod window;
 
 use crate::{
     graphics::Mode,
-    policy::{CpuSettings, Epp, PlatformProfile, PowerSource},
+    policy::{
+        CpuSettings, Epp, PlatformProfile, PolicyStore, PowerSource, Resolved, ResolvedCooling,
+        ResolvedWorkload,
+    },
     valid_id,
 };
 use serde::{Deserialize, Serialize};
@@ -225,6 +228,54 @@ impl Series {
     }
 }
 
+impl Configuration {
+    fn resolve(&self, store: &PolicyStore) -> Result<ResolvedWorkload, &'static str> {
+        if !store.valid() || self.revision != store.revision {
+            return Err("invalid policy or mismatched revision");
+        }
+        let workload = store
+            .workloads
+            .get(&self.workload)
+            .ok_or("missing reported workload")?;
+        let work = store
+            .resolve_workload(&self.workload, workload, self.conditions.source, false)
+            .map_err(|_| "cannot resolve workload for reported supply")?;
+        if work.cpu != Resolved::Set(self.cpu)
+            || work.platform != Resolved::Set(self.conditions.platform)
+            || !work.warnings.is_empty()
+            || work.dynamic_boost_trial
+        {
+            return Err(
+                "CPU settings or platform mismatch, clamped settings or Dynamic Boost trial",
+            );
+        }
+        Ok(work)
+    }
+}
+
+impl Comparison<'_> {
+    #[doc=include_str!("../docs/benchmark.md")]
+    pub fn check_policies(
+        &self,
+        baseline: &PolicyStore,
+        candidate: &PolicyStore,
+    ) -> Result<(), &'static str> {
+        let a = self.baseline.resolve(baseline)?;
+        let b = self.candidate.resolve(candidate)?;
+        let cooling_matches = match (&a.cooling, &b.cooling) {
+            (
+                ResolvedCooling::Custom { curves: left, .. },
+                ResolvedCooling::Custom { curves: right, .. },
+            ) => left == right,
+            _ => a.cooling == b.cooling,
+        };
+        if !cooling_matches || a.gpu != b.gpu || a.display_hz != b.display_hz {
+            return Err("cooling, GPU or display policy differs between workloads");
+        }
+        Ok(())
+    }
+}
+
 impl Experiment {
     #[doc=include_str!("../docs/benchmark.md")]
     pub fn compare(&self) -> Result<Comparison<'_>, &'static str> {
@@ -290,6 +341,41 @@ mod tests {
     fn ordered_result(input: serde_json::Value) -> Result<Experiment, &'static str> {
         let session: Session = serde_json::from_value(input).unwrap();
         session.try_into()
+    }
+
+    #[test]
+    fn reports_match_resolved_source_settings_not_just_revision_labels() {
+        use crate::policy::{CpuPolicy, GpuPolicy, Layer};
+        let e = experiment();
+        let result = e.compare().unwrap();
+        let mut store = PolicyStore {
+            revision: 1,
+            ..PolicyStore::default()
+        };
+        assert!(result.check_policies(&store, &store).is_err());
+        let mut settings = CpuSettings {
+            epp: Epp::Platform,
+            ..CpuSettings::default()
+        };
+        store.presets.cpu.insert("build".into(), settings);
+        store.workloads.get_mut("compile").unwrap().variants.insert(
+            PowerSource::Ac,
+            Layer {
+                cpu: CpuPolicy::Preset("build".into()),
+                ..Layer::default()
+            },
+        );
+        assert!(result.check_policies(&store, &store).is_ok());
+        let mut other = store.clone();
+        other.revision += 1;
+        assert!(result.check_policies(&other, &store).is_err());
+        other = store.clone();
+        other.workloads.get_mut("compile").unwrap().base.gpu = GpuPolicy::Stock;
+        assert!(result.check_policies(&store, &other).is_err());
+        settings.curve_optimizer_steps = -5;
+        other = store.clone();
+        other.presets.cpu.insert("build".into(), settings);
+        assert!(result.check_policies(&store, &other).is_err());
     }
 
     #[test]

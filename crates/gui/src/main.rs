@@ -463,11 +463,14 @@ fn main() {
             return automation::open(&args.collect::<Vec<_>>());
         }
         Some(flag) if flag == "--bench-compare" => {
-            let report = args
-                .next()
-                .filter(|_| args.next().is_none())
-                .ok_or("expected --bench-compare FILE")
-                .and_then(|path| tuf_protocol::benchmark::load(path.as_ref()));
+            let args = args.collect::<Vec<_>>();
+            let report = match args.as_slice() {
+                [path] => tuf_protocol::benchmark::load(path.as_ref(), None),
+                [path, flag, a, b] if flag == "--policies" => {
+                    tuf_protocol::benchmark::load(path.as_ref(), Some((a.as_ref(), b.as_ref())))
+                }
+                _ => Err("expected --bench-compare FILE [--policies BASELINE CANDIDATE]"),
+            };
             match report {
                 Ok(report) => comparison::show(
                     "BENCHMARKS   /   OFFLINE COMPARISON",
@@ -513,7 +516,7 @@ fn main() {
         }
         Some(_) => {
             eprintln!(
-                "Usage: tuf-control [--bench-compare FILE | --automation-simulate FILE [--policy STORE] | --automation-replay FILE [--policy STORE] | --vf-draft FILE | --gpu-compare BEFORE AFTER]"
+                "Usage: tuf-control [--bench-compare FILE [--policies BASELINE CANDIDATE] | --automation-simulate FILE [--policy STORE] | --automation-replay FILE [--policy STORE] | --vf-draft FILE | --gpu-compare BEFORE AFTER]"
             );
             std::process::exit(2);
         }

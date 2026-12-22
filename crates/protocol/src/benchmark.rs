@@ -22,8 +22,14 @@ fn metric(name: &str, units: &str, m: &Metric) -> String {
     )
 }
 
+fn policy(path: &Path) -> Result<tuf_core::policy::PolicyStore, &'static str> {
+    let data =
+        crate::snapshot::load(path).ok_or("expected a local policy file with unique keys")?;
+    serde_json::from_value(data).map_err(|_| "expected a standalone v2 policy store")
+}
+
 #[doc=include_str!("../../core/docs/benchmark.md")]
-pub fn load(path: &Path) -> Result<Report, &'static str> {
+pub fn load(path: &Path, policies: Option<(&Path, &Path)>) -> Result<Report, &'static str> {
     let input = crate::snapshot::load(path)
         .ok_or("expected a local experiment JSON file with unique keys")?;
     let ordered = input["version"] == 2;
@@ -35,6 +41,9 @@ pub fn load(path: &Path) -> Result<Report, &'static str> {
         serde_json::from_value(input).map_err(|_| "invalid fixed-work experiment format")?
     };
     let result = experiment.compare()?;
+    if let Some((left, right)) = policies {
+        result.check_policies(&policy(left)?, &policy(right)?)?;
+    }
     let mut data = json!(result);
     let a = &data["baseline"];
     let b = &data["candidate"];
@@ -86,6 +95,12 @@ pub fn load(path: &Path) -> Result<Report, &'static str> {
     lines.push(
         "Reported results only · no stability, voltage or whole-system energy claim".to_owned(),
     );
+    data["policy_files_checked"] = json!(policies.is_some());
+    lines.push(if policies.is_some() {
+        "Policy files match reported revisions, CPU and platform · Other policy targets agree · Not hardware readback"
+    } else {
+        "Workload labels and settings not checked against policy files"
+    }.to_owned());
     data["changed_cpu_settings"] = json!(changed);
     data["offline"] = json!(true);
     if ordered {
