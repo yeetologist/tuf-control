@@ -1,3 +1,4 @@
+mod gpu;
 mod history;
 use super::{Controller, Paths, Record};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};

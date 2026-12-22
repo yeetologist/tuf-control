@@ -59,6 +59,7 @@ Legacy only: automation enable|disable|map BATTERY USB_C AC
 undervolt lock|allow-experimental|restore-experimental|reset
 bench history | bench sensors | bench window (Managed CPU observations only) | bench compare FILE [--policies BASELINE CANDIDATE] (offline fixed-work comparison only)
 bench candidate ID REVISION --probe (active SMU readback only; no settings or load)
+bench gpu [--confirm-stress] (preview or 5 s native Vulkan GPU benchmark at current settings)
 bench baseline --confirm-stress (Managed, 32 single-thread CPU batches at current settings, no sudo)
 recover safe|restore | benchmark [tuf-bench args]";
 fn main() -> ExitCode {
@@ -150,6 +151,16 @@ fn offline_automation(kind: &str, rest: &[&str], interactive: bool) -> Result<()
 fn bench(args: &[&str], interactive: bool) -> Result<()> {
     use tuf_protocol::benchmark;
     let data = match args {
+        ["gpu"] => return show(&tuf_render::native::preview()?),
+        ["gpu", "--confirm-stress"] => {
+            let value = tuf_render::native::run(&std::sync::atomic::AtomicBool::new(false))?;
+            return if interactive {
+                output(&tuf_render::native::summary(&value))
+            } else {
+                show(&value)
+            };
+        }
+        ["gpu", ..] => return Err(Error::other("expected bench gpu [--confirm-stress]")),
         ["history"] => call(Request::BenchmarkHistory {})?,
         ["sensors"] => call(Request::BenchmarkSensors {})?,
         ["window"] => call(Request::BenchmarkWindow {})?,

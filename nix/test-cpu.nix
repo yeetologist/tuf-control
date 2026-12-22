@@ -1,5 +1,6 @@
 { pkgs, package }:
 let
+  gpu = import ./test-gpu-baseline.nix { inherit pkgs; };
   interrupt = pkgs.writeText "interrupt-baseline.py" ''
     import json, os, signal, socket, subprocess, sys
     if len(sys.argv) == 1:
@@ -74,6 +75,8 @@ in pkgs.testers.runNixOSTest {
         mkdir -m 700 /var/lib/tuf-bench
         echo interrupted >/var/lib/tuf-bench/active.json
         mkdir -p /run/cpu/sys
+        echo idle >/run/cpu/gpu-state
+        chown operator /run/cpu/gpu-state
         echo 'model name: AMD Ryzen 9 8945H' >/run/cpu/cpuinfo
         cd /run/cpu/sys
         hw=devices/platform/asus-nb-wmi/hwmon/hwmon5
@@ -158,9 +161,11 @@ in pkgs.testers.runNixOSTest {
         echo '65 70 80 93' >limits
       '';
     };
+    systemd.services.gpu-sensor = gpu.service;
     systemd.services.tuf-controld = {
-      after = [ "fixture.service" ];
-      requires = [ "fixture.service" ];
+      after = [ "fixture.service" "gpu-sensor.service" ];
+      requires = [ "fixture.service" "gpu-sensor.service" ];
+      environment.TUF_NVML = "1";
       environment.TUF_RYZENADJ = lib.mkForce "${ryzen}";
       serviceConfig = {
         BindReadOnlyPaths = [ "/run/cpu/cpuinfo:/proc/cpuinfo" ];
@@ -201,6 +206,7 @@ in pkgs.testers.runNixOSTest {
     machine.wait_until_succeeds(op('cpu workload balanced'),timeout=15)
     assert decision() == "disabled"
     assert len(cpu("status")["frequency"]["policies"]) == 16
+  '' + gpu.script + ''
     def sensors():
         return json.loads(machine.succeed(op('bench sensors')))
     sample = sensors()

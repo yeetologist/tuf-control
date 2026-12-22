@@ -210,6 +210,15 @@ pub(in crate::controller) fn check_native_writers() -> Result<()> {
     check_writers(&connect()?, false, None)
 }
 
+pub(in crate::controller) fn check_gpu_writers() -> Result<()> {
+    let c = connect()?;
+    check_writers(&c, true, None)?;
+    if owner(&c)?.is_some() {
+        return Err(Error::other("competing Dynamic Boost service"));
+    }
+    Ok(())
+}
+
 fn check_writers(c: &Connection, graphics_trial: bool, expected: Option<&str>) -> Result<()> {
     if Path::new("/run/tuf-control.sock").try_exists()? {
         return Err(Error::other("legacy controller socket still present"));
@@ -276,7 +285,7 @@ pub(super) fn isolated(paths: &Paths, c: &Connection, trial: Option<&str>) -> Re
     Ok(key)
 }
 
-fn check_telemetry(v: &serde_json::Value) -> Result<()> {
+pub(in crate::controller) fn check_telemetry(v: &serde_json::Value) -> Result<()> {
     if v.get("driver_limit_mw").is_none() {
         return Err(Error::other("missing NVIDIA driver limit field"));
     }

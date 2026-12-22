@@ -33,6 +33,9 @@ impl State {
         state.check_restore(data);
         state
     }
+    pub(super) fn ac_confirmed(&self) -> bool {
+        self.session.confirmed(PowerSource::Ac)
+    }
     pub(super) fn command_active(&mut self) -> Result<bool> {
         self.reap()?;
         Ok(self.command.is_some())

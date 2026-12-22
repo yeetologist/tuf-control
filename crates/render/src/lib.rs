@@ -1,3 +1,4 @@
+pub mod native;
 mod stats;
 use rustix::{
     fs::{OFlags, fcntl_getfl, fcntl_setfl},

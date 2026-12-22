@@ -215,6 +215,14 @@ impl Paths {
         v["version"] = json!(env!("CARGO_PKG_VERSION"));
         v["accessories"] = self.accessory_status(mode == "managed");
         v["graphics_available"] = json!(true);
+        v["native_gpu_benchmark"] = json!(
+            mode == "managed"
+                && self.cooling
+                && self.ryzen.is_some()
+                && self.nvml.is_some()
+                && self.powerd.is_none()
+                && v["supported"] == true
+        );
         v["display_session"] = json!(self.display);
         v["cpu"] = self.cpu_status(mode == "managed");
         v["cooling"] = self.thermal_status(mode == "managed");

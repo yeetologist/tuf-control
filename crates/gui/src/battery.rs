@@ -313,6 +313,9 @@ impl Panel {
             .when(data["graphics_available"] == true, |v| {
                 v.child(self.graphics_card(cx))
             })
+            .when(data["native_gpu_benchmark"] == true, |v| {
+                v.child(self.native_card(snapshot, cx))
+            })
             .when(data["powerd"]["enabled"] == true, |v| {
                 v.child(self.powerd_card(snapshot, cx))
             })

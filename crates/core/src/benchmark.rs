@@ -1,6 +1,7 @@
 mod display;
 pub use display::DisplayContext;
 pub mod energy;
+pub mod gpu;
 mod session;
 pub mod window;
 

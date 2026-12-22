@@ -2,6 +2,12 @@
 
 Start with `git status`, [AGENTS.md](AGENTS.md), [control map](CONTROL_MAP.md) and [roadmap](docs/architecture/roadmap.md). See the [decision register](docs/architecture/decisions.md) for accepted Q1–282 and [glossary](GLOSSARY.md) for terminology. The register preserves design context; proposed interfaces and example measurements are not implementation claims.
 
+## M10 — Native GPU baseline
+
+[Filaments v1](docs/evidence/benchmarks.md#native-gpu-baseline) adds `tufctl bench gpu` (no-load preview), `--confirm-stress` and the matching Managed GPUI action. Five seconds of synchronized 720p Vulkan rendering at existing settings, with independent telemetry and no powerd service or tuning. Separate from `gpu render`; retain the existing Dynamic Boost reference until physical validation. Generation 68 was unchanged during development and lacks the new worker and daemon request. No parallel review branch was merged.
+
+Source, format, strict workspace and guest Clippy passed. 312 workspace and 45 guest-PCI tests passed; release build, Nix flake check and all three application package targets passed. The packaged Mesa CPU-only Vulkan test rendered the full timed sequence. `test-cpu` passed (172.81 s) including simulated GPU refusal, disconnect, abort and completion (6.11 s). A VM peer is not physical GPU output. Next: separately authorize a matched Managed deployment and one supervised five-second Dedicated RTX 4070 Laptop baseline on conventional AC. Check independent settings before/after and the load samples. No physical benchmark, live tuning, deployment change or stability claim here.
+
 ## Daily deployment — check this before older generation references
 
 [Managed generation 67](docs/evidence/controller.md#daily-managed-activation--2026-12-22) activated and set as default on 2026-12-22. The pinned application is `d98a554`, not the newer review lanes. The desktop GUI and user session agent were launched unprivileged. No reboot: generation 66 was still booted, with the existing six runtime masks. Retain the verified generation 66 fallback. Recheck all three system links, actual masks, services and source before attributing new behavior. Host files preserved unrelated edits; no push of the user's separate configuration repository. Private checks and backup references are in ignored `target/daily-driver/`. TUF-only host reverse patch checked without applying it. Source, formatting, strict Clippy, 307 workspace tests, 45 guest-PCI tests, release build, flake and package checks passed. VM matrix not rerun for this deployment record.

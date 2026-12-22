@@ -9,7 +9,7 @@ use std::{
     thread,
     time::Duration,
 };
-pub(super) use system::check_native_writers;
+pub(super) use system::{check_gpu_writers, check_native_writers, check_telemetry};
 use tuf_core::{
     policy::PowerSource,
     powerd::{self, Preview, Reading, SECONDS},

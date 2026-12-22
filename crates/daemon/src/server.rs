@@ -26,7 +26,10 @@ fn receive(socket: &mut UnixStream) -> Result<Request> {
         let count = socket.read(&mut buffer)?;
         if count == 0 {
             let request = decode(&bytes[..])?;
-            if matches!(request, Request::BenchmarkBaseline {}) {
+            if matches!(
+                request,
+                Request::BenchmarkBaseline {} | Request::BenchmarkGpu {}
+            ) {
                 return Err(Error::other("baseline requires an open stream"));
             }
             return Ok(request);
@@ -38,7 +41,10 @@ fn receive(socket: &mut UnixStream) -> Result<Request> {
         if bytes.last() == Some(&0) {
             bytes.pop();
             let request = decode(&bytes[..])?;
-            if !matches!(request, Request::BenchmarkBaseline {}) {
+            if !matches!(
+                request,
+                Request::BenchmarkBaseline {} | Request::BenchmarkGpu {}
+            ) {
                 return Err(Error::other("unexpected duplex request"));
             }
             return Ok(request);
@@ -48,6 +54,7 @@ fn receive(socket: &mut UnixStream) -> Result<Request> {
 fn serve(mut socket: UnixStream, controller: &Controller) -> Result<()> {
     let reply = match receive(&mut socket).and_then(|req| match req {
         Request::BenchmarkBaseline {} => controller.benchmark_baseline(&socket),
+        Request::BenchmarkGpu {} => controller.benchmark_gpu(&socket),
         Request::BenchmarkWindow {} => controller.benchmark_window(&socket),
         Request::BenchmarkCandidate { workload, revision } => {
             controller.benchmark_candidate(&socket, &workload, revision)

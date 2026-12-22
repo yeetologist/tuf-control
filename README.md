@@ -142,6 +142,14 @@ tuf-control --automation-replay docs/examples/automation-replay.json
 
 Unlike a single simulation, [replay](docs/evidence/automation.md#offline-event-replay) follows one preview session across power changes, system wake (`"wake": true`), override deadlines, command exit or failure and safety blocks. Append `--policy STORE.json` for a local v2 store. Ctrl+C copies the GUI timeline as JSON lines in an array. No program runs and no controller, compositor or hardware is contacted by the resolver.
 
+### Native GPU benchmark (Managed, no tuning)
+
+Open **GPU benchmark… → Confirm GPU stress** or use `tufctl bench gpu` for a no-load preview. Only when ready to supervise a real GPU load, run `tufctl bench gpu --confirm-stress --json`. Save work, connect the barrel adapter, clear the vents and stay present. Use **Cancel GPU benchmark** or Ctrl-C to stop. Never use sudo.
+
+[Filaments v1](docs/evidence/benchmarks.md#native-gpu-baseline) runs an original Vulkan fragment shader offscreen at 1280×720 for five seconds. No X11 window, FurMark, Dynamic Boost service, profile change or MUX transition. Compare **this workload** across matched conditions, not its FPS against games or FurMark. The report includes average FPS, median and p99 frame times, sampled GPU peak temperature and draw, and whether high utilization was observed. One pass is not a stability certification.
+
+Install the matching GUI, CLI, worker and daemon together. Requires Managed `managedCpu`, `nativeCooling` and `nvmlProbe` without `dynamicBoostTrial`, confirmed Dedicated routing to the active FA507UI RTX 4070 Laptop, stock 55 W enforcement, both fans spinning, thermal headroom and no competing transaction. Older deployments do not support this request. The existing `gpu render` is a **different** trial that temporarily starts Dynamic Boost.
+
 ### CPU benchmark sensors (Managed, on demand)
 
 With `managedCpu` enabled, use `tufctl bench sensors --json` or **CPU → Check benchmark sensors** for a [single observation](docs/evidence/benchmarks.md#cpu-sensor-snapshot). Reports supply, profile, boost, Tctl, fan speeds and whether the controller can read the CPU package energy meter. No CPU benchmark, SMU command or settings change. A readable meter does not establish accuracy or readiness to run.

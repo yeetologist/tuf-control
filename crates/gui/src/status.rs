@@ -162,6 +162,9 @@ impl Controller {
         ) {
             return matches!(self, Self::Central(s) if s.fresh() && s.data["mode"] == "managed" && s.data["supported"] == true && s.data["cpu"]["backend_enabled"] == true);
         }
+        if matches!(request, Request::BenchmarkGpu {}) {
+            return matches!(self,Self::Central(s) if s.fresh() && s.data["native_gpu_benchmark"]==true && s.data["mode"]=="managed");
+        }
         if let Request::BenchmarkCandidate { workload, revision } = request {
             return matches!(self, Self::Central(s) if s.permits_cpu(&Request::CpuProbe) && *revision > 0 &&
                 tuf_protocol::cpu_preview(&s.data["cpu"], workload).is_ok_and(|p| p.revision == *revision && p.settings.curve_optimizer_steps == 0));
@@ -460,6 +463,7 @@ impl Panel {
             Err(error) => {
                 self.display_preview = None;
                 self.render.preview = None;
+                self.render.confirm = None;
                 self.graphics = None;
                 self.powerd_preview = None;
                 self.application_sample = None;
@@ -503,6 +507,7 @@ impl Panel {
         if !matches!((&self.controller,&update.controller),(Controller::Central(a),Controller::Central(b)) if a.data["mode"]==b.data["mode"] && b.data["graphics_available"]==true)
         {
             self.render.preview = None;
+            self.render.confirm = None;
             self.graphics = None;
             self.powerd_preview = None;
         }

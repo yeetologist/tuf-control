@@ -1,3 +1,5 @@
+mod gpu;
+pub use gpu::GpuLease;
 mod baseline;
 pub use baseline::run;
 use serde_json::{Value, json};

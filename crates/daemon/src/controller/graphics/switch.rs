@@ -124,6 +124,16 @@ fn pinned(c: &Connection, owner: &str, units: &Services, expected: &Path) -> boo
 }
 
 impl Controller {
+    pub(in crate::controller) fn gpu_clear(&self) -> Result<()> {
+        self.switch_clear()?;
+        if !absent(Path::new(JOURNAL))
+            || !absent(Path::new(RUN).join("permit").as_path())
+            || !absent(Path::new(RUN).join("attempted").as_path())
+        {
+            return Err(Error::other("unresolved MUX request"));
+        }
+        Ok(())
+    }
     fn switch_clear(&self) -> Result<()> {
         for path in [
             "/var/lib/tuf-recover-dgpu/unresolved",
