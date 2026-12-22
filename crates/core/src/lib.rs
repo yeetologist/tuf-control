@@ -8,6 +8,7 @@ pub mod display;
 pub mod graphics;
 pub mod policy;
 pub mod powerd;
+pub mod recovery;
 pub mod render;
 pub mod vf;
 use serde::{Deserialize, Serialize};
