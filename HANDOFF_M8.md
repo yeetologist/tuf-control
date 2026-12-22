@@ -110,3 +110,8 @@ monitor connection), then 4 AMD trials, 5 persistence, 6 Hybrid restoration,
 SAFE comparison passed. Backend not started, Round 1 attempt preserved,
 no one-shot. Await operator panel confirmation and approval for pinned
 backend start and guarded journal review. Keep AC and monitor connected.
+
+**Round 3 [Hybrid review complete](docs/evidence/m8-rounds.md#round-3--hybrid-journal-reconciled).**
+Pinned backend active and idle, prior attempt archived via the controller.
+Await external cable disconnection on AC before arming AMD once. SAFE
+default, no one-shot yet. Keep hands-on PCI and firmware gates separate.

@@ -304,3 +304,31 @@ service start, archive, hardware request or boot change in this checkpoint.
 Await operator confirmation of laptop panel usability and permission to
 start the pinned Hybrid service. Verify owner, bindings, routes and idle
 mode before explicit controller review. Do not stage another MUX request.
+
+### Round 3 — Hybrid journal reconciled
+
+The operator confirmed the internal display and authorized starting the
+pinned backend and reviewing the original attempt. One service start, no
+restart. Root D-Bus owner matched the systemd PID, cgroup, pinned executable
+and read-only Hybrid configuration. Backend 5.2.7 reported Nvidia, configured
+and reported Hybrid, no pending target or action. Both firmware interfaces
+read 1/0. Two controller samples reported zero graphical sessions and no
+service jobs. Switching remained blocked until review. The 45 PCI rows,
+panel, external routes, framebuffer, PCM registrations and runtime states
+matched the pre-start readings; no power state change observed.
+
+The packaged privileged `gpu review-mux` for Hybrid matched the original
+Round 1 boot. Receipt: archived true, source AsusMuxDgpu, target Hybrid,
+hardware_write false. The archived 0600 record matched the original bytes;
+no unresolved name, current permit or attempt remained. The only controller
+status changes apart from sensors were switch eligibility and the sole
+available target, Dedicated. **No new switch was requested.** This verifies
+reconciliation, not the missing immediate staging receipt or reverse path.
+
+AMD candidate and SAFE fallback checks passed, including 34 candidate masks,
+backup, menu hashes and the separate initrd. The read-only preflight withheld
+AMD selection: NVIDIA DP-1 still connected, disabled. No one-shot. Await
+physical cable disconnection and operator confirmation that the laptop panel
+remains readable. Recheck external routes and AC before selecting AMD once.
+The ignored `live/round3.*/amd-next` selector has separate check and arm
+modes. No PCI, firmware or tuning operation authorized by journal review.
