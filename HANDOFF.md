@@ -2,6 +2,10 @@
 
 Start with `git status`, [AGENTS.md](AGENTS.md), [control map](CONTROL_MAP.md) and [roadmap](docs/architecture/roadmap.md). See the [decision register](docs/architecture/decisions.md) for accepted Q1–282 and [glossary](GLOSSARY.md) for terminology. The register preserves design context; proposed interfaces and example measurements are not implementation claims.
 
+## Generation 69 — live native GPU baseline
+
+[Physical results](docs/evidence/benchmarks.md#dedicated-rtx-4070-laptop-baseline--2026-12-22) supersede earlier deployment notes below. `a9b3334` is active and the default boot entry; 68 and the 66 recovery entry retained. Still booted on generation 66. Exact 68 baseline reproduced before the isolated build. Only the TUF input in the separate host lock changed, without committing the user’s configuration. Protected backup verified. Quick 816.20 FPS and Standard 825.72 FPS on Dedicated/AC at the factory 55 W limit, 94/94 settings unchanged. Standard power capped 174/176 samples; ≥90% busy 29/176. No extended stress or reboot authorized. The immediate cooldown probes had unavailable clock-event status; investigate if repeated, do not relax the strict check. Next: verify a clean boot when separately authorized; longer load or cancellation requires a new physical test approval. Logs in ignored `target/gpu-deploy/`.
+
 ## M10 — Sustained GPU testing
 
 [Quick, Standard and Stress](docs/evidence/benchmarks.md#sustained-gpu-tests) are now distinct presets in both clients. Preview `tufctl bench gpu standard` or `tufctl bench gpu stress 15`; no load without confirmation. Long sessions use bounded telemetry and retain resume invalidation while the writer is busy. Ordinary software power limiting is counted. Explicit NVIDIA thermal alerts remain stops because they can also indicate memory overheating without available VRAM temperature readback.
