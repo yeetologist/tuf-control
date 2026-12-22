@@ -120,3 +120,8 @@ default, no one-shot yet. Keep hands-on PCI and firmware gates separate.
 Monitor disconnected. Next login on tty2, AC connected. SAFE default.
 Round 4 is isolated AMD display in Hybrid, not Eco. No PCI or firmware
 operation authorized yet. Verify the actual environment before proceeding.
+
+**Current: [Round 4 AMD baseline verified](docs/evidence/m8-rounds.md#round-4--isolated-amd-baseline-before-any-pci-request).**
+Hybrid 1/0, AMD eDP-1, NVIDIA display unbound, audio suspended. SAFE default,
+no one-shot. Await operator panel confirmation and PCI-only approval. No
+trial started. Keep AC connected and monitor disconnected.

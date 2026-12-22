@@ -354,3 +354,32 @@ consumption, SAFE default, isolation, firmware, AMD panel, PCI pair, peers,
 HDA endpoints, clients and runtime link. Obtain separate approval before
 any PCI removal or firmware trial. On unexpected boot or black screen, do
 not repeat AMD; use SAFE for observation without changing BIOS.
+
+## Round 4 — isolated AMD baseline before any PCI request
+
+Boot history matches the preceding three rounds. Selected and booted the
+planned AMD trial image on tty2; no graphical login, one-shot consumed,
+SAFE default. Generation 66 profile unchanged. Backup, original loader
+hashes, four boot entries, kernels, initrds and GC roots verified. The
+reviewed Round 1 MUX record matches. No pending trial or permit observed.
+All 16 hardware writer and 18 audio units masked and inactive, no audio or
+controller sockets observed, NVIDIA display modules and alternatives absent.
+
+AC, FA507UI.313, threshold 100%. Both firmware views 1/0: **Hybrid, not
+Eco**. AMD owns fb0 and the only connected, enabled panel (now eDP-1);
+all eight exposed external DP connectors disconnected and disabled. The
+only changed PCI row of 45 versus Managed Hybrid was the intended unbound
+NVIDIA display with runtime policy `on` instead of `auto`, still active.
+NVIDIA HDA bound and suspended with runtime link 1; all PCM listings match
+Round 3. Three privileged `tuf-recover inspect` samples reported pair_observed
+for both branch and AMD console, playback 3/7/8/9 and no observed NVIDIA
+audio clients. `bindings_unconfirmed` is expected without the display driver.
+The known PCI INT A messages for 00:08.2 recurred, not the NVIDIA bridge.
+
+Private before-state and PCI/ALSA node comparison under the ignored
+`live/round4.*` directory. Inspection only; no trial directories, consent,
+PCI or firmware writes or boot changes. Await operator panel confirmation
+and separate authorization for the PCI-only leg. Revalidate via preview
+before issuing any one-use permit. Check both devices, power policies,
+endpoints, peers and panel after return. Stop on uncertainty; no automatic
+retry, firmware leg or global rescan.
