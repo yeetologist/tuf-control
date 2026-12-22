@@ -1854,3 +1854,83 @@ fn cpu_baseline_only_reports_aggregate_package_energy() -> Result<()> {
     }
     Ok(())
 }
+
+fn display_fixture(paths: &Paths) -> Result<PathBuf> {
+    let wmi = paths.sys.join("devices/platform/asus-nb-wmi");
+    let mirror = paths
+        .sys
+        .join("class/firmware-attributes/asus-armoury/attributes");
+    for key in ["gpu_mux_mode", "dgpu_disable"] {
+        fs::write(wmi.join(key), "0")?;
+        fs::create_dir_all(mirror.join(key))?;
+        fs::write(mirror.join(key).join("current_value"), "0")?;
+    }
+    let pci = paths.sys.join("bus/pci/devices");
+    for (address, vendor, id, driver, card) in [
+        ("0000:01:00.0", "10de", "2860", "nvidia", "card0"),
+        ("0000:66:00.0", "1002", "1900", "amdgpu", "card1"),
+    ] {
+        let p = pci.join(address);
+        fs::create_dir_all(p.join("power"))?;
+        fs::write(p.join("power/runtime_status"), "active")?;
+        fs::write(p.join("class"), "0x030000")?;
+        fs::write(p.join("vendor"), format!("0x{vendor}"))?;
+        fs::write(p.join("device"), format!("0x{id}"))?;
+        std::os::unix::fs::symlink(driver, p.join("driver"))?;
+        let drm = p.join("drm").join(card);
+        for port in ["eDP-1", "DP-1"] {
+            let output = drm.join(format!("{card}-{port}"));
+            fs::create_dir_all(&output)?;
+            let nv = driver == "nvidia";
+            fs::write(
+                output.join("status"),
+                if nv { "connected" } else { "disconnected" },
+            )?;
+            fs::write(
+                output.join("enabled"),
+                if nv { "enabled" } else { "disabled" },
+            )?;
+        }
+    }
+    Ok(pci.join("0000:01:00.0/drm/card0/card0-DP-1/enabled"))
+}
+
+#[test]
+fn cpu_baseline_rejects_a_display_change_before_certifying_conditions() -> Result<()> {
+    use std::io::Read;
+    use tuf_core::benchmark::BASELINE_BATCHES;
+    let f = Fixture::new("baseline-display")?;
+    let paths = window_fixture(&f)?;
+    let dp = display_fixture(&paths)?;
+    let c = Controller::new(paths, "managed");
+    let (mut client, server) = UnixStream::pair()?;
+    client.write_all(br#"{"version":1,"request":{"op":"benchmark_baseline"}}"#)?;
+    client.write_all(&[0])?;
+    thread::scope(|scope| -> Result<()> {
+        let controller = &c;
+        let handle = scope.spawn(move || serve(server, controller));
+        if !rustix::process::geteuid().is_root() {
+            for index in 1..=BASELINE_BATCHES {
+                let mut permit = [0; 9];
+                client.read_exact(&mut permit)?;
+                assert_eq!(permit[0], index);
+                if index == BASELINE_BATCHES {
+                    fs::write(&dp, "disabled")?;
+                }
+                client.write_all(&[index])?;
+            }
+        }
+        let reply: Value = serde_json::from_reader(client)?;
+        assert!(
+            reply.get("result").is_none(),
+            "unexpected receipt: {}",
+            reply["result"]["environment_rechecked"]
+        );
+        if !rustix::process::geteuid().is_root() {
+            assert!(reply["error"].as_str().unwrap().contains("graphics"));
+        }
+        handle.join().unwrap()
+    })?;
+    assert_eq!(c.handle(&Request::Explain {})?["benchmark_active"], false);
+    Ok(())
+}

@@ -39,7 +39,7 @@ pub enum DgpuReturn {
     HybridBindingsObserved,
 }
 
-fn matches_device(row: &Value, address: &str, vendor: &str, id: &str) -> bool {
+pub(crate) fn matches_device(row: &Value, address: &str, vendor: &str, id: &str) -> bool {
     row["address"] == address && row["vendor"] == vendor && row["device"] == id
 }
 

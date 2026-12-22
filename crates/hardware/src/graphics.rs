@@ -60,6 +60,13 @@ struct Adapter {
 }
 
 impl Adapter {
+    fn display_row(&self, sys: &Path) -> Value {
+        let ports = panels::observe(sys, self);
+        let mut row = self.row();
+        row["edp"] = json!(ports.edp);
+        row["external"] = json!(ports.external);
+        row
+    }
     fn row(&self) -> Value {
         json!({"address":self.address,"vendor":self.vendor,"device":self.device,
             "driver":self.driver,"runtime":self.runtime})
@@ -220,11 +227,8 @@ pub fn inventory(sys: &Path) -> Result<Value> {
             } else {
                 Value::Null
             };
-        let ports = panels::observe(sys, d);
-        let mut row = d.row();
+        let mut row = d.display_row(sys);
         row["amd"] = sensors;
-        row["edp"] = json!(ports.edp);
-        row["external"] = json!(ports.external);
         rows.push(row);
     }
     let after = scan_pci(sys, true)?;
@@ -238,6 +242,22 @@ pub fn inventory(sys: &Path) -> Result<Value> {
     Ok(
         json!({"devices":rows,"nvidia_audio":audio,"active_nvidia":eligible(&before.displays).map(|d|&d.address)}),
     )
+}
+
+#[doc = include_str!("../docs/telemetry.md")]
+pub fn display_context(sys: &Path) -> Result<Option<tuf_core::benchmark::DisplayContext>> {
+    if !sys.join("bus/pci/devices").try_exists()? {
+        return Ok(None);
+    }
+    let firmware = recovery_firmware(sys);
+    let devices = scan(sys)?;
+    let rows = devices.iter().map(|d| d.display_row(sys)).collect();
+    if devices != scan(sys)? || firmware != recovery_firmware(sys) {
+        return Err(Error::other("graphics changed during display observation"));
+    }
+    Ok(Some(tuf_core::benchmark::DisplayContext::observe(
+        firmware, rows,
+    )))
 }
 
 #[cfg(test)]

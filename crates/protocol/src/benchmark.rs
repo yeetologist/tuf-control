@@ -115,12 +115,17 @@ pub fn sensor_summary(data: &Value) -> String {
         Some(false) => "off",
         None => "unknown",
     };
+    let routing = match data["graphics"]["routing"].as_str() {
+        Some("AsusMuxDgpu") => "Dedicated",
+        Some("Hybrid") => "Hybrid",
+        _ => "unconfirmed",
+    };
     if data["kind"] == "cpu_benchmark_baseline" {
         let energy = data["package_mj"]
             .as_u64()
             .map_or_else(|| "unavailable".to_owned(), |n| format!("{n} mJ"));
         return format!(
-            "CPU baseline · {} correct batches · AC · {} · {} µs work / {} ms supervised · sampled peak {} m°C · CPU package energy {energy} · Settings unchanged by test · Not a stability test",
+            "CPU baseline · {} correct batches · AC · {} · GPU routing {routing} · {} µs work / {} ms supervised · sampled peak {} m°C · CPU package energy {energy} · Settings unchanged by test · Not a stability test",
             number(&data["batches"]),
             data["platform"].as_str().unwrap_or("unknown"),
             number(&data["work_us"]),
@@ -130,7 +135,7 @@ pub fn sensor_summary(data: &Value) -> String {
     }
     if data["kind"] == "cpu_benchmark_window" {
         return format!(
-            "{} samples / {} ms · AC · {} · {} · boost {boost} · Tctl {}–{} m°C · minimum fans {} / {} RPM · CPU package meter {meter} · No benchmark started",
+            "{} samples / {} ms · AC · {} · GPU routing {routing} · {} · boost {boost} · Tctl {}–{} m°C · minimum fans {} / {} RPM · CPU package meter {meter} · No benchmark started",
             number(&data["samples"]),
             number(&data["elapsed_ms"]),
             data["platform"].as_str().unwrap_or("unknown"),
@@ -158,4 +163,19 @@ fn missing_sensor_readings_are_not_zero() {
     assert!(message.contains("Tctl unavailable"));
     assert!(message.contains("fans 0 / unavailable RPM"));
     assert!(message.contains("CPU package meter unavailable"));
+}
+
+#[test]
+fn routing_is_not_inferred_from_a_missing_or_unverified_mode() {
+    for kind in ["cpu_benchmark_baseline", "cpu_benchmark_window"] {
+        for (mode, label) in [
+            (Value::Null, "unconfirmed"),
+            (json!("Integrated"), "unconfirmed"),
+            (json!("Hybrid"), "Hybrid"),
+            (json!("AsusMuxDgpu"), "Dedicated"),
+        ] {
+            let data = json!({"kind":kind,"graphics":{"routing":mode}});
+            assert!(sensor_summary(&data).contains(&format!("GPU routing {label}")));
+        }
+    }
 }

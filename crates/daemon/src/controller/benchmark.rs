@@ -11,7 +11,7 @@ use tuf_core::{
     cooling::State,
     cpu::Frequency,
 };
-use tuf_hardware::{battery, cooling, cpu, discovery};
+use tuf_hardware::{battery, cooling, cpu, discovery, graphics};
 use tuf_protocol::now_ms;
 
 impl Controller {
@@ -75,6 +75,15 @@ struct Conditions {
 }
 
 impl Paths {
+    fn check_display(&self, before: Option<&tuf_core::benchmark::DisplayContext>) -> Result<()> {
+        if graphics::display_context(&self.sys)?.as_ref() != before {
+            return Err(Error::other(
+                "graphics or display routing changed during CPU observation",
+            ));
+        }
+        Ok(())
+    }
+
     fn benchmark_conditions(&self) -> Result<Conditions> {
         let (cooling, _) = self.cpu_environment()?;
         let frequency = cpu::frequency(&self.sys)?;
@@ -150,6 +159,7 @@ impl Controller {
         wait(socket, 0)?;
         self.window_guard()?;
         let baseline = self.paths.benchmark_conditions()?;
+        let display = graphics::display_context(&self.paths.sys)?;
         let mut delay = 0;
         let check = || {
             if self.paths.benchmark_conditions()? != baseline {
@@ -174,16 +184,18 @@ impl Controller {
         let observation =
             Window::collect(|| sample().map_err(|e| e.to_string())).map_err(Error::other)?;
         self.window_guard()?;
+        self.paths.check_display(display.as_ref())?;
         check()?;
         wait(socket, 0)?;
         if run {
-            return self.collect_baseline(socket, &baseline, &observation);
+            return self.collect_baseline(socket, &baseline, &observation, display.as_ref());
         }
         let mut report = json!(observation);
         report["kind"] = json!("cpu_benchmark_window");
         report["source"] = json!("ac");
         report["battery_status"] = json!(baseline.status);
         report["platform"] = json!(baseline.cooling.profile);
+        report["graphics"] = json!(display);
         report["boost"] = json!(baseline.frequency.boost);
         report["started"] = json!(false);
         report["run_available"] = json!(false);
@@ -213,6 +225,7 @@ impl Controller {
         mut socket: &UnixStream,
         baseline: &Conditions,
         window: &Window,
+        display: Option<&tuf_core::benchmark::DisplayContext>,
     ) -> Result<Value> {
         socket.set_read_timeout(Some(Duration::from_millis(MAX_BATCH_MS)))?;
         socket.set_write_timeout(Some(Duration::from_millis(MAX_BATCH_MS)))?;
@@ -251,6 +264,7 @@ impl Controller {
             return Err(Error::other("missing CPU baseline duration"));
         }
         self.window_guard()?;
+        self.paths.check_display(display)?;
         peak = peak.max(self.checked_temperature(baseline)?);
         check_time(start, previous, now_ms())?;
         wait(socket, 0)?;
@@ -258,7 +272,7 @@ impl Controller {
             json!({"kind":"cpu_benchmark_baseline", "fixture":BASELINE_FIXTURE,
             "threads":1,"batches":BASELINE_BATCHES,"source":"ac","platform":baseline.cooling.profile,
             "battery_status":baseline.status,"frequency":baseline.frequency,"cooling":baseline.cooling,
-            "window":window,"elapsed_ms":end-start,"start_mc":start_mc,"peak_mc":peak,
+            "window":window,"graphics":display,"elapsed_ms":end-start,"start_mc":start_mc,"peak_mc":peak,
             "package_mj":package_mj,"meter":package_mj.map(|_|"cpu_package_counter"),"applied":false,"environment_rechecked":true}),
         )
     }

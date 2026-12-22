@@ -50,6 +50,26 @@ in pkgs.testers.runNixOSTest {
         mkdir -p class/dmi/id class/hwmon class/power_supply/ACAD firmware/acpi $hw $cpu/{amd_pstate,cpufreq} kernel/ryzen_smu_drv
         echo FA507UI >class/dmi/id/product_name
         echo FA507UI >class/dmi/id/board_name
+        for key in gpu_mux_mode dgpu_disable; do
+          mirror=class/firmware-attributes/asus-armoury/attributes/$key
+          mkdir -p $mirror
+          echo 0 >$mirror/current_value
+          echo 0 >devices/platform/asus-nb-wmi/$key
+        done
+        display() {
+          device=bus/pci/devices/$1
+          panel=$device/drm/$5/$5-eDP-1
+          mkdir -p $device/power $panel
+          echo active >$device/power/runtime_status
+          echo 0x030000 >$device/class
+          echo $2 >$device/vendor
+          echo $3 >$device/device
+          ln -s $4 $device/driver
+          echo $6 >$panel/status
+          echo $7 >$panel/enabled
+        }
+        display 0000:01:00.0 0x10de 0x2860 nvidia card0 connected enabled
+        display 0000:66:00.0 0x1002 0x1900 amdgpu card1 disconnected disabled
         echo 1 >class/power_supply/ACAD/online
         echo Mains >class/power_supply/ACAD/type
         mkdir -p class/power_supply/BAT9
@@ -156,6 +176,7 @@ in pkgs.testers.runNixOSTest {
     assert sample['package_meter_available'] and '123456789' not in json.dumps(sample)
     assert not sample['started'] and not sample['run_available'] and not sample['applied']
     window = json.loads(machine.succeed(op('bench window')))
+    assert window['graphics']['routing']=='AsusMuxDgpu',window
     assert window['kind']=='cpu_benchmark_window' and window['samples']==5 and 1000<=window['elapsed_ms']<=2000,window
     assert window['min_mc']==window['peak_mc']==48250 and window['min_rpm']==[2700,2800],window
     assert window['battery_status']=='Not charging' and window['platform']=='balanced' and not window['boost'],window
@@ -166,6 +187,7 @@ in pkgs.testers.runNixOSTest {
     machine.fail('tufctl '+baseline)
     machine.fail('flock -n /run/tuf-control.lock '+op(baseline))
     run = json.loads(machine.succeed(op(baseline)))
+    assert run['graphics']==window['graphics'] and 'amd' not in run['graphics']['devices'][1],run
     assert run['kind']=='cpu_benchmark_baseline' and run['outcome']=='correct',run
     assert run['fixture']=='pbkdf2-sha256-10k-ring-v1' and run['threads']==1 and run['batches']==32,run
     assert 0<run['elapsed_ms']<=10000 and 0<run['work_us']<=(run['elapsed_ms']+1)*1000,run
@@ -174,6 +196,11 @@ in pkgs.testers.runNixOSTest {
     assert run['window']['package_meter_available'] and run['meter'] is None,run
     assert run['source']=='ac' and run['platform']=='balanced' and not run['frequency']['boost'],run
     assert len(run['frequency']['policies'])==16 and '123456789' not in json.dumps(run),run
+    mux = '/run/cpu/sys/devices/platform/asus-nb-wmi/gpu_mux_mode'
+    machine.succeed(f'echo 1 >{mux}')
+    conflict = json.loads(machine.succeed(op('bench window')))
+    assert conflict['graphics']['routing'] is None and not conflict['started'],conflict
+    machine.succeed(f'echo 0 >{mux}')
     machine.succeed('echo 92000 >/run/cpu/sys/class/hwmon/hwmon2/temp1_input')
     cutoff = machine.fail(op(baseline)+' 2>&1')
     assert 'cutoff' in cutoff,cutoff

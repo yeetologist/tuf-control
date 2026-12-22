@@ -1,3 +1,5 @@
+mod display;
+pub use display::DisplayContext;
 pub mod energy;
 mod session;
 pub mod window;
