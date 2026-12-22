@@ -98,7 +98,9 @@ impl Controller {
             return Err(Error::other("render lease interrupted"));
         }
         if let Err(e) = r.pulse(&self.paths, c, finish) {
-            self.restore_trial(&mut r, c, e.to_string())?;
+            if let Err(cleanup) = self.restore_trial(&mut r, c, e.to_string()) {
+                return Err(Error::other(format!("{e}; cleanup failed: {cleanup}")));
+            }
             return Err(Error::other(format!("{e}; baseline restored")));
         }
         if finish {

@@ -220,11 +220,43 @@ fn failure(id: &str, e: &Error, result: Option<&Value>) -> Error {
     );
     if restored(entry, id) {
         Error::other(format!("{message}; baseline restored"))
+    } else if entry["stage"] == "unverified" {
+        Error::other(format!(
+            "{message}; restoration unverified; inspect gpu powerd status"
+        ))
     } else {
         Error::other(format!(
             "{message}; restoration uncertain; inspect gpu powerd status"
         ))
     }
+}
+fn completion_verified(reply: &Value) -> bool {
+    reply["raised_ceiling_observed"] == true
+        && serde_json::from_value::<Render>(reply["render"].clone())
+            .is_ok_and(|render| render.client_completed && render.valid())
+}
+fn finalize(config: &Value, report: &Value, id: &str, end: &Value) -> Result<Value> {
+    if !restored(end, id) {
+        return Err(failure(
+            id,
+            &Error::other("render restoration unverified"),
+            Some(end),
+        ));
+    }
+    if !completion_verified(end) {
+        return Err(failure(
+            id,
+            &Error::other("render completion receipt missing or unverified"),
+            Some(end),
+        ));
+    }
+    Ok(json!({
+        "configuration": config,
+        "report": report,
+        "trial": end,
+        "artifact_check": null,
+        "stability_verified": false
+    }))
 }
 fn abort(id: &str, e: &Error) -> Error {
     let result = call(Request::PowerdRevert { id: id.into() })
@@ -306,12 +338,83 @@ pub fn run(expected: Preview, cancel: &AtomicBool) -> Result<Value> {
             recovery_status(id, tuf_protocol::render_journal).as_ref(),
         )
     })?;
-    if !restored(&end, id) || end["render"]["client_completed"] != true {
-        return Err(Error::other(
-            "render or restoration unverified; inspect gpu powerd status",
-        ));
+    finalize(&config, &report, id, &end)
+}
+
+#[test]
+fn aborted_or_unverified_render_never_produces_a_score_or_masks_cleanup() {
+    use tuf_core::{
+        powerd::{DEFAULT_MW, Reading},
+        render::Sample,
+    };
+    let mut s = Sample {
+        at_ms: 100,
+        gpu: Reading {
+            default_limit_mw: DEFAULT_MW,
+            enforced_limit_mw: 80_000,
+            driver_limit_mw: None,
+            temperature_c: 50,
+            draw_mw: 12_000,
+            busy_percent: 10,
+        },
+        tctl_mc: 55_000,
+        rpm: [2300, 2400],
+    };
+    let mut render = Render::default();
+    render.samples.push(s);
+    s.gpu.busy_percent = 100;
+    s.gpu.draw_mw = 85_000;
+    for _ in 0..5 {
+        s.at_ms += 1000;
+        assert!(render.renew(s));
     }
-    Ok(
-        json!({"configuration":config,"report":report,"trial":end,"artifact_check":null,"stability_verified":false}),
-    )
+    render.client_completed = true;
+    let valid_end = json!({
+        "id": "trial-1",
+        "stage": "restored",
+        "restoration_verified": true,
+        "raised_ceiling_observed": true,
+        "after": {"enforced_limit_mw": 55_000},
+        "render": render,
+        "reason": "render client reported completion"
+    });
+    let report = json!({"frames": 1102, "duration_ms": 5002, "fps_avg": 220});
+    let ok = finalize(&json!({}), &report, "trial-1", &valid_end).unwrap();
+    assert_eq!(ok["report"]["fps_avg"], 220);
+    assert_eq!(ok["stability_verified"], false);
+
+    let mut aborted = valid_end.clone();
+    aborted["render"]["client_completed"] = json!(false);
+    aborted["reason"] = json!("hardware throttling or thermal slowdown: HW_SLOWDOWN");
+    let err = finalize(&json!({}), &report, "trial-1", &aborted)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("completion receipt missing or unverified"),
+        "{err}"
+    );
+    assert!(err.contains("HW_SLOWDOWN"), "{err}");
+
+    let mut unloaded = valid_end.clone();
+    unloaded["render"]["samples"] = json!([]);
+    assert!(finalize(&json!({}), &report, "trial-1", &unloaded).is_err());
+
+    let mut no_boost = valid_end.clone();
+    no_boost["raised_ceiling_observed"] = json!(false);
+    assert!(finalize(&json!({}), &report, "trial-1", &no_boost).is_err());
+
+    let mut cleanup_failed = valid_end;
+    cleanup_failed["stage"] = json!("unverified");
+    cleanup_failed["restoration_verified"] = json!(false);
+    cleanup_failed["after"] = Value::Null;
+    cleanup_failed["reason"] = json!(
+        "unrecognized NVML clock event mask 0x10000000000; cleanup failed: powerd stopped but baseline not verified"
+    );
+    let err = finalize(&json!({}), &report, "trial-1", &cleanup_failed)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("0x10000000000"), "{err}");
+    assert!(err.contains("cleanup failed"), "{err}");
+    assert!(err.contains("restoration unverified"), "{err}");
+    assert!(!err.contains("baseline restored"), "{err}");
 }

@@ -72,7 +72,13 @@ impl Record {
     }
     fn unverified(&mut self, paths: &Paths, e: &Error) {
         self.stage = Stage::Unverified;
-        self.reason = Some(e.to_string());
+        let detail = e.to_string();
+        self.reason = Some(match self.reason.as_deref() {
+            Some(prior) if !prior.is_empty() && prior != detail => {
+                format!("{prior}; cleanup failed: {detail}")
+            }
+            _ => detail,
+        });
         if let Err(err) = self.save(paths) {
             eprintln!("powerd journal unavailable: {err}");
         }
@@ -363,7 +369,9 @@ impl Controller {
             .lock()
             .map_err(|_| Error::other("powerd lease unavailable"))? = Some(lease);
         if let Err(e) = r.save(paths).and_then(|()| r.check_started(paths, c)) {
-            self.restore_trial(&mut r, c, e.to_string())?;
+            if let Err(cleanup) = self.restore_trial(&mut r, c, e.to_string()) {
+                return Err(Error::other(format!("{e}; cleanup failed: {cleanup}")));
+            }
             return Err(Error::other(format!("{e}; baseline restored")));
         }
         let mut reply = r.result((paths.now)());
@@ -481,4 +489,80 @@ fn supervised_sequence_never_authorizes_a_workload_or_skips_a_missing_journal() 
         paths.manual_sequence = Some(sequence);
         assert!(paths.next_sequence(None, None).is_err());
     }
+}
+
+#[test]
+fn failed_cleanup_preserves_prior_abort_reason_without_duplication() {
+    let dir = std::env::temp_dir().join(format!("tuf-powerd-unverified-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir(&dir).unwrap();
+    let file = dir.join("powerd.json");
+    let paths = Paths {
+        powerd: Some(file.clone()),
+        ..Paths::default()
+    };
+    let reading = Reading {
+        default_limit_mw: 55_000,
+        enforced_limit_mw: 55_000,
+        driver_limit_mw: Some(55_000),
+        temperature_c: 45,
+        draw_mw: 10_000,
+        busy_percent: 0,
+    };
+    let preview = Preview {
+        boot: "boot-1".into(),
+        address: "0000:01:00.0".into(),
+        adapter_inode: 1,
+        supergfx_owner: ":1.1".into(),
+        cooling: tuf_core::cooling::State {
+            profile: tuf_core::policy::PlatformProfile::Balanced,
+            cpu: tuf_core::cooling::FanState {
+                enabled: false,
+                temp_c: [0; 8],
+                pwm: [0; 8],
+            },
+            gpu: tuf_core::cooling::FanState {
+                enabled: false,
+                temp_c: [0; 8],
+                pwm: [0; 8],
+            },
+        },
+        frequency: tuf_core::cpu::Frequency {
+            boost: true,
+            policies: vec![],
+        },
+        bounds_khz: vec![],
+        sequence: 1,
+        workload: None,
+    };
+    let mut record = Record {
+        id: "00000000-0000-0000-0000-000000000001".into(),
+        preview,
+        before: reading,
+        invocation: vec![1; 16],
+        observed: Some(reading),
+        after: None,
+        stage: Stage::Stopping,
+        deadline: SECONDS,
+        reason: Some("hardware throttling or thermal slowdown: HW_SLOWDOWN".into()),
+        render: None,
+    };
+    record.unverified(
+        &paths,
+        &Error::other("powerd stopped but baseline not verified"),
+    );
+    assert_eq!(record.stage, Stage::Unverified);
+    assert_eq!(
+        record.reason.as_deref(),
+        Some(
+            "hardware throttling or thermal slowdown: HW_SLOWDOWN; cleanup failed: powerd stopped but baseline not verified"
+        )
+    );
+    let saved: Record = crate::read(file.to_str().unwrap()).unwrap().unwrap();
+    assert_eq!(saved.stage, Stage::Unverified);
+    assert_eq!(saved.reason, record.reason);
+    record.reason = Some("same".into());
+    record.unverified(&paths, &Error::other("same"));
+    assert_eq!(record.reason.as_deref(), Some("same"));
+    let _ = fs::remove_dir_all(&dir);
 }
