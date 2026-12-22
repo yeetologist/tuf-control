@@ -98,3 +98,10 @@ journal removal, service restart or manual BIOS change. SAFE default retained;
 no one-shot. Next boot is a recovery observation on tty2, not a confirmed
 Hybrid transition. No more graphics changes authorized. Local commits await
 restored GitHub authentication.
+
+**Current: [Round 2 SAFE confirmed Hybrid](docs/evidence/m8-rounds.md#round-2--safe-boot-confirms-hybrid-after-one-controller-request).**
+Firmware 1/0, AMD eDP-2 and fb0, NVIDIA DP-1 connected but disabled. Hybrid
+one-shot armed, SAFE default. No new switch; preserve Round 1 journal for
+explicit Managed review. Next Round 3 Managed Hybrid (tty2, AC and original
+monitor connection), then 4 AMD trials, 5 persistence, 6 Hybrid restoration,
+7 Dedicated restoration and 8 desktop if eligible. No automatic progression.

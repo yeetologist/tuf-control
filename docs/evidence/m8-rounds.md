@@ -245,3 +245,38 @@ If Hybrid appeared, preserve this as evidence of deferred readback; Managed
 review still requires a separate matching boot. If still Dedicated or split,
 stop and reassess without clearing the journal. Private evidence under
 `live/round1/request-hybrid` in the ignored Round 0 preparation directory.
+
+## Round 2 — SAFE boot confirms Hybrid after one controller request
+
+Direct successor of Round 1, booted into the verified normal SAFE image on
+tty2. Prior logs show one acknowledged WMI write of 1 followed by staging
+refusal. The private 0600 single-link journal matches the preceding kernel
+boot, source AsusMuxDgpu, target Hybrid and stage attempted. No repeat or
+BIOS action requested. No controller or backend running on this boot; all
+16 writer and 18 audio masks effective, no graphical login, AC online.
+
+The two firmware views now agree on **MUX 1, disable 0**. AMD owns fb0 and
+connected/enabled eDP-2. NVIDIA eDP-1 is disconnected/disabled. DP-1 is
+connected but disabled on NVIDIA in this text environment. Two privileged
+packaged inspections reported `hybrid_bindings_observed`, `pair_observed`,
+runtime link enabled, no observed NVIDIA audio clients and playback endpoints
+3/7/8/9. All 45 PCI identity/class/driver/power control rows and PCM listings
+match Round 1. NVIDIA display active, audio suspended. The same two SBIOS
+query warnings occurred; no observed Xid, reset or AER error. Threshold 100%.
+
+This is physical evidence of the requested Dedicated → Hybrid outcome on
+the next boot, **not** an immediate staged receipt. The VM's immediate
+read-after-write assumption does not hold for this transition. Follow up
+with an offline deferred-readback regression; never infer success from write
+acknowledgement or relax the post-boot checks. Reverse direction untested.
+
+The original menu hashes and backup were verified. Published the prepared
+`tuf-m8-hybrid-66.conf` and independently verified its EFI one-shot, SAFE
+selected and default, AMD entry withheld. No reboot, GPU request, service
+start or journal clearance. Private samples under `live/round2.*` alongside
+the previous baseline. The SAFE observation adds one restart to the original
+plan (eight expected in total if no further recovery detours). Next: **Round
+3 Managed Hybrid** on tty2, monitor and AC still connected. Compare against
+this boot. Verify the panel with the operator and obtain approval before
+starting the pinned Hybrid backend and reviewing the originating attempt.
+No PCI or firmware leg until the review succeeds.
