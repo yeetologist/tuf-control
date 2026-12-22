@@ -11,5 +11,5 @@ can enter restoration review. A receipt is not evidence of a backend lease.
 Returns `SessionError` when an unresolved attempt exists, the session binding or
 ID does not match, the monotonic lease expired, the session state is invalid,
 the before-image is inconsistent, any affected domain lacks a tested recovery
-route or independent observation, or a proposed offset falls outside verified
-limits.
+route or independent observation, a proposed offset falls outside verified
+limits, or independent post-apply readback fails to match the proposed offset.

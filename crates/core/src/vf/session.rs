@@ -136,6 +136,7 @@ pub enum SessionError {
     MissingIndependentObservation,
     OffsetOutOfRange,
     SessionMismatch,
+    ReadbackMismatch,
 }
 
 #[derive(Clone, Debug)]
@@ -302,6 +303,39 @@ impl TuningSession {
         self.verify_active(binding, now_ms)?;
         self.record.state = SessionState::Confirmed;
         Ok(self.record.clone())
+    }
+
+    #[doc = include_str!("../../docs/vf-session.md")]
+    pub fn confirm_with_readback(
+        &mut self,
+        session_id: &str,
+        binding: &Binding,
+        now_ms: u64,
+        post_observations: &BTreeMap<Domain, Readback>,
+    ) -> Result<JournalRecord, SessionError> {
+        if session_id != self.record.session_id {
+            return Err(SessionError::SessionMismatch);
+        }
+        if self.record.state != SessionState::AppliedPendingConfirm {
+            return Err(SessionError::InvalidState);
+        }
+        self.verify_active(binding, now_ms)?;
+        let Some(&proposed) = self.record.proposed_offsets.get(&0) else {
+            return Err(SessionError::InvalidState);
+        };
+        if proposed == 0
+            || self.record.affected_domains != BTreeSet::from([Domain::GraphicsOffsets])
+        {
+            return Err(SessionError::UnsupportedDomains);
+        }
+        let expected = serde_json::json!({"0": proposed});
+        match post_observations.get(&Domain::GraphicsOffsets) {
+            Some(Readback::Verified(obs)) if *obs == expected => {
+                self.record.state = SessionState::Confirmed;
+                Ok(self.record.clone())
+            }
+            _ => Err(SessionError::ReadbackMismatch),
+        }
     }
 
     pub fn revoke(&mut self, reason: impl Into<String>) -> JournalRecord {
@@ -601,6 +635,83 @@ mod tests {
         assert_eq!(
             TuningSession::on_restart(&forged, "boot-2"),
             RestartOutcome::BlockedRequiresReview
+        );
+    }
+
+    #[test]
+    fn mismatched_or_stale_vf_refuses_promotion_and_keeps_restart_blocked() {
+        let b = binding();
+        let limits = Limits {
+            min_mhz: -10,
+            max_mhz: 65,
+        };
+        let mut s = TuningSession::reserve("vf-promote".into(), b.clone(), 100, false).unwrap();
+        s.prepare(
+            &b,
+            200,
+            before(true),
+            BTreeSet::from([Domain::GraphicsOffsets]),
+            BTreeMap::from([(0, 30)]),
+            limits,
+        )
+        .unwrap();
+        s.mark_applied(&b, 300).unwrap();
+
+        let matched = BTreeMap::from([(
+            Domain::GraphicsOffsets,
+            Readback::Verified(json!({"0": 30})),
+        )]);
+
+        let mut stale_rev = b.clone();
+        stale_rev.profile_revision += 1;
+        assert_eq!(
+            s.confirm_with_readback("vf-promote", &stale_rev, 400, &matched)
+                .unwrap_err(),
+            SessionError::BindingMismatch
+        );
+
+        let mut changed_backend = b.clone();
+        changed_backend.backend_invocation = [9; 16];
+        assert_eq!(
+            s.confirm_with_readback("vf-promote", &changed_backend, 400, &matched)
+                .unwrap_err(),
+            SessionError::BindingMismatch
+        );
+
+        assert_eq!(
+            s.confirm_with_readback("vf-promote", &b, 10_000, &matched)
+                .unwrap_err(),
+            SessionError::Expired
+        );
+
+        for bad in [
+            Readback::Missing,
+            Readback::ZeroAmbiguous,
+            Readback::Cached,
+            Readback::Verified(json!({"0": 15})),
+            Readback::Verified(json!({"0": 0})),
+            Readback::Verified(json!({"1": 30})),
+        ] {
+            let obs = BTreeMap::from([(Domain::GraphicsOffsets, bad)]);
+            assert_eq!(
+                s.confirm_with_readback("vf-promote", &b, 400, &obs)
+                    .unwrap_err(),
+                SessionError::ReadbackMismatch
+            );
+            assert_eq!(s.record().state, SessionState::AppliedPendingConfirm);
+            assert_eq!(
+                TuningSession::on_restart(s.record(), "boot-2"),
+                RestartOutcome::BlockedRequiresReview
+            );
+        }
+
+        let confirmed = s
+            .confirm_with_readback("vf-promote", &b, 400, &matched)
+            .unwrap();
+        assert_eq!(confirmed.state, SessionState::Confirmed);
+        assert_eq!(
+            TuningSession::on_restart(&confirmed, "boot-2"),
+            RestartOutcome::Clean
         );
     }
 }
