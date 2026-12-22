@@ -15,7 +15,7 @@ use zbus::{
 };
 
 const RUN: &str = "/run/tuf-mux";
-pub(super) const JOURNAL: &str = "/var/lib/tuf-mux/unresolved.json";
+pub(in crate::controller) const JOURNAL: &str = "/var/lib/tuf-mux/unresolved.json";
 const BOOT_ID: &str = "/proc/sys/kernel/random/boot_id";
 
 #[derive(Clone, Copy)]

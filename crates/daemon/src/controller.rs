@@ -38,6 +38,7 @@ pub(super) struct Paths {
     pub display: bool,
     pub lact: LactAccess,
     pub graphics_switch: Option<PathBuf>,
+    pub mux_journal: PathBuf,
     pub nvml: Option<PathBuf>,
     pub renderer: Option<PathBuf>,
     pub powerd: Option<PathBuf>,
@@ -87,6 +88,7 @@ impl Default for Paths {
             graphics_switch: std::env::var_os("TUF_GRAPHICS_SWITCH")
                 .map(PathBuf::from)
                 .filter(|p| p.starts_with("/nix/store") && p.ends_with("bin/supergfxd")),
+            mux_journal: graphics::MUX_JOURNAL.into(),
             nvml: (std::env::var("TUF_NVML").as_deref() == Ok("1"))
                 .then(|| PathBuf::from("/run/tuf-nvml.sock")),
             accessories: std::env::var("TUF_ACCESSORIES").as_deref() == Ok("1"),
@@ -208,6 +210,26 @@ impl Paths {
         );
         state
     }
+    fn graphics_switch_status(&self, managed: bool) -> Value {
+        if self.graphics_switch.is_none() {
+            return json!({"configured": false, "enabled": false});
+        }
+        if !managed {
+            return json!({"configured": true, "enabled": false});
+        }
+        match self.mux_journal.try_exists() {
+            Ok(interrupted) => json!({
+                "configured": true,
+                "enabled": true,
+                "interrupted": interrupted
+            }),
+            Err(e) => json!({
+                "configured": true,
+                "enabled": true,
+                "error": e.to_string()
+            }),
+        }
+    }
     fn snapshot(&self, mode: &str) -> Value {
         let mut v = discovery::snapshot(&self.sys, &self.cpuinfo);
         v["mode"] = json!(mode);
@@ -215,6 +237,7 @@ impl Paths {
         v["version"] = json!(env!("CARGO_PKG_VERSION"));
         v["accessories"] = self.accessory_status(mode == "managed");
         v["graphics_available"] = json!(true);
+        v["graphics_switch"] = self.graphics_switch_status(mode == "managed");
         v["display_session"] = json!(self.display);
         v["cpu"] = self.cpu_status(mode == "managed");
         v["cooling"] = self.thermal_status(mode == "managed");
@@ -354,27 +377,27 @@ impl Controller {
         }
         result
     }
-    fn overview(&self) -> Result<Value> {
+    fn overview(&self, include_automation: bool) -> Result<Value> {
         let mut data = self.status()?;
+        data["automation"] = self
+            .explain(&data, None, None)
+            .unwrap_or_else(|e| json!({"error":e.to_string()}));
         data["control_map"] = control_map::report(&data);
+        if !include_automation {
+            data.as_object_mut().and_then(|o| o.remove("automation"));
+        }
         Ok(data)
     }
     pub(super) fn handle(&self, request: &Request) -> Result<Value> {
         match request {
-            Request::Status => {
-                let mut data = self.overview()?;
-                data["automation"] = self
-                    .explain(&data, None, None)
-                    .unwrap_or_else(|e| json!({"error":e.to_string()}));
-                Ok(data)
-            }
+            Request::Status => self.overview(true),
             Request::Explain {} => self.explain(&self.status()?, None, None),
             Request::ApplicationRules {} => self.application_rules(),
             Request::ExplainApps { apps } => self.explain(&self.status()?, None, Some(apps)),
             Request::AutomationPreview { change } => {
                 self.preview_action(automation::Change::Manual(change))
             }
-            Request::Inspect | Request::Capabilities => self.overview(),
+            Request::Inspect | Request::Capabilities => self.overview(false),
             Request::PowerdStatus {} => Ok(self.powerd_status()),
             Request::PowerdPreview { .. }
             | Request::RenderStart { .. }

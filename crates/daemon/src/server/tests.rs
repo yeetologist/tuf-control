@@ -1,5 +1,6 @@
 mod accessories;
 mod activation;
+mod capability_map;
 use super::{Controller, Paths, serve};
 use crate::charge::{self, Record, Threshold};
 use serde_json::{Value, json};
@@ -56,6 +57,7 @@ impl Fixture {
             display: false,
             lact: crate::controller::LactAccess::Profiles,
             graphics_switch: None,
+            mux_journal: self.0.join("mux-unresolved.json"),
             nvml: None,
             renderer: None,
             powerd: None,

@@ -7,6 +7,7 @@ use std::{
     os::unix::net::UnixStream,
     time::Duration,
 };
+pub(super) use switch::JOURNAL as MUX_JOURNAL;
 use tuf_core::graphics::{Action, AsusGraphics, BackendVendor, Hotplug, Mode, Switching};
 use tuf_hardware::graphics::asus_graphics;
 use tuf_protocol::{Request, curve::UniqueValue};
