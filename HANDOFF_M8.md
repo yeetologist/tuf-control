@@ -171,3 +171,9 @@ desktop authentication.
 **Current: [Round 6 pinned backend active](docs/evidence/m8-rounds.md#round-6--hybrid-backend-started-dedicated-eligible).**
 Dedicated eligible, not requested. Await separate authorization. Remain on
 tty2 with AC connected, monitor disconnected and SAFE default. No one-shot.
+
+**Current: [Round 6 Dedicated request unresolved](docs/evidence/m8-rounds.md#round-6--dedicated-requested-once-not-yet-verified).**
+One acknowledged write of 0, both MUX reads still 1. Attempt retained.
+No retry. Round 7 SAFE next, no one-shot; AC on, monitor disconnected,
+tty2. Check both firmware views and actual panel before deciding next steps.
+Preserve the failed Eco archive and all unsynced local commits.

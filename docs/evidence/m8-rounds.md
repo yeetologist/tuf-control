@@ -600,3 +600,35 @@ audio suspended, runtime link present. AMD eDP-2 enabled, AC connected, all
 external ports disconnected. No MUX request, PCI operation or boot selection
 change. SAFE remains default. Separate authorization required for a single
 Dedicated request. Do not retry on an inconclusive immediate readback.
+
+### Round 6 — Dedicated requested once, not yet verified
+
+The operator authorized one Hybrid → Dedicated controller request. Before
+it, both firmware views were 1/0, the AMD panel was enabled, AC online,
+monitor disconnected and zero graphical sessions. Dedicated was the only
+eligible target. Verified the pinned backend, private backup and 4B failure
+archive, original loader hashes, four images and absence of prior attempts.
+
+The packaged `tufctl gpu switch dedicated --confirm --json` exited 1 with
+`MUX staging unverified`. The same root D-Bus owner logged one acknowledged
+WMI write of 0, followed by `FA507UI staging refused`. Immediate and later
+WMI and Armoury reads still showed 1/0. The consumed permit matched this
+boot, owner and target; the 0600 persistent attempt matched Hybrid →
+AsusMuxDgpu. No remaining permit, pending mode or pending action. `Mode`
+reported an unresolved attempt and the controller blocked further switching.
+No retry, service restart, PCI operation, Eco attempt or boot selection change.
+
+All 45 PCI rows, framebuffer, PCM and connector states matched the pre-write
+baseline. AMD eDP-2 remained enabled, NVIDIA display active and audio
+suspended. The pattern resembles Round 1 but cannot establish the post-boot
+result. The private attempt copy and logs are under the ignored Round 6
+`request-dedicated` directory. Preserve the original unresolved journal.
+
+**Round 7: SAFE observation, not assumed Dedicated.** Verified the rooted
+normal SAFE kernel/initrd, 16 writer masks and effective EFI default without
+a one-shot. Keep AC connected and the external monitor disconnected, use
+tty2 without BIOS edits. Compare boot succession, MUX and disable flags,
+panel, framebuffer, drivers and audio first. If Dedicated is observed, a
+matching Managed Dedicated boot is needed for guarded journal review before
+the six-mask desktop return. This would mean nine restarts in total rather
+than eight. On disagreement stop; do not force Dedicated or repeat the write.
