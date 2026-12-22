@@ -208,3 +208,40 @@ SAFE remains the default with no one-shot. Next: explicit authorization for
 one controller request to stage Hybrid. Verify the attempt and consumed
 permit, pending target and both firmware views before selecting the Hybrid
 boot. No blind retry. Physical panel routing must be checked after reboot.
+
+### Round 1 — Hybrid requested once, outcome unresolved
+
+The operator authorized one controller Dedicated → Hybrid request. Before
+it, both firmware views were 0/0, both NVIDIA displays enabled, AC online,
+zero graphical sessions, pinned owner stable and Hybrid the sole eligible
+target. Verified backup, loader hashes, all four roots, kernels and initrds.
+No prior marker. At 12:42:12 WIB on 2026-12-22 the packaged `tufctl gpu
+switch hybrid --confirm --json` returned exit 1, `MUX staging unverified`.
+**Do not retry.** The pinned service logged one `AsusMuxIgpu` write of 1,
+then `FA507UI staging refused`. The permit was consumed. The private runtime
+attempt matches this boot, owner and Hybrid. The persistent journal matches
+this boot, source AsusMuxDgpu, target Hybrid and stage attempted. Preserve it.
+
+The `special_asus.rs::asus_gpu_toggle` log confirms `write_all` returned Ok,
+not the value of a subsequent read. Linux `asus-wmi.c::gpu_mux_mode_store`
+checks setter acknowledgement; `gpu_mux_mode_show` reads device state.
+`nix/supergfxctl/staging.rs::stage` requires `verify(target)` before setting
+pending state. Both immediate and later WMI and Armoury reads stayed 0/0;
+`PendingMode` 6 (none), `PendingUserAction` 4 (Nothing), `Mode` unresolved.
+Armoury's `pending_reboot` was 0; its flag is set by its own store path, not
+by the WMI store used here. No proof of either rejection or deferred success.
+No switch receipt. The controller blocks switching and reports backend data
+unavailable; the service itself is still running under the same bus owner.
+All 45 PCI rows, PCM registrations, runtime states and both NVIDIA routes
+matched the baseline. No dGPU, PCI, BIOS or additional MUX request.
+
+**Recovery observation next, not a Managed Hybrid assumption.** No boot
+selection changed. EFI default `tuf-m8-safe-66.conf`, no one-shot, normal
+kernel/initrd/modules, 16 writer masks and protected recovery tool checked.
+Leave AC and monitor connected. Boot SAFE normally without BIOS edits. Use
+tty2 before login. Capture both firmware views, PCI bindings, framebuffer,
+physical routes, endpoints and prior-boot journal before any other action.
+If Hybrid appeared, preserve this as evidence of deferred readback; Managed
+review still requires a separate matching boot. If still Dedicated or split,
+stop and reassess without clearing the journal. Private evidence under
+`live/round1/request-hybrid` in the ignored Round 0 preparation directory.

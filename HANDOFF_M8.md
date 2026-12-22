@@ -91,3 +91,10 @@ Dedicated backend only. No MUX or next boot request; SAFE remains default.
 No pending switch. Hybrid eligible but not yet authorized. SAFE remains the
 default, no next one-shot. Keep commits local until GitHub authentication
 returns; push the accumulated checkpoints on this branch then.
+
+**Current: [Round 1 MUX attempt unresolved](docs/evidence/m8-rounds.md#round-1--hybrid-requested-once-outcome-unresolved).**
+One authorized write acknowledged, reads still 0/0. No receipt. No retry,
+journal removal, service restart or manual BIOS change. SAFE default retained;
+no one-shot. Next boot is a recovery observation on tty2, not a confirmed
+Hybrid transition. No more graphics changes authorized. Local commits await
+restored GitHub authentication.
