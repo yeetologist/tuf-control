@@ -185,3 +185,26 @@ The service is inactive with the Dedicated configuration and no restart;
 Next: ask the operator to authorize and start only the pinned supergfxd unit
 on this text console. Verify the live D-Bus owner, service identity, device
 and session state before requesting separate approval to stage Hybrid.
+
+### Round 1 — pinned backend started, no MUX request
+
+The operator authorized starting `supergfxd.service` only. The service
+started once on the same Managed Dedicated boot, without a restart. The
+unique root D-Bus owner matched the systemd main PID and cgroup. Independent
+readback matched the pinned FA507UI executable and immutable Dedicated
+configuration. The service sees read-only `/sys`, a writable WMI MUX
+attribute and a read-only configuration mount. No permit, attempt, unresolved
+MUX journal or checked legacy, benchmark or PCI interruption marker present.
+
+Both packaged controller samples reported Nvidia, configured and reported
+AsusMuxDgpu, no pending target, action Nothing, zero graphical sessions,
+no service jobs and `can_switch=true` for Hybrid only. Both firmware views
+remain 0/0. The 45 PCI rows, runtime policies, audio registrations, framebuffer
+and both NVIDIA routes match the earlier sample. NVIDIA active, audio
+suspended, runtime dependency enabled. No observed power transition. No NVML
+helper start, MUX request, PCI operation, boot selection change or reboot.
+
+SAFE remains the default with no one-shot. Next: explicit authorization for
+one controller request to stage Hybrid. Verify the attempt and consumed
+permit, pending target and both firmware views before selecting the Hybrid
+boot. No blind retry. Physical panel routing must be checked after reboot.

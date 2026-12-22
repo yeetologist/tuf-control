@@ -86,3 +86,8 @@ original external connection until instructed. No old helper.
 **Round 1 [tty2 logout confirmed](docs/evidence/m8-rounds.md#round-1--tty2-after-normal-logout).**
 Zero graphical sessions. Awaiting operator-authorized start of the pinned
 Dedicated backend only. No MUX or next boot request; SAFE remains default.
+
+**Round 1 [patched backend running](docs/evidence/m8-rounds.md#round-1--pinned-backend-started-no-mux-request).**
+No pending switch. Hybrid eligible but not yet authorized. SAFE remains the
+default, no next one-shot. Keep commits local until GitHub authentication
+returns; push the accumulated checkpoints on this branch then.
