@@ -672,6 +672,24 @@ fn build_synthetic_hardware(id: &str) -> SyntheticHardware {
     }
 }
 
+impl SyntheticHardware {
+    fn run_ryzen_direct(&self, args: &[String]) -> Result<String> {
+        self.ryzen_preflight()?;
+        let out = std::process::Command::new(&self.ryzen_bin)
+            .env_clear()
+            .args(args)
+            .output()?;
+        if !out.status.success()
+            || !String::from_utf8_lossy(&out.stderr)
+                .lines()
+                .any(|line| line == "detected compatible ryzen_smu kernel module")
+        {
+            return Err(Error::other("RyzenAdj failed or did not confirm ryzen_smu"));
+        }
+        String::from_utf8(out.stdout).map_err(Error::other)
+    }
+}
+
 impl Backend for SyntheticHardware {
     fn check_environment(&self) -> Result<()> {
         Ok(())
@@ -698,11 +716,11 @@ impl Backend for SyntheticHardware {
         hw_cooling::discover(&self.sys, &self.cpuinfo)?.enable(gpu, enabled)
     }
     fn ryzen_preflight(&self) -> Result<()> {
-        let ryzen = hw_cpu::Ryzen {
+        hw_cpu::Ryzen {
             sys: &self.sys,
             program: &self.ryzen_bin,
-        };
-        ryzen.limits().map(|_| ())
+        }
+        .preflight()
     }
     fn read_frequency(&self) -> Result<Frequency> {
         hw_cpu::frequency(&self.sys)
@@ -723,25 +741,65 @@ impl Backend for SyntheticHardware {
         hw_cpu::set_epp(&self.sys, id, from, to)
     }
     fn set_co(&self, steps: i8) -> Result<()> {
-        hw_cpu::Ryzen {
-            sys: &self.sys,
-            program: &self.ryzen_bin,
+        if Path::new("/run/current-system/sw/bin/timeout").is_file() {
+            return hw_cpu::Ryzen {
+                sys: &self.sys,
+                program: &self.ryzen_bin,
+            }
+            .co(steps);
         }
-        .co(steps)
+        let raw = u32::try_from(i32::from(steps) & 0xfffff).map_err(Error::other)?;
+        let out = self.run_ryzen_direct(&[format!("--set-coall={raw}")])?;
+        let expected = format!("Successfully set coall to {raw}");
+        if out.lines().filter(|line| *line == expected).count() != 1 {
+            return Err(Error::other("coall not acknowledged"));
+        }
+        Ok(())
     }
     fn read_limits(&self) -> Result<Limits> {
-        hw_cpu::Ryzen {
-            sys: &self.sys,
-            program: &self.ryzen_bin,
+        if Path::new("/run/current-system/sw/bin/timeout").is_file() {
+            return hw_cpu::Ryzen {
+                sys: &self.sys,
+                program: &self.ryzen_bin,
+            }
+            .limits();
         }
-        .limits()
+        let out = self.run_ryzen_direct(&["--info".into()])?;
+        let [stapm, slow, fast, temp] = tuf_hardware::power::parse_limits(&out)?;
+        Ok(Limits {
+            stapm_w: u16::try_from(stapm).map_err(Error::other)?,
+            slow_ppt_w: u16::try_from(slow).map_err(Error::other)?,
+            fast_ppt_w: u16::try_from(fast).map_err(Error::other)?,
+            tctl_c: u8::try_from(temp).map_err(Error::other)?,
+        })
     }
     fn set_limits(&self, limits: Limits) -> Result<()> {
-        hw_cpu::Ryzen {
-            sys: &self.sys,
-            program: &self.ryzen_bin,
+        if Path::new("/run/current-system/sw/bin/timeout").is_file() {
+            return hw_cpu::Ryzen {
+                sys: &self.sys,
+                program: &self.ryzen_bin,
+            }
+            .set_limits(limits);
         }
-        .set_limits(limits)
+        let values = [
+            u32::from(limits.stapm_w) * 1000,
+            u32::from(limits.slow_ppt_w) * 1000,
+            u32::from(limits.fast_ppt_w) * 1000,
+            u32::from(limits.tctl_c),
+        ];
+        let args: Vec<_> = tuf_hardware::power::KEYS
+            .into_iter()
+            .zip(values)
+            .map(|(k, v)| format!("--{k}={v}"))
+            .collect();
+        let out = self.run_ryzen_direct(&args)?;
+        for (key, v) in tuf_hardware::power::KEYS.into_iter().zip(values) {
+            let expected = format!("Successfully set {} to {v}", key.replace('-', "_"));
+            if out.lines().filter(|line| *line == expected).count() != 1 {
+                return Err(Error::other(format!("{key} not acknowledged")));
+            }
+        }
+        Ok(())
     }
     fn wait_ms(&self, _ms: u64) {}
 }
