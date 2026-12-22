@@ -105,3 +105,8 @@ one-shot armed, SAFE default. No new switch; preserve Round 1 journal for
 explicit Managed review. Next Round 3 Managed Hybrid (tty2, AC and original
 monitor connection), then 4 AMD trials, 5 persistence, 6 Hybrid restoration,
 7 Dedicated restoration and 8 desktop if eligible. No automatic progression.
+
+**Current: [Round 3 Managed Hybrid before review](docs/evidence/m8-rounds.md#round-3--managed-hybrid-before-journal-review).**
+SAFE comparison passed. Backend not started, Round 1 attempt preserved,
+no one-shot. Await operator panel confirmation and approval for pinned
+backend start and guarded journal review. Keep AC and monitor connected.

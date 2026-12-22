@@ -280,3 +280,27 @@ plan (eight expected in total if no further recovery detours). Next: **Round
 this boot. Verify the panel with the operator and obtain approval before
 starting the pinned Hybrid backend and reviewing the originating attempt.
 No PCI or firmware leg until the review succeeds.
+
+## Round 3 — Managed Hybrid before journal review
+
+The three consecutive boot IDs matched Round 1 Dedicated, Round 2 SAFE and
+Round 3 Managed Hybrid. Hybrid one-shot consumed, SAFE remains default.
+Verified the running and booted Hybrid closure, generation 66 profile,
+private backup hashes, original menu, three temporary entries and four GC
+roots. AMD entry withheld. Tty2, zero graphical sessions, 14 competing units
+masked and inactive, Managed controller running, patched backend inactive.
+
+Both firmware views report MUX 1 and disable 0. AMD fb0 and enabled eDP-2;
+NVIDIA DP-1 connected but disabled. All 45 PCI identity, class, binding and
+power policy rows, connector states, framebuffer and PCM registrations match
+Round 2. NVIDIA display active, audio suspended, runtime dependency enabled.
+Two packaged controller reads matched the SAFE graphics inventory excluding
+variable sensor data. The same two NVIDIA SBIOS warnings recurred, without
+observed Xid, GPU reset or AER error. AC online, threshold 100%.
+
+The original private journal matches Round 1, Dedicated → Hybrid, attempted.
+No current permit, new attempt or competing recovery marker observed. No
+service start, archive, hardware request or boot change in this checkpoint.
+Await operator confirmation of laptop panel usability and permission to
+start the pinned Hybrid service. Verify owner, bindings, routes and idle
+mode before explicit controller review. Do not stage another MUX request.
