@@ -161,3 +161,9 @@ Preserved failed 4B records and separate reboot recovery review in the
 private Round 0 backup. EFI one-shot Hybrid, SAFE default. Next: tty2, AC
 connected, monitor disconnected. No backend start or MUX change authorized.
 Do not retry Eco. Keep the private archive through cleanup.
+
+**Current: [Round 6 Managed Hybrid baseline verified](docs/evidence/m8-rounds.md#round-6--managed-hybrid-recovery-baseline).**
+Matches unplugged Round 3 and SAFE Round 5. On tty2, AC connected and monitor
+disconnected. SAFE fallback, no one-shot. Await authorized backend start;
+no MUX switch yet. Preserve both recovery archive copies. Local commits await
+desktop authentication.

@@ -556,3 +556,28 @@ Round 6 on tty2 with AC connected and monitor disconnected. Compare to
 Round 3 after unplug and Round 5. Obtain authorization for the pinned
 backend start, then for any Dedicated request. Do not confuse an immediate
 readback mismatch with proof of rejection or permission to repeat a write.
+
+## Round 6 — Managed Hybrid recovery baseline
+
+Six consecutive boot records match. Selected and running the planned Managed
+Hybrid closure on tty2; generation 66 profile unchanged, one-shot consumed,
+SAFE default, AC online, monitor disconnected. All 14 competing units masked
+and inactive. Managed controller active, pinned Hybrid backend configured but
+inactive. Two packaged observations reported zero graphical sessions, no
+pending graphics job and switching unavailable before backend start.
+
+Both firmware views 1/0. All 45 PCI inventory, driver and power policy rows,
+PCM listings, fb0 and connector states matched Round 3 after unplug and
+Round 5 SAFE. AMD eDP-2 active, NVIDIA display active on nvidia, audio
+suspended on snd_hda_intel, playback 3/7/8/9 and runtime link present. Link
+x8 at 2.5 GT/s when read. Known two NVIDIA SBIOS query warnings recurred;
+no observed link loss, Xid, reset or AER error. Threshold 100%, backlight
+20/200 reported; visual brightness not inferred. No playback test.
+
+Verified both copies of the failed 4B archive against the pre-archive hashes,
+separate reboot recovery outcome, backup, loader files, four entries, roots
+and kernel/initrd pairs. No listed active interruption marker or permit.
+No service start, MUX request, firmware write or boot change. Next: confirm
+panel usability and obtain permission to start the pinned Hybrid backend;
+verify owner and eligibility before separately requesting Dedicated. No Eco
+retry. Keep SAFE default and preserve the archive through cleanup.
