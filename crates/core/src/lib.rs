@@ -1,4 +1,5 @@
 pub mod accessory;
+pub mod adaptive;
 pub mod automation;
 pub mod benchmark;
 pub mod charging;
