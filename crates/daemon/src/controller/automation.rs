@@ -6,7 +6,9 @@ use std::{
     os::unix::net::UnixStream,
 };
 use tuf_core::{
-    automation::{Action, Applications, Decision, Evidence, Restrictions, Session},
+    automation::{
+        Action, Activation, Applications, Decision, Evidence, Restrictions, Session, Simulation,
+    },
     policy::{Access, Capabilities, PolicyStore, PowerSource, Resolved, ResolvedWorkload},
 };
 
@@ -31,6 +33,31 @@ impl State {
     pub(super) fn command_active(&mut self) -> Result<bool> {
         self.reap()?;
         Ok(self.command.is_some())
+    }
+    fn commit(
+        &mut self,
+        action: Option<Change<'_>>,
+        session: &Session,
+        decision: &Decision,
+        revision: u64,
+    ) -> Result<()> {
+        match action {
+            Some(Change::Command(id, socket)) => {
+                if !matches!(decision, Decision::Command { .. }) {
+                    return Err(Error::other(
+                        "command preview blocked by recovery, exclusive session or override",
+                    ));
+                }
+                self.command = Some(Scope {
+                    socket: socket.try_clone()?,
+                    revision,
+                    workload: id.to_owned(),
+                });
+            }
+            Some(Change::Manual(_)) => self.session = session.clone(),
+            None => (),
+        }
+        Ok(())
     }
     fn reap(&mut self) -> Result<()> {
         if let Some(scope) = &self.command {
@@ -204,25 +231,15 @@ impl Controller {
             .as_ref()
             .map(|work| coverage(data, work, &store))
             .transpose()?;
-        match action {
-            Some(Change::Command(id, socket)) => {
-                if !matches!(decision.decision, Decision::Command { .. }) {
-                    return Err(Error::other(
-                        "command preview blocked by recovery, exclusive session or override",
-                    ));
-                }
-                current.command = Some(Scope {
-                    socket: socket.try_clone()?,
-                    revision: store.revision,
-                    workload: id.to_owned(),
-                });
-            }
-            Some(Change::Manual(_)) => current.session = session.clone(),
-            None => (),
-        }
+        current.commit(action, &session, &decision.decision, store.revision)?;
+        let may_activate = persisted && current.command.is_none() && apps.is_none();
         drop(current);
         let mut report = json!(decision);
         report["coverage"] = json!(coverage);
+        if may_activate && let Some(expected) = activation(data, &decision) {
+            report["manual_activation"] = json!(expected);
+            report["coverage"]["activation_available"] = json!(true);
+        }
         report["benchmark_active"] = json!(active);
         if let Some(error) = blocker {
             report["benchmark_blocker"] = json!(error.to_string());
@@ -290,4 +307,52 @@ fn restorable_cpu_sessions_block_even_without_an_error() {
     data["cpu"]["restore"] = Value::Null;
     let expired = restrictions(&data, false);
     assert!(!expired.recovery && !expired.exclusive);
+}
+
+fn activation(data: &Value, decision: &Simulation) -> Option<Activation> {
+    let cooling = &data["cooling"];
+    let battery = &data["battery"];
+    if data["mode"] != "managed"
+        || data["supported"] != true
+        || battery["writable"] != true
+        || !battery["full_once"].is_null()
+        || cooling["owner"] != "tuf-control"
+        || cooling["writable"] != true
+    {
+        return None;
+    }
+    let expected =
+        decision.activation(serde_json::from_value(cooling["observed"].clone()).ok()?)?;
+    (cooling["source"] == expected.source.as_str()
+        && cooling["revision"] == expected.revision
+        && cooling["workloads"][&expected.workload] == json!(expected.target))
+    .then_some(expected)
+}
+
+impl Controller {
+    pub(super) fn activate(&self, expected: &Activation) -> Result<Value> {
+        let lock = self.paths.lock()?;
+        self.paths.legacy_clear()?;
+        self.refresh()?;
+        let current = self.explain(&self.status()?, None, None)?;
+        if tuf_protocol::automation::manual_activation(&current).as_ref() != Some(expected) {
+            return Err(Error::other(
+                "stale or blocked manual workload; review the current selection",
+            ));
+        }
+        let request = tuf_protocol::Request::CoolingApply {
+            expected: expected.before,
+            target: expected.target,
+            source: expected.source,
+            workload: Some((expected.workload.clone(), expected.revision)),
+        };
+        let mut result = self.paths.thermal_locked(&request, &lock)?;
+        result["workload_applied"] = json!(true);
+        result["workload"] = json!(expected.workload);
+        result["revision"] = json!(expected.revision);
+        result["source"] = json!(expected.source);
+        result["scope"] = json!("platform_and_cooling");
+        result["automatic_restore"] = json!(false);
+        Ok(result)
+    }
 }

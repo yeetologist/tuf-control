@@ -202,6 +202,51 @@ impl Panel {
         .detach();
     }
 
+    fn manual_activation(&self, info: &serde_json::Value, cx: &mut Context<Self>) -> Div {
+        let mut view = col();
+        let Some(expected) = tuf_protocol::automation::manual_activation(info) else {
+            return view;
+        };
+        if expected.workload != self.preview_workload {
+            return view;
+        }
+        let id = format!("apply-once-{expected:?}");
+        let armed = self.confirm.as_ref() == Some(&id);
+        if let Some(curves) = expected.target.curves {
+            for (name, fan) in [("CPU", curves.cpu), ("GPU", curves.gpu)] {
+                view = view.child(format!(
+                    "{name} °C {:?} · duty % {:?}",
+                    fan.temp_c, fan.duty_percent
+                ));
+            }
+        }
+        let label = if armed {
+            "Confirm hardware change"
+        } else {
+            "Apply selection once"
+        };
+        view.child("Platform and fans only · Settings remain after preview ends")
+            .child(button(
+                "manual-activation",
+                label,
+                armed,
+                cx,
+                move |s, c| {
+                    if armed {
+                        s.send(
+                            Request::WorkloadActivate {
+                                expected: expected.clone(),
+                            },
+                            c,
+                        );
+                    } else {
+                        s.confirm = Some(id.clone());
+                        s.msg = "Save work first · No automatic restore".into();
+                    }
+                },
+            ))
+    }
+
     pub(super) fn automation_card(&self, snapshot: &Snapshot, cx: &mut Context<Self>) -> Div {
         let info = &snapshot.data["automation"];
         let mut view = card().child(title("QUICK SETTINGS   /   AUTOMATION PREVIEW"));
@@ -292,7 +337,8 @@ impl Panel {
                 ))
                 .child(change_button("Pin", Action::Pin { workload }, cx));
         }
-        view.child("Choose a workload and duration. Preview is shared until controller restart.")
+        view.child(self.manual_activation(info, cx))
+            .child("Choose a workload and duration. Preview is shared until controller restart.")
             .child(controls)
             .child(actions)
     }

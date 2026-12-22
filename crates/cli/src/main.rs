@@ -49,6 +49,7 @@ gpu powerd status | trial [--apply] | workload ID [--apply] | revert TRIAL_ID (1
 Legacy only: gpu list | gpu mode Hybrid|AsusMuxDgpu|Integrated | screen 60|165
 run --preview-workload ID -- PROGRAM [ARGS...] (runs the real program; workload preview only)
 explain [--apps] | automation preview pause|resume|release|pin ID|select ID [MINUTES] (session preview, no apply)
+workload activate ID REVISION [--apply] (saved manual AC selection, platform and cooling only)
 automation simulate|replay FILE [--policy STORE] (offline preview only)
 Legacy only: automation enable|disable|map BATTERY USB_C AC
 undervolt lock|allow-experimental|restore-experimental|reset
@@ -180,6 +181,9 @@ fn run(a: &[&str], interactive: bool) -> Result<()> {
     if let ["automation", kind @ ("simulate" | "replay"), rest @ ..] = a {
         return offline_automation(kind, rest, interactive);
     }
+    if let ["workload", args @ ..] = a {
+        return show(&activation(args)?);
+    }
     if a == ["explain", "--apps"] {
         let report = tuf_protocol::session::explain_apps()?;
         return output(&controller_output(&report, interactive)?);
@@ -242,6 +246,28 @@ fn run(a: &[&str], interactive: bool) -> Result<()> {
     };
     show(&out)
 }
+fn activation(args: &[&str]) -> Result<Value> {
+    let ["activate", id, revision, flags @ ..] = args else {
+        return Err(Error::other(HELP));
+    };
+    if !matches!(flags, [] | ["--apply"]) || !tuf_core::valid_id(id) {
+        return Err(Error::other(HELP));
+    }
+    let revision: u64 = revision.parse().map_err(Error::other)?;
+    let report = call(Request::Explain {})?;
+    let expected = tuf_protocol::automation::manual_activation(&report)
+        .filter(|e| e.workload == *id && e.revision == revision)
+        .ok_or_else(|| {
+            Error::other(
+                "select a saved AC platform and cooling workload first; check tufctl explain",
+            )
+        })?;
+    if flags.is_empty() {
+        return Ok(json!({"preview":expected,"applied":false,"automatic_restore":false}));
+    }
+    call(Request::WorkloadActivate { expected })
+}
+
 fn preview(args: &[&str]) -> Result<Request> {
     use tuf_core::automation::Action;
     let change = match args {

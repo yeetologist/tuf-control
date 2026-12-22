@@ -110,6 +110,16 @@ fn boot_id(file: &Path) -> Result<String> {
     Ok(id)
 }
 impl Paths {
+    fn legacy_clear(&self) -> Result<()> {
+        for file in ["interrupted", "undervolted"] {
+            if self.legacy.join(file).try_exists()? {
+                return Err(Error::other(
+                    "legacy interruption or undervolt marker present",
+                ));
+            }
+        }
+        Ok(())
+    }
     fn benchmark_clear(&self) -> Result<()> {
         crate::benchmark_clear(&self.benchmark)
     }
@@ -305,6 +315,7 @@ impl Controller {
             .map_err(|_| Error::other("busy: observation or transaction in progress"))?;
         self.check_trial()?;
         let result = match request {
+            Request::WorkloadActivate { expected } => self.activate(expected),
             Request::AccessoryApply { .. } => self.paths.accessory_change(request),
             Request::CpuProbe
             | Request::CpuApply { .. }
@@ -408,7 +419,8 @@ impl Controller {
             | Request::PolicyRestoreRevision { .. }
             | Request::PolicyImport { .. }
             | Request::PolicyMigrate { apply: true, .. } => self.policy_change(request),
-            Request::AccessoryApply { .. }
+            Request::WorkloadActivate { .. }
+            | Request::AccessoryApply { .. }
             | Request::CpuProbe
             | Request::CpuApply { .. }
             | Request::CpuRestore { .. }

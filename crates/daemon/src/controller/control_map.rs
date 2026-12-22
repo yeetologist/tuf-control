@@ -92,7 +92,7 @@ pub(super) fn report(data: &Value) -> Value {
         "brightness":entry(accessory("brightness"),"LED","level readback"),
         "overdrive":entry(accessory("overdrive"),"ASUS Armoury","flag readback"),
         "rgb":entry(accessory("rgb"),"ASUS keyboard","acknowledgement only"),
-        "automation":entry("preview","TUF Control","no workload activation")
+        "automation":entry("preview","TUF Control","no automatic activation")
     })
 }
 

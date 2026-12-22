@@ -197,6 +197,38 @@ in pkgs.testers.runNixOSTest {
     assert json.loads(machine.succeed(op('status')))['automation']['coverage']==gaming['coverage']
     machine.succeed(op('automation preview release'))
     assert decision()=='disabled'
+    store = json.loads(machine.succeed(op('policy status')))['store']
+    store['workloads']['desk'] = dict(name='Desk', required=['platform','cooling'], base=dict(
+        platform=dict(mode='set', value='quiet'), cooling=dict(mode='factory'),
+        cpu=dict(mode='unmanaged'), gpu=dict(mode='unmanaged'), display_hz=dict(mode='unmanaged')))
+    machine.succeed(f"echo '{json.dumps(store)}' >/run/policy")
+    revision = json.loads(machine.succeed(op('policy save /run/policy')))['revision']
+    activate = f'workload activate desk {revision}'
+    apply = activate+' --apply'
+    machine.fail(op(apply))
+    for selection in ['pin desk','select desk 5','select balanced']:
+        machine.succeed(op('automation preview '+selection))
+        machine.fail(op(apply))
+    selection = json.loads(machine.succeed(op('automation preview select desk')))
+    assert selection['coverage']['activation_available'] and not selection['applied'],selection
+    proposal = json.loads(machine.succeed(op(activate)))
+    assert proposal['preview']==selection['manual_activation'] and not proposal['applied'],proposal
+    assert proposal['preview']['target']==dict(profile='quiet',curves=None),proposal
+    machine.fail(op(f'workload activate desk {revision+1} --apply'))
+    machine.fail(op(f'workload activate balanced {revision} --apply'))
+    machine.fail('flock -n /run/tuf-control.lock '+op(apply))
+    profile = '/run/cpu/sys/firmware/acpi/platform_profile'
+    cooling_record = '/var/lib/tuf-control-central/cooling.json'
+    machine.succeed(f'test ! -e {cooling_record} && grep -qx balanced {profile}')
+    receipt = json.loads(machine.succeed(op(apply)))
+    assert receipt['workload_applied'] and receipt['cooling_verified'] and receipt['changed'],receipt
+    assert receipt['revision']==revision and receipt['workload']=='desk' and not receipt['automatic_restore'],receipt
+    assert not json.loads(machine.succeed(op(apply)))['changed']
+    machine.succeed(op('automation preview release'))
+    machine.fail(op(apply))
+    machine.succeed(f'grep -qx quiet {profile} && test -s {cooling_record} && test ! -e {smu}/commands && test ! -e {journal}')
+    machine.succeed(op('cooling factory balanced --apply'))
+    machine.succeed(f'grep -qx balanced {profile}')
     preview = cpu("workload balanced")
     assert not preview["applied"] and preview["preview"]["settings"]["slow_ppt_w"] == 20
     machine.succeed('systemd-run --collect --unit=writer-gate --service-type=oneshot --no-block /run/current-system/sw/bin/sleep infinity')

@@ -131,7 +131,19 @@ pub fn central_lines(result: &Simulation, report: &Value) -> Vec<String> {
     }
     rows.extend(details(result));
     if report["coverage"].is_object() {
-        rows.push("Cached checks only · Whole-workload activation unavailable".into());
+        if let Some(expected) = manual_activation(report) {
+            rows.push(format!(
+                "Manual apply once · {:?} · {} · No automatic restore",
+                expected.target.profile,
+                if expected.target.curves.is_some() {
+                    "custom fans"
+                } else {
+                    "factory fans"
+                }
+            ));
+        } else {
+            rows.push("Cached checks only · Whole-workload activation unavailable".into());
+        }
         for (key, label) in [
             ("blockers", "Blocked"),
             ("optional_unavailable", "Optional action unavailable"),
@@ -257,4 +269,20 @@ impl Timeline {
         }
         lines.extend(details(result));
     }
+}
+
+#[must_use]
+pub fn manual_activation(report: &Value) -> Option<tuf_core::automation::Activation> {
+    let expected: tuf_core::automation::Activation =
+        serde_json::from_value(report.get("manual_activation")?.clone()).ok()?;
+    (report["mode"] == "managed"
+        && report["preview_only"] == true
+        && report["persisted"] == true
+        && report["revision"] == expected.revision
+        && report["source"] == "ac"
+        && expected.source == tuf_core::policy::PowerSource::Ac
+        && report["decision"]["reason"] == "manual"
+        && report["decision"]["workload"] == expected.workload
+        && matches!(report["age_ms"].as_u64(), Some(0..15_000)))
+    .then_some(expected)
 }

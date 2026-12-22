@@ -80,7 +80,7 @@ tufctl policy history
 tufctl policy restore 0
 ```
 
-Saving, migrating, importing or restoring a policy revision never writes to hardware. Review permissions before saving a policy store. The central controller does not execute full workloads, restore CPU settings automatically or apply GPU power settings.
+Saving, migrating, importing or restoring a policy revision never writes to hardware. Review permissions before saving a policy store. Only [manual platform and cooling workloads](#apply-a-platform-and-cooling-workload-once) can run as a complete workload. No automatic CPU restoration or GPU tuning through workload selection.
 
 ### Central automation preview
 
@@ -101,6 +101,16 @@ After a change to AC or USB-C, ordinary automatic previews [wait for a confirmin
 `tufctl explain` and Quick settings show [required blockers and unavailable optional actions](docs/evidence/automation.md#cached-domain-coverage) for the selected workload. These use cached observations. An empty blocker list does **not** mean a workload was applied or can be activated automatically.
 
 With `niriSession` enabled and saved `running` or `focused` conditions, use `tufctl explain --apps` or **Check Niri windows once**. Plain status and explanations never request window lists. The sample reports window matches, not headless processes. Clicking the button or running a terminal command can itself move focus. See [privacy and limits](docs/evidence/automation.md#one-window-sample).
+
+### Apply a platform and cooling workload once
+
+Experimental, **Managed + `nativeCooling`, conventional AC only**. This is a separate hardware action, not a side effect of selecting, saving or releasing a preview. It accepts a saved workload whose current variant sets a platform profile and factory or validated custom cooling, with CPU, GPU and display explicitly `unmanaged`. Built-in workloads request CPU changes and are intentionally ineligible. See the [Desk example and admission checks](docs/evidence/automation.md#manual-platform-and-cooling-activation).
+
+1. In Quick settings choose the saved workload and **Until source change**, or use `tufctl automation preview select desk`. Check `tufctl explain --json` for `manual_activation` and the revision.
+2. Review the profile and both fan targets. `tufctl workload activate desk 3` is a preview only; substitute the actual ID and revision. Save work before applying.
+3. **Apply selection once → Confirm hardware change** or append `--apply` to that command to change hardware. Verify the receipt and `tufctl cooling status --json`. An error or lost reply is not permission to retry.
+
+**No automatic restore.** The source change ends the selection, not the settings. Release, restart and pause do not revert the transaction. To change back, preview the previous known-good workload or the previous factory profile through the cooling controls and confirm separately. Preserve the journal and investigate if verification fails. No rule, pin, timed selection, application or command can initiate this action.
 
 ### Run a command with a workload preview
 

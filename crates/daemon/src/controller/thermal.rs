@@ -297,7 +297,10 @@ impl Paths {
         Ok(())
     }
     pub(super) fn thermal_change(&self, request: &Request) -> Result<Value> {
-        let _lock = self.lock()?;
+        let lock = self.lock()?;
+        self.thermal_locked(request, &lock)
+    }
+    pub(super) fn thermal_locked(&self, request: &Request, _lock: &fs::File) -> Result<Value> {
         if self.cpu_blocks_cooling()? {
             return Err(Error::other(
                 "CPU session active or unresolved; cooling changes blocked",

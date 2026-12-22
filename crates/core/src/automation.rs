@@ -285,6 +285,8 @@ impl Scenario {
     }
 }
 
+mod activation;
+pub use activation::Activation;
 mod replay;
 pub use replay::{Replay, Step};
 mod session;

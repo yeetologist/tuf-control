@@ -2,7 +2,7 @@
 
 ## Offline decisions
 
-The reference `crates/core/src/lib.rs::Config::select` keeps a valid same-source active profile. `crates/daemon/src/main.rs::automatic` drops the active record on a source change, even for a pin, before choosing a mapped default or entering safe mode. `nix/module.nix` schedules the legacy restores on boot, power events and resume. None of those paths run in the simulator. The central policy planner already distinguishes automatic resolution from manual resolution, but the central controller does not yet apply whole workloads.
+The reference `crates/core/src/lib.rs::Config::select` keeps a valid same-source active profile. `crates/daemon/src/main.rs::automatic` drops the active record on a source change, even for a pin, before choosing a mapped default or entering safe mode. `nix/module.nix` schedules the legacy restores on boot, power events and resume. None of those paths run in the simulator. The central policy planner already distinguishes automatic resolution from manual resolution, but simulation never invokes the separate manual transaction.
 
 [Q138–160](../architecture/decisions.md#automation-and-overrides) call for one explainable winner and pins that retain an identity, not settings. `tuf_core::automation::Scenario::simulate` resolves the chosen identity through `PolicyStore::resolve_workload` for the supplied source with automatic safety restrictions, even for simulated manual choices. A pin can use a battery variant instead of carrying AC settings over. Dynamic Boost remains a manual trial. A snapshot is intent, not evidence that the controls are owned, writable or safe on the current machine.
 
@@ -59,7 +59,7 @@ Previously the controller could select Gaming without explaining that its CPU ch
 
 When there is a selection, `coverage.blockers` lists missing required actions and preconditions; `optional_unavailable` is separate. `unchanged` lists domains with no requested action. Matched cooling ownership, a writable paired target and CPU preview settings are taken from the existing sample, requiring the same revision and power source. A missing or mismatched preview is not permission to act. GPU tuning and session display actions remain unmanaged by workload automation. Dynamic Boost remains manual. `coverage` is null when no workload wins. Both the dashboard and CLI use `central_lines`.
 
-These are cached limitations, **not** a fresh execution plan or exclusive ownership check. An empty required-blocker list still has `activation_available: false`. The synthetic Managed CPU fixture selects Balanced with no required blocker, but Gaming has `cpu: backend unavailable` because the current cooling does not satisfy the CPU preview. The VM checks both explanations, matching dashboard data, and no SMU invocation or tuning journal. This does not grant command previews permission to change hardware or affect whether the unprivileged child can run.
+These are cached limitations, **not** a fresh execution plan or exclusive ownership check. An empty required-blocker list alone cannot enable activation. Only the [manual platform and cooling path](#manual-platform-and-cooling-activation) can set `activation_available: true`. The synthetic Managed CPU fixture selects Balanced with no required blocker, but Gaming has `cpu: backend unavailable` because the current cooling does not satisfy the CPU preview. The VM checks both explanations, matching dashboard data, and no SMU invocation or tuning journal. This does not grant command previews permission to change hardware or affect whether the unprivileged child can run.
 
 ## Sampling during a transaction
 
@@ -81,7 +81,7 @@ The compositor supplies other fields including titles to the unprivileged agent.
 
 ## Command lifetime
 
-[Q144–145](../architecture/decisions.md#q144--headless-workload-detection) require a real unprivileged program and a temporary workload. Whole-workload execution is unavailable, so the ordinary `run ID` syntax is deliberately rejected. `tufctl run --preview-workload ID -- PROGRAM [ARGS...]` runs **the actual program** with the caller's privileges, working directory, environment and standard streams. Only the workload is a preview. No implicit shell. Child arguments, including `--json`, are passed through without interpretation. A warning goes to stderr. Normal exits propagate the program's status, signal death uses 128 + signal, and launch/refusal errors exit 1. The command itself can have side effects; this is not a sandbox.
+[Q144–145](../architecture/decisions.md#q144--headless-workload-detection) require a real unprivileged program and a temporary workload. Command-scoped hardware execution is unavailable, so the ordinary `run ID` syntax is deliberately rejected. `tufctl run --preview-workload ID -- PROGRAM [ARGS...]` runs **the actual program** with the caller's privileges, working directory, environment and standard streams. Only the workload is a preview. No implicit shell. Child arguments, including `--json`, are passed through without interpretation. A warning goes to stderr. Normal exits propagate the program's status, signal death uses 128 + signal, and launch/refusal errors exit 1. The command itself can have side effects; this is not a sandbox.
 
 `crates/cli/src/main.rs::scoped` waits for an explicit Managed decision before launch. `tuf_protocol::command_preview` sends only a workload ID on the central socket. The daemon never receives a program or arguments and never launches a process. Root, Observe, an unknown workload, an existing command preview, a higher-priority override, recovery or exclusivity block admission. Pausing ordinary rules does not prohibit explicit commands. The session resolver uses current supply and automatic safety constraints. A manual override can supersede the command; releasing it while the wrapper remains restores the command preview.
 
@@ -110,3 +110,31 @@ Before the fix, a socket client held the first baseline permit and the process l
 `controller::benchmark::observe` now scopes `benchmark_active` to the locked starting window or supervised baseline. `controller::automation::restrictions` uses that live bit for both `Explain` and the dashboard status response. The resolver still prioritizes recovery. The shared explanation names the CPU session without implying that work started. This is not an inventory of legacy or arbitrary external work. A cached dashboard may miss a short session.
 
 Socket tests check the first permit, both views, and a separate observation window; timeout, disconnect, incorrect acknowledgement, thermal cutoff and a changed battery state must release the flag with the locks. The synthetic disabled decision returns after the session. No preview is activated.
+
+## Manual platform and cooling activation
+
+[Q191–195](../architecture/decisions.md#q191--preflight-validation-before-every-transaction) require a complete plan, ownership and a recoverable transaction. Legacy `crates/daemon/src/main.rs::activate` accepts a profile or draft, snapshots multiple domains, runs the legacy machine and records an active profile for later restores. The Managed path deliberately **does not** invoke that machine, save an active profile or schedule a restore. Before this change `cooling workload ID --apply` could apply just the thermal portion of a larger profile. It still reports `workload_applied: false`. Only a separate confirmed `WorkloadActivate` can report a complete workload, and only if the existing verified thermal transaction covers all of it.
+
+Example entry for the `workloads` object of a v2 store, not a full policy file:
+
+```json
+{
+  "desk": {
+    "name": "Desk",
+    "required": ["platform", "cooling"],
+    "base": {
+      "platform": {"mode": "set", "value": "quiet"},
+      "cooling": {"mode": "factory"},
+      "cpu": {"mode": "unmanaged"},
+      "gpu": {"mode": "unmanaged"},
+      "display_hz": {"mode": "unmanaged"}
+    }
+  }
+}
+```
+
+`core::automation::Simulation::activation` checks the **resolved** AC variant. It must be a saved, source-scoped manual selection, not a rule, default, command, pin or timed preview. No required domain outside platform and cooling, no Dynamic Boost request, no indirect preserve/stock action or optional tuning silently skipped. Unmanaged means no request, not proof of unchanged clocks or limits: platform changes themselves can affect firmware behavior. No SMU, GPU, display or charge command. An active command scope, one-time charge, unavailable charge ownership, recovery or an exclusive session prevents offering the action. No window sample can authorize it. A cached offer is not a write permit.
+
+The dashboard binds confirmation to the full proposal. The CLI requires the workload ID and saved revision and obtains a fresh matching proposal from `Explain` on each invocation. Both use the trusted central socket. Under the writer and process locks `Controller::activate` checks legacy interruption and undervolt markers, refreshes observations, recomputes the current decision and compares the complete expected proposal, including source, revision, observed fan tables and target. `Paths::thermal_locked` checks the policy again and uses the [existing thermal transaction](cooling.md) for writer and source checks, journal, paired readback and bounded failure recovery. No second writer or replay on power events, resume, shutdown or restart. A matching target returns `changed: false`. The transaction receipt is not ongoing ownership, fan motion or a guarantee that settings will persist. The preview and its lifetime do not own a restoration job.
+
+Tests: `server/tests/activation.rs` uses an AC variant overriding Balanced to Quiet. It covers wrong mode, forged target, competing lock, stale revision and fan context, interruption, manual release, pin, timer, AC loss and return, successful receipt and no-op readback. `nix/test-cpu.nix` checks the installed unprivileged CLI with a synthetic Desk entry, refusal without selection, ID and revision mismatches, no writes on preview, Balanced → Quiet, unchanged repeat, release without restore and explicit return to factory Balanced. The guest checks that no SMU call or CPU journal appears. GUI coverage checks proposal matching and permissions, not physical clicks. No laptop workload activation, automatic switching or cross-domain restoration verified.

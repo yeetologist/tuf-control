@@ -103,6 +103,9 @@ pub enum Request {
     ExplainApps {
         apps: tuf_core::automation::Applications,
     },
+    WorkloadActivate {
+        expected: tuf_core::automation::Activation,
+    },
     AutomationPreview {
         change: tuf_core::automation::Action,
     },
@@ -210,6 +213,7 @@ fn submit(request: Request, timeout: Duration) -> Result<UnixStream> {
             | Request::CommandPreview { .. }
             | Request::ApplicationRules {}
             | Request::ExplainApps { .. }
+            | Request::WorkloadActivate { .. }
             | Request::AutomationPreview { .. }
             | Request::GpuCurve {}
             | Request::GpuAudit {}
@@ -288,6 +292,7 @@ fn reject_unknown() -> Result<()> {
         r#"{"version":1,"request":{"op":"benchmark_window","duration":50}}"#,
         r#"{"version":1,"request":{"op":"benchmark_sensors","apply":true}}"#,
         r#"{"version":1,"request":{"op":"command_preview","workload":"gaming","argv":["exec"]}}"#,
+        r#"{"version":1,"request":{"op":"workload_activate","workload":"gaming","apply":true}}"#,
         r#"{"version":1,"request":{"op":"explain","source":"ac"}}"#,
         r#"{"version":1,"request":{"op":"automation_preview","change":{"action":"pin","workload":"gaming","apply":true}}}"#,
         r#"{"version":1,"request":{"op":"gpu_probe","wake":true}}"#,

@@ -350,3 +350,60 @@ fn external_power_requires_fresh_confirmation_but_loss_is_immediate() {
         assert_eq!(steps[i].result.decision.workload(), Some("silent"));
     }
 }
+
+#[test]
+fn manual_activation_never_skips_other_domains_or_the_ac_variant() {
+    use crate::policy::{Domain, GpuPolicy};
+    let before = serde_json::from_value(json!({"profile":"balanced",
+        "cpu":{"enabled":false,"temp_c":vec![0;8],"pwm":vec![0;8]},
+        "gpu":{"enabled":false,"temp_c":vec![0;8],"pwm":vec![0;8]}}))
+    .unwrap();
+    let mut store = PolicyStore {
+        revision: 1,
+        ..PolicyStore::default()
+    };
+    let mut s = scenario();
+    s.manual = Some(Manual {
+        workload: "gaming".into(),
+        lifetime: Lifetime::UntilSourceChange(PowerSource::Ac),
+    });
+    assert!(s.simulate(&store).unwrap().activation(before).is_none());
+    let w = store.workloads.get_mut("gaming").unwrap();
+    w.base.cpu = CpuPolicy::Unmanaged;
+    w.base.gpu = GpuPolicy::Unmanaged;
+    w.base.display_hz = Control::Unmanaged;
+    w.required = vec![Domain::Platform, Domain::Cooling];
+    assert!(
+        s.simulate(&store)
+            .unwrap()
+            .activation(before)
+            .unwrap()
+            .target
+            .curves
+            .is_some()
+    );
+    for variant in [
+        json!({"gpu":{"mode":"stock"}}),
+        json!({"cpu":{"mode":"preserve"}}),
+        json!({"display_hz":{"mode":"set","value":165}}),
+        json!({"dynamic_boost_trial":true}),
+        json!({"platform":{"mode":"stock"}}),
+        json!({"cooling":{"mode":"unmanaged"}}),
+    ] {
+        let mut candidate = store.clone();
+        candidate
+            .workloads
+            .get_mut("gaming")
+            .unwrap()
+            .variants
+            .insert(PowerSource::Ac, serde_json::from_value(variant).unwrap());
+        assert!(s.simulate(&candidate).unwrap().activation(before).is_none());
+    }
+    store
+        .workloads
+        .get_mut("gaming")
+        .unwrap()
+        .required
+        .push(Domain::Cpu);
+    assert!(s.simulate(&store).unwrap().activation(before).is_none());
+}
