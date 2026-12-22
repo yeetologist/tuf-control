@@ -130,7 +130,7 @@ impl Backend for Fake {
     }
     fn limits(&self) -> Result<Limits> {
         self.event("read")?;
-        if self.delay.get() > 0 {
+        if self.limits.get() != self.old && self.delay.get() > 0 {
             self.delay.set(self.delay.get() - 1);
             return Ok(self.old);
         }
@@ -161,6 +161,7 @@ fn delayed_limits_are_rechecked_after_boost_before_negative_co() -> Result<()> {
             "co-0",
             "epp-0",
             "epp-1",
+            "read",
             "set",
             "read",
             "read",
@@ -323,5 +324,40 @@ fn retained_reduction_disables_boost_without_rewriting_limits_or_preferences() -
             !j.can_retain() && !j.restore_allowed("same", j.source, j.cooling, &hw.frequency()?)
         );
     }
+    Ok(())
+}
+
+#[test]
+fn restore_refuses_limit_drift_after_staging_preferences() -> Result<()> {
+    let (hw, mut restore) = setup();
+    std::mem::swap(&mut restore.before, &mut restore.target);
+    restore.workload = None;
+    restore.co_steps = 0;
+    hw.frequency.replace(restore.before.frequency.clone());
+    hw.limits.set(restore.before.limits);
+    let changed = Limits {
+        stapm_w: 19,
+        ..restore.before.limits
+    };
+    let result = transaction::execute(&hw, &restore, |stage| {
+        if stage == Stage::Limits {
+            hw.limits.set(changed);
+        }
+        Ok(())
+    });
+    assert!(
+        result.is_err(),
+        "unexpected restoration to {:?}",
+        hw.limits.get()
+    );
+    assert!(transaction::fallback(&hw, &restore).is_err());
+    assert_eq!(hw.limits.get(), changed);
+    assert_eq!(hw.frequency()?, restore.before.frequency.with_boost(false));
+    assert!(
+        !hw.trace
+            .borrow()
+            .iter()
+            .any(|s| matches!(s.as_str(), "set" | "boost-on" | "co--5"))
+    );
     Ok(())
 }

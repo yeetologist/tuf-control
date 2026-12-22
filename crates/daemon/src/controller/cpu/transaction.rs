@@ -77,7 +77,9 @@ pub(super) fn execute(
     let staged = after.with_boost(false);
     set_preferences(hw, &off, &staged)?;
     checkpoint(Stage::Limits)?;
-    verify(hw, &staged)?;
+    if !check_limits(hw, &staged, j.before.limits)? {
+        return Err(Error::other("CPU limits changed before write"));
+    }
     hw.set_limits(j.target.limits)?;
     wait_limits(hw, &staged, j.target.limits)?;
     checkpoint(Stage::Boost)?;

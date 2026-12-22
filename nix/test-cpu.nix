@@ -30,7 +30,8 @@ let
       --info)
         read -r stapm slow fast temp < limits
         if test -s drift-next; then
-          echo '64 70 80 93' > limits
+          read -r replacement <drift-next
+          echo "$replacement" > limits
           : > drift-next
         fi
         printf '| STAPM LIMIT | %s.000 | stapm-limit |\n' "$stapm"
@@ -354,7 +355,7 @@ in pkgs.testers.runNixOSTest {
     assert all(p['epp']=='balance_power' for p in check['requested']['frequency']['policies'])
     assert check['co_readback'] is None and not any(check[k] for k in ['applied','run_available','started','restoration_verified'])
     assert machine.succeed(f'cat {smu}/commands').splitlines()==['--info']*2
-    machine.succeed(f'echo 1 >{smu}/drift-next')
+    machine.succeed(f"echo '64 70 80 93' >{smu}/drift-next")
     assert 'limits or policy changed' in machine.fail(op(candidate)+' 2>&1')
     assert machine.succeed(f'cat {smu}/commands').splitlines()==['--info']*4
     machine.succeed(f"test ! -e {journal} && grep -qx '64 70 80 93' {smu}/limits && echo '65 70 80 93' >{smu}/limits")
@@ -398,6 +399,17 @@ in pkgs.testers.runNixOSTest {
     assert cpu("restore")["preview"] == before
     assert cpu("restore --apply")["verified"] == before
     assert cpu("status")["journal"]["co_locked"]
+    with subtest('Refuse to overwrite limits changed during restore preparation'):
+        cpu("workload balanced --apply")
+        count = machine.succeed(f"grep -c '^--stapm-limit=' {smu}/commands")
+        machine.succeed(f"echo '19 20 25 80' >{smu}/drift-next")
+        assert 'CPU limits changed before write' in machine.fail(op('cpu restore --apply')+' 2>&1')
+        assert machine.succeed(f"grep -c '^--stapm-limit=' {smu}/commands")==count
+        machine.succeed(f"grep -qx '19 20 25 80' {smu}/limits && grep -qx 0 {freq}/boost && grep -qx balance_power {freq}/policy0/energy_performance_preference")
+        failed = cpu('status')['journal']
+        assert failed['stage']=='incomplete' and failed['co_locked'],failed
+        machine.fail(op('cpu restore --apply'))
+        assert cpu('reduce --apply')['recovery_incomplete']
     cpu("workload balanced --apply")
     cpu("reduce --keep-snapshot --apply")
     machine.succeed(f"echo '19 20 25 80' >{smu}/limits")
