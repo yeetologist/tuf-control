@@ -3,6 +3,7 @@ pub mod automation;
 pub mod benchmark;
 pub mod charging;
 pub mod cooling;
+pub mod coordinated;
 pub mod cpu;
 pub mod display;
 pub mod graphics;
