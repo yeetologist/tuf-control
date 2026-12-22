@@ -277,6 +277,7 @@ fn is_central_only(req: &Request) -> bool {
             | Request::CommandPreview { .. }
             | Request::ApplicationRules {}
             | Request::ExplainApps { .. }
+            | Request::WorkloadRestore { .. }
             | Request::WorkloadActivate { .. }
             | Request::AutomationPreview { .. }
             | Request::PolicyStatus

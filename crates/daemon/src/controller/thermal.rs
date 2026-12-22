@@ -300,7 +300,15 @@ impl Paths {
         let lock = self.lock()?;
         self.thermal_locked(request, &lock)
     }
-    pub(super) fn thermal_locked(&self, request: &Request, _lock: &fs::File) -> Result<Value> {
+    pub(super) fn thermal_locked(&self, request: &Request, lock: &fs::File) -> Result<Value> {
+        self.apply_thermal(request, lock, None)
+    }
+    pub(super) fn apply_thermal(
+        &self,
+        request: &Request,
+        _lock: &fs::File,
+        restore: Option<State>,
+    ) -> Result<Value> {
         if self.cpu_blocks_cooling()? {
             return Err(Error::other(
                 "CPU session active or unresolved; cooling changes blocked",
@@ -362,6 +370,19 @@ impl Paths {
                 profile: target.profile,
                 ..inactive
             };
+        }
+        if let Some(snapshot) = restore {
+            let last = previous.ok_or_else(|| Error::other("missing restore journal"))?;
+            if last.boot != session.boot
+                || last.source != session.source
+                || last.stage != Stage::Verified
+                || last.failure.is_some()
+                || last.before != snapshot
+                || last.target != session.before
+                || desired != snapshot
+            {
+                return Err(Error::other("thermal journal no longer matches snapshot"));
+            }
         }
         let mut journal = Journal {
             inactive,

@@ -53,6 +53,7 @@ Legacy only: gpu list | gpu mode Hybrid|AsusMuxDgpu|Integrated | screen 60|165
 run --preview-workload ID -- PROGRAM [ARGS...] (runs the real program; workload preview only)
 explain [--apps [--stable|--watch]] (watch: preview until Ctrl+C; stable: switch focus within 3 seconds) | automation preview pause|resume|release|pin ID|select ID [MINUTES] (session preview, no apply)
 workload activate ID REVISION [--apply] (saved manual AC selection, platform and cooling only)
+workload restore RESTORE_ID [--apply] (one use, prior profile and both fan settings)
 automation simulate|replay FILE [--policy STORE] (offline preview only)
 Legacy only: automation enable|disable|map BATTERY USB_C AC
 undervolt lock|allow-experimental|restore-experimental|reset
@@ -300,6 +301,19 @@ fn run(a: &[&str], interactive: bool) -> Result<()> {
     show(&out)
 }
 fn activation(args: &[&str]) -> Result<Value> {
+    if let ["restore", id, flags @ ..] = args {
+        if !matches!(flags, [] | ["--apply"]) {
+            return Err(Error::other(HELP));
+        }
+        let report = call(Request::Explain {})?;
+        let expected = tuf_protocol::automation::workload_restore(&report)
+            .filter(|r| r.id == *id)
+            .ok_or_else(|| Error::other("no matching workload restore; check tufctl explain"))?;
+        if flags.is_empty() {
+            return Ok(json!({"preview":expected,"applied":false,"scope":"platform_and_cooling"}));
+        }
+        return call(Request::WorkloadRestore { expected });
+    }
     let ["activate", id, revision, flags @ ..] = args else {
         return Err(Error::other(HELP));
     };

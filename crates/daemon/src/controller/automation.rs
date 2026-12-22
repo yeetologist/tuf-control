@@ -1,3 +1,4 @@
+mod restore;
 use super::Controller;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use serde_json::{Value, json};
@@ -16,6 +17,7 @@ use tuf_core::{
 pub(super) struct State {
     session: Session,
     command: Option<Scope>,
+    restore: Option<tuf_core::automation::WorkloadRestore>,
 }
 
 struct Scope {
@@ -28,6 +30,7 @@ impl State {
     pub(super) fn initial(data: &Value) -> Self {
         let mut state = Self::default();
         state.session.observe(source(data), tuf_protocol::now_ms());
+        state.check_restore(data);
         state
     }
     pub(super) fn command_active(&mut self) -> Result<bool> {
@@ -192,11 +195,12 @@ impl Controller {
     pub(crate) fn wake(&self) -> Result<()> {
         self.wake_generation
             .fetch_add(1, std::sync::atomic::Ordering::Release);
-        self.automation
+        let mut state = self
+            .automation
             .lock()
-            .map_err(|_| Error::other("preview unavailable"))?
-            .session
-            .wake(tuf_protocol::now_ms());
+            .map_err(|_| Error::other("preview unavailable"))?;
+        state.restore = None;
+        state.session.wake(tuf_protocol::now_ms());
         Ok(())
     }
 
@@ -206,6 +210,7 @@ impl Controller {
             .lock()
             .map_err(|_| Error::other("preview unavailable"))?;
         state.session.observe(source(data), tuf_protocol::now_ms());
+        state.check_restore(data);
         state.reap()
     }
 
@@ -261,16 +266,17 @@ impl Controller {
             }
             None => (),
         }
-        let evidence = Evidence {
-            applications: apps,
-            command: command.as_deref(),
-        };
         let active = self
             .benchmark_active
             .load(std::sync::atomic::Ordering::Acquire);
         let (mut limits, session_blocker) = restrictions(data, active);
         let blocker = self.paths.benchmark_clear().err();
         limits.recovery |= blocker.is_some();
+        let unrestricted = !limits.recovery && !limits.exclusive;
+        let evidence = Evidence {
+            applications: apps,
+            command: command.as_deref(),
+        };
         let decision = session
             .explain(&store, source, now, battery, limits, evidence)
             .map_err(Error::other)?;
@@ -282,19 +288,19 @@ impl Controller {
         current.commit(action, &session, &decision.decision, store.revision)?;
         let confirmed = session.confirmed(source);
         let eligibility = current.eligibility(confirmed, persisted, apps);
+        let restore = current
+            .restore
+            .clone()
+            .filter(|_| eligibility.is_ok() && unrestricted);
         drop(current);
         let mut report = json!(decision);
-        report["source_confirmed"] = json!(confirmed);
-        report["coverage"] = json!(coverage);
-        if report["coverage"].is_object() {
-            match eligibility.and_then(|()| activation(data, &decision)) {
-                Ok(expected) => {
-                    report["manual_activation"] = json!(expected);
-                    report["coverage"]["activation_available"] = json!(true);
-                }
-                Err(reason) => report["coverage"]["activation_blocker"] = json!(reason),
-            }
+        if let Some(offer) =
+            restore.filter(|r| r.revision == store.revision && restore::matches(data, r))
+        {
+            report["workload_restore"] = json!(offer);
         }
+        report["source_confirmed"] = json!(confirmed);
+        proposals(&mut report, coverage, eligibility, data, &decision);
         report["session_blocker"] = json!(session_blocker);
         report["benchmark_active"] = json!(active);
         if let Some(error) = blocker {
@@ -381,6 +387,25 @@ fn recovery_takes_priority_over_a_running_trial_and_benchmark() {
     assert_eq!(reason, Some("Charging state needs review"));
 }
 
+fn proposals(
+    report: &mut Value,
+    coverage: Option<Value>,
+    eligibility: std::result::Result<(), &'static str>,
+    data: &Value,
+    decision: &Simulation,
+) {
+    report["coverage"] = coverage.unwrap_or(Value::Null);
+    if report["coverage"].is_object() {
+        match eligibility.and_then(|()| activation(data, decision)) {
+            Ok(expected) => {
+                report["manual_activation"] = json!(expected);
+                report["coverage"]["activation_available"] = json!(true);
+            }
+            Err(reason) => report["coverage"]["activation_blocker"] = json!(reason),
+        }
+    }
+}
+
 fn activation(
     data: &Value,
     decision: &Simulation,
@@ -414,6 +439,9 @@ fn activation(
 impl Controller {
     pub(super) fn activate(&self, expected: &Activation) -> Result<Value> {
         let lock = self.paths.lock()?;
+        let generation = self
+            .wake_generation
+            .load(std::sync::atomic::Ordering::Acquire);
         self.paths.legacy_clear()?;
         self.refresh()?;
         let current = self.explain(&self.status()?, None, None)?;
@@ -434,7 +462,11 @@ impl Controller {
             source: expected.source,
             workload: Some((expected.workload.clone(), expected.revision)),
         };
+        let id = std::fs::read_to_string("/proc/sys/kernel/random/uuid")?
+            .trim()
+            .to_owned();
         let mut result = self.paths.thermal_locked(&request, &lock)?;
+        self.record_restore(expected, id, generation, &mut result)?;
         result["workload_applied"] = json!(true);
         result["workload"] = json!(expected.workload);
         result["revision"] = json!(expected.revision);

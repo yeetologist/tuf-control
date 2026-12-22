@@ -27,6 +27,17 @@ pub struct Target {
 }
 
 impl FanState {
+    fn curve(self) -> Option<CoolingCurve> {
+        let mut duty_percent = [0; 8];
+        for (duty, pwm) in duty_percent.iter_mut().zip(self.pwm) {
+            *duty = u8::try_from(u16::from(pwm) * 100 / 255).ok()?;
+        }
+        Some(CoolingCurve {
+            temp_c: self.temp_c,
+            duty_percent,
+        })
+    }
+
     fn custom(curve: CoolingCurve) -> Option<Self> {
         if !curve.valid() || curve.duty_percent[0] == 0 {
             return None;
@@ -44,6 +55,23 @@ impl FanState {
 }
 
 impl State {
+    #[must_use]
+    pub fn restore_target(self) -> Option<Target> {
+        let curves = match (self.cpu.enabled, self.gpu.enabled) {
+            (true, true) => Some(CoolingPreset {
+                cpu: self.cpu.curve()?,
+                gpu: self.gpu.curve()?,
+            }),
+            (false, false) => None,
+            _ => return None,
+        };
+        let target = Target {
+            profile: self.profile,
+            curves,
+        };
+        (target.resolve(self)? == self).then_some(target)
+    }
+
     #[must_use]
     pub const fn factory(self) -> Self {
         Self {
@@ -110,4 +138,23 @@ fn firmware_data_and_saved_zero_duty_cannot_bypass_custom_validation() {
     }
     curve.temp_c[1] = curve.temp_c[0];
     assert!(FanState::custom(curve).is_none());
+}
+
+#[test]
+fn restore_requires_both_flags_and_exact_validated_curve_round_trip() {
+    let fan = FanState::custom(CoolingPreset::default().cpu).unwrap();
+    let mut state = State {
+        cpu: fan,
+        gpu: fan,
+        profile: PlatformProfile::Quiet,
+    };
+    assert_eq!(state.restore_target().unwrap().resolve(state), Some(state));
+    state.cpu.pwm[2] -= 1;
+    assert!(state.restore_target().is_none());
+    state.cpu.enabled = false;
+    assert!(state.restore_target().is_none());
+    assert_eq!(state.factory().restore_target().unwrap().curves, None);
+    state.cpu.enabled = true;
+    state.cpu.pwm[0] = 0;
+    assert!(state.restore_target().is_none());
 }

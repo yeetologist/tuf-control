@@ -258,3 +258,46 @@ unchanged outputs and started a fresh watch. Policy change and display trial
 terminated later watches. The three subscriptions added no `Windows` requests
 or display commands. Full display snapshot rollback, interrupted trial refusal
 and timeout restoration still passed. This is not live Niri or GUI evidence.
+
+## One-use workload restore
+
+The original Desk guest had only `cooling factory balanced --apply` after
+release. That was a new request, not rollback of the preceding transaction,
+and would not restore a user's custom curve. `server/tests/activation.rs`
+reproduced the missing offer. [Q194](../architecture/decisions.md#q194--per-domain-rollback)
+requires domain-specific recovery. Only the already supported manual platform
+and cooling workload is eligible. Release, pause, unplug, expiry and undoing
+a *policy edit* still do not apply a restore.
+
+`Controller::activate` retains one volatile offer after a changed, verified
+transaction. No-op activation does not overwrite the existing offer. The
+receipt ID identifies the offer, not permission to write. `tufctl explain`
+and Quick Settings show availability. Preview using `tufctl workload restore
+RESTORE_ID` (no `--apply`). Review the previous profile, both fan enables,
+temperatures and raw PWM values. An explicit `--apply` or a second GUI
+confirmation submits the complete offer. It is not a CPU, GPU, charge or
+display transaction and does not modify the manual selection or saved policy.
+
+`automation/restore.rs` rechecks the AC source, freshness, revision, session
+conflicts, observed target and verified journal under the existing locks.
+The server takes the original snapshot from its own offer, not the client.
+No restore survives daemon restart or wake; another direct cooling request,
+source change, lost ownership, drift or a changed policy can invalidate it.
+If the ID is missing or stale, inspect current settings and recovery state.
+Never copy back a journal or automatically retry. An offer is consumed before
+attempting the transaction, not recreated from a journal after interruption.
+
+`State::restore_target` permits factory cooling or a pair of custom fans
+that round-trip through validated policy curves to exactly the original PWM
+values. Mixed enables, unsafe points and lossy conversion are not accepted.
+`Paths::apply_thermal` checks boot, source, journal, device identity, current
+readback and the full resolved target including inactive tables before
+writing. The same two-fan transaction, failure recovery and pending journal
+rules apply. Matching final settings are not verified physical fan response.
+
+Tests cover factory and custom snapshots, changed ID or target, one-use
+replay, wake, restart, boot change, source loss, benchmark marker, stale
+revision, incomplete journal and drift. Quick Settings permission tests use
+both cache ages and the exact offer. `test-cpu` exercises the packaged CLI
+preview, busy lock, released selection, restore and replay refusal without
+SMU activity. No live activation, restore or GUI clicks.

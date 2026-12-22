@@ -116,6 +116,9 @@ pub enum Request {
     ExplainApps {
         apps: tuf_core::automation::Applications,
     },
+    WorkloadRestore {
+        expected: tuf_core::automation::WorkloadRestore,
+    },
     WorkloadActivate {
         expected: tuf_core::automation::Activation,
     },
@@ -228,6 +231,7 @@ fn submit(request: Request, timeout: Duration) -> Result<UnixStream> {
             | Request::CommandPreview { .. }
             | Request::ApplicationRules {}
             | Request::ExplainApps { .. }
+            | Request::WorkloadRestore { .. }
             | Request::WorkloadActivate { .. }
             | Request::AutomationPreview { .. }
             | Request::GpuCurve {}

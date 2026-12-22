@@ -166,6 +166,10 @@ impl Controller {
             return matches!(self, Self::Central(s) if s.permits_cpu(&Request::CpuProbe) && *revision > 0 &&
                 tuf_protocol::cpu_preview(&s.data["cpu"], workload).is_ok_and(|p| p.revision == *revision && p.settings.curve_optimizer_steps == 0));
         }
+        if let Request::WorkloadRestore { expected } = request {
+            return matches!(self, Self::Central(s) if s.managed()
+                && tuf_protocol::automation::workload_restore(&s.data["automation"]).as_ref() == Some(expected));
+        }
         if let Request::WorkloadActivate { expected } = request {
             return matches!(self, Self::Central(s) if s.managed()
                 && tuf_protocol::automation::manual_activation(&s.data["automation"]).as_ref() == Some(expected));
@@ -332,6 +336,8 @@ fn request(req: Request) -> Result<(String, Option<Value>), String> {
         }
     } else if v["revalidated"] == true {
         "Factory state revalidated • No hardware writes".into()
+    } else if v["workload_restored"] == true && v["cooling_verified"] == true {
+        "Previous platform and both fan settings restored · Physical response unverified".into()
     } else if v["workload_applied"] == true && v["cooling_verified"] == true {
         format!(
             "{} · Platform and both fan settings verified · Physical response unverified · No automatic restore",
@@ -619,6 +625,36 @@ mod tests {
             let mut changed = data.clone();
             *changed.pointer_mut(path).unwrap() = value;
             assert!(!central(changed).permits(&request));
+        }
+    }
+
+    #[test]
+    fn restore_requires_the_exact_active_offer_on_fresh_ac() {
+        let mut data = managed();
+        let fan = json!({"enabled":false,"temp_c":vec![0;8],"pwm":vec![0;8]});
+        let offer = json!({"id":"one", "workload":"desk","revision":2,
+            "restore":{"cpu":fan,"gpu":fan,"profile":"balanced"},
+            "current":{"cpu":fan,"gpu":fan,"profile":"quiet"}});
+        let req = Request::WorkloadRestore {
+            expected: serde_json::from_value(offer.clone()).unwrap(),
+        };
+        data["automation"] = json!({"workload_restore":offer,"mode":"managed","persisted":true,"preview_only":true,
+            "source":"ac","source_confirmed":true,"revision":2,"age_ms":1,"applied":false,"application_sample":false});
+        assert!(central(data.clone()).permits(&req));
+        for (path, new) in [
+            ("/age_ms", json!(15_000)),
+            ("/automation/age_ms", json!(15_000)),
+            ("/automation/source", json!("battery")),
+            ("/automation/revision", json!(3)),
+            ("/automation/workload_restore/id", json!("two")),
+            (
+                "/automation/workload_restore/restore/profile",
+                json!("performance"),
+            ),
+        ] {
+            let mut stale = data.clone();
+            *stale.pointer_mut(path).unwrap() = new;
+            assert!(!central(stale).permits(&req));
         }
     }
 

@@ -114,6 +114,8 @@ Experimental, **Managed + `nativeCooling`, conventional AC only**. This is a sep
 
 **No automatic restore.** The source change ends the selection, not the settings. Release, restart and pause do not revert the transaction. To change back, preview the previous known-good workload or the previous factory profile through the cooling controls and confirm separately. Preserve the journal and investigate if verification fails. No rule, pin, timed selection, application or command can initiate this action.
 
+After a changed manual platform and cooling workload, `tufctl explain` may offer a [one-use restore](docs/evidence/automation.md#one-use-workload-restore). Preview with `tufctl workload restore RESTORE_ID` using the displayed ID. Review the previous profile and both fans; only explicit `--apply` or a second Quick Settings confirmation requests the write. This is not a factory reset. A wake, daemon restart, source change or drift can invalidate the offer.
+
 ### Run a command with a workload preview
 
 ```sh

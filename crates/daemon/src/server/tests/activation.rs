@@ -243,3 +243,111 @@ fn unreadable_dynamic_boost_state_explains_and_blocks_a_saved_offer() -> Result<
     assert!(!f.0.join("cooling.json").exists());
     Ok(())
 }
+
+#[test]
+fn changed_workload_offers_a_single_explicit_restore_after_release() -> Result<()> {
+    let f = Fixture::new("activation-undo")?;
+    let c = Controller::new(cooling_fixture(&f)?, "managed");
+    save(&c)?;
+    let before = c.handle(&Request::CoolingStatus)?["observed"].clone();
+    let receipt = c.handle(&select(&c)?)?;
+    assert!(receipt["restore_id"].is_string());
+    c.handle(&Request::AutomationPreview {
+        change: Action::Release {},
+    })?;
+    let info = c.handle(&Request::Explain {})?;
+    assert_eq!(info["workload_restore"]["id"], receipt["restore_id"]);
+    assert_eq!(info["workload_restore"]["restore"], before);
+    let expected = tuf_protocol::automation::workload_restore(&info).unwrap();
+    let restore = Request::WorkloadRestore {
+        expected: expected.clone(),
+    };
+    let mut forged = expected;
+    forged.restore.profile = PlatformProfile::Performance;
+    assert!(round_trip(&c, Request::WorkloadRestore { expected: forged })?["error"].is_string());
+    let restored = &round_trip(&c, restore.clone())?["result"];
+    assert_eq!(restored["workload_restored"], true, "{restored}");
+    assert_eq!(restored["observed"], before);
+    assert_eq!(c.handle(&Request::CoolingStatus)?["observed"], before);
+    assert!(round_trip(&c, restore)?["error"].is_string());
+    assert!(c.handle(&Request::Explain {})?["workload_restore"].is_null());
+    Ok(())
+}
+
+fn restore_request(c: &Controller) -> Result<Request> {
+    let report = c.handle(&Request::Explain {})?;
+    let expected = tuf_protocol::automation::workload_restore(&report)
+        .ok_or_else(|| Error::other("expected a valid restore"))?;
+    Ok(Request::WorkloadRestore { expected })
+}
+
+#[test]
+fn restore_reconstructs_validated_custom_curves_and_invalidates_old_offers() -> Result<()> {
+    let f = Fixture::new("restore-curves")?;
+    let c = Controller::new(cooling_fixture(&f)?, "managed");
+    save(&c)?;
+    let before = c.handle(&Request::CoolingStatus)?;
+    let custom = tuf_protocol::cooling_request(
+        &before,
+        tuf_core::cooling::Target {
+            profile: PlatformProfile::Balanced,
+            curves: Some(tuf_core::policy::CoolingPreset::default()),
+        },
+        None,
+    )?;
+    let baseline = c.handle(&custom)?["observed"].clone();
+    assert_eq!(baseline["cpu"]["enabled"], true);
+    c.handle(&select(&c)?)?;
+    let undo = restore_request(&c)?;
+    assert_eq!(c.handle(&undo)?["observed"], baseline);
+    assert_eq!(c.handle(&Request::CoolingStatus)?["observed"], baseline);
+    c.handle(&select(&c)?)?;
+    let next = restore_request(&c)?;
+    assert!(c.handle(&undo).is_err());
+    c.wake()?;
+    assert!(c.handle(&next).is_err());
+    assert!(restore_request(&c).is_err());
+    Ok(())
+}
+
+#[test]
+fn restore_refuses_interrupted_foreign_or_changed_state() -> Result<()> {
+    for cause in [
+        "power", "boot", "marker", "journal", "drift", "revision", "restart",
+    ] {
+        let f = Fixture::new(&format!("restore-{cause}"))?;
+        let c = Controller::new(cooling_fixture(&f)?, "managed");
+        save(&c)?;
+        c.handle(&select(&c)?)?;
+        let undo = restore_request(&c)?;
+        let path = f.0.join("cooling.json");
+        let profile = f.paths().sys.join("firmware/acpi/platform_profile");
+        let c = match cause {
+            "restart" => {
+                let mut p = f.paths();
+                p.cooling = true;
+                Controller::new(p, "managed")
+            }
+            _ => c,
+        };
+        match cause {
+            "power" => fs::write(f.paths().sys.join("class/power_supply/ACAD/online"), "0")?,
+            "boot" => fs::write(&f.paths().boot, "other-boot")?,
+            "marker" => fs::write(f.paths().benchmark, "busy")?,
+            "journal" => {
+                let mut j: Value = serde_json::from_slice(&fs::read(&path)?)?;
+                j["stage"] = json!("incomplete");
+                fs::write(&path, serde_json::to_vec(&j)?)?;
+            }
+            "drift" => fs::write(&profile, "performance")?,
+            "revision" => save(&c)?,
+            _ => (),
+        }
+        let original = fs::read(&path)?;
+        let observed = fs::read(&profile)?;
+        assert!(round_trip(&c, undo)?["error"].is_string(), "{cause}");
+        assert_eq!(fs::read(&path)?, original);
+        assert_eq!(fs::read(&profile)?, observed);
+    }
+    Ok(())
+}

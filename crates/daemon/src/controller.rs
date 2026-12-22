@@ -322,6 +322,7 @@ impl Controller {
         self.check_trial()?;
         let result = match request {
             Request::WorkloadActivate { expected } => self.activate(expected),
+            Request::WorkloadRestore { expected } => self.restore_workload(expected),
             Request::AccessoryApply { .. } => self.paths.accessory_change(request),
             Request::CpuProbe
             | Request::CpuApply { .. }
@@ -330,6 +331,7 @@ impl Controller {
             | Request::CpuReduceKeep { .. }
             | Request::CpuReduce => self.paths.cpu_change(request),
             Request::CoolingApply { .. } | Request::CoolingRevalidate { .. } => {
+                self.clear_restore()?;
                 self.paths.thermal_change(request)
             }
             _ => self.paths.execute(request),
@@ -428,6 +430,7 @@ impl Controller {
             | Request::PolicyImport { .. }
             | Request::PolicyMigrate { apply: true, .. } => self.policy_change(request),
             Request::WorkloadActivate { .. }
+            | Request::WorkloadRestore { .. }
             | Request::AccessoryApply { .. }
             | Request::CpuProbe
             | Request::CpuApply { .. }

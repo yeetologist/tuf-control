@@ -227,6 +227,51 @@ impl Panel {
         }));
     }
 
+    fn manual_restore(&self, info: &serde_json::Value, cx: &mut Context<Self>) -> Div {
+        let Some(expected) = tuf_protocol::automation::workload_restore(info) else {
+            return col();
+        };
+        let id = format!("restore-{}", expected.id);
+        let armed = self.confirm.as_ref() == Some(&id);
+        let mut view = col().child(format!(
+            "Before {} · Restore {:?} profile",
+            expected.workload, expected.restore.profile
+        ));
+        if expected.restore.cpu.enabled {
+            for (name, fan) in [("CPU", expected.restore.cpu), ("GPU", expected.restore.gpu)] {
+                view = view.child(format!(
+                    "{name} °C {:?} · raw PWM {:?}",
+                    fan.temp_c, fan.pwm
+                ));
+            }
+        } else {
+            view = view.child("Factory cooling · Both custom curves disabled");
+        }
+        view.child(button(
+            "restore-workload",
+            if armed {
+                "Confirm hardware restore"
+            } else {
+                "Restore previous profile and fans"
+            },
+            armed,
+            cx,
+            move |panel, cx| {
+                if armed {
+                    panel.send(
+                        Request::WorkloadRestore {
+                            expected: expected.clone(),
+                        },
+                        cx,
+                    );
+                } else {
+                    panel.confirm = Some(id.clone());
+                    panel.msg = "Save work first · Platform and both fans only".into();
+                }
+            },
+        ))
+    }
+
     fn manual_activation(&self, info: &serde_json::Value, cx: &mut Context<Self>) -> Div {
         let mut view = col();
         let Some(expected) = tuf_protocol::automation::manual_activation(info) else {
@@ -403,7 +448,8 @@ impl Panel {
                 ))
                 .child(change_button("Pin", Action::Pin { workload }, cx));
         }
-        view.child(self.manual_activation(info, cx))
+        view.child(self.manual_restore(info, cx))
+            .child(self.manual_activation(info, cx))
             .child("Choose a workload and duration. Preview is shared until controller restart.")
             .child(controls)
             .child(actions)

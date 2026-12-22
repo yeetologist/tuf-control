@@ -319,6 +319,7 @@ in pkgs.testers.runNixOSTest {
     profile = '/run/cpu/sys/firmware/acpi/platform_profile'
     cooling_record = '/var/lib/tuf-control-central/cooling.json'
     machine.succeed(f'test ! -e {cooling_record} && grep -qx balanced {profile}')
+    before = json.loads(machine.succeed(op('cooling status')))['observed']
     receipt = json.loads(machine.succeed(op(apply)))
     assert receipt['workload_applied'] and receipt['cooling_verified'] and receipt['changed'],receipt
     assert receipt['revision']==revision and receipt['workload']=='desk' and not receipt['automatic_restore'],receipt
@@ -326,6 +327,18 @@ in pkgs.testers.runNixOSTest {
     machine.succeed(op('automation preview release'))
     machine.fail(op(apply))
     machine.succeed(f'grep -qx quiet {profile} && test -s {cooling_record} && test ! -e {smu}/commands && test ! -e {journal}')
+    undo='workload restore '+receipt['restore_id']
+    offer=json.loads(machine.succeed(op(undo)))
+    assert not offer['applied'] and offer['preview']['restore']==before and offer['preview']['current']['profile']=='quiet',offer
+    machine.fail(op('workload restore stale --apply'))
+    machine.fail('flock -n /run/tuf-control.lock '+op(undo+' --apply'))
+    machine.succeed(f'grep -qx quiet {profile}')
+    restored=json.loads(machine.succeed(op(undo+' --apply')))
+    assert restored['changed'] and restored['workload_restored'] and restored['observed']==before,restored
+    assert not restored['workload_applied'] and not restored['physical_response_verified'],restored
+    machine.fail(op(undo+' --apply'))
+    assert json.loads(machine.succeed(op('cooling status')))['observed']==before
+    machine.succeed(f'test ! -e {smu}/commands && test ! -e {journal}')
     machine.succeed(op('cooling factory balanced --apply'))
     machine.succeed(f'grep -qx balanced {profile}')
     preview = cpu("workload balanced")

@@ -137,6 +137,12 @@ pub fn central_lines(result: &Simulation, report: &Value) -> Vec<String> {
         ));
     }
     rows.extend(details(result));
+    if let Some(restore) = workload_restore(report) {
+        rows.push(format!(
+            "Restore available for {} · {:?} → {:?} · Preview: tufctl workload restore {}",
+            restore.workload, restore.current.profile, restore.restore.profile, restore.id,
+        ));
+    }
     if report["coverage"].is_object() {
         if let Some(expected) = manual_activation(report) {
             rows.push(format!(
@@ -329,4 +335,25 @@ pub fn selected_activation(
             .unwrap_or("no current manual AC platform and cooling proposal");
         format!("{reason}; check tufctl explain")
     })
+}
+
+#[must_use]
+pub fn workload_restore(report: &Value) -> Option<tuf_core::automation::WorkloadRestore> {
+    let offer: tuf_core::automation::WorkloadRestore =
+        serde_json::from_value(report.get("workload_restore")?.clone()).ok()?;
+    (report["mode"] == "managed"
+        && report["preview_only"] == true
+        && report["applied"] == false
+        && report["source_confirmed"] == true
+        && report["source"] == "ac"
+        && report["revision"] == offer.revision
+        && report["persisted"] == true
+        && report["application_sample"] == false
+        && report["command_preview"].is_null()
+        && session_blocker(report).is_none()
+        && matches!(report["age_ms"].as_u64(), Some(0..15_000))
+        && !offer.id.is_empty()
+        && offer.restore != offer.current
+        && offer.restore.restore_target().is_some())
+    .then_some(offer)
 }

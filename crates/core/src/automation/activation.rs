@@ -15,6 +15,16 @@ pub struct Activation {
     pub target: Target,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkloadRestore {
+    pub id: String,
+    pub workload: String,
+    pub revision: u64,
+    pub current: State,
+    pub restore: State,
+}
+
 impl Simulation {
     #[doc = include_str!("../../docs/activation.md")]
     pub fn activation(&self, before: State) -> Result<Activation, &'static str> {

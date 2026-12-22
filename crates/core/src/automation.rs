@@ -286,7 +286,7 @@ impl Scenario {
 }
 
 mod activation;
-pub use activation::Activation;
+pub use activation::{Activation, WorkloadRestore};
 mod replay;
 pub use replay::{Replay, Step};
 mod session;
