@@ -2,6 +2,10 @@
 
 Start with `git status`, [AGENTS.md](AGENTS.md), [control map](CONTROL_MAP.md) and [roadmap](docs/architecture/roadmap.md). See the [decision register](docs/architecture/decisions.md) for accepted Q1–282 and [glossary](GLOSSARY.md) for terminology. The register preserves design context; proposed interfaces and example measurements are not implementation claims.
 
+## Generation 70 — combined Dedicated deployment
+
+[Live idle trial](docs/evidence/graphics.md#generation-70-idle-boost-trial) supersedes the generation 69 notes below. `cf6b922` is active and default; still booted from 66. Generation 69 and rescue boot files verified. One idle trial, 55 → 93.58 → 55 W, explicitly reverted, 126/126 settings matched. Session available but inactive. No load or reboot. Private records under ignored `target/unified/candidate-cf6b922/live/`. The locked system build matched the reviewed candidate. Documentation only after activation; no repeat VM matrix. Next: separately authorize one five-second boosted Quick with independent readback and cooldown. Full session and cold boot remain unverified.
+
 ## LACT YAML import — offline only
 
 [Saved YAML plus capture](docs/evidence/graphics.md#offline-lact-yaml-import) now opens in GPUI with `--vf-import-lact` or exports with `tufctl gpu import-lact`. The configured-offset selection below remains available. Synthetic profile, invalid input and CLI/GPUI parity checks passed. Strict Clippy, format, source, 320 workspace / 45 guest-PCI tests, release, flake, all three packages, graphics and private LACT guests passed (`target/unified/yaml*`). Other guests skipped for this change. No personal settings used as fixtures or live changes. Generation 69 unchanged. Do not apply V/F or memory settings: independent per-point recovery evidence is missing. Next physical gate is an approved combined deployment and idle Boost trial before any load.
