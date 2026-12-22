@@ -1,32 +1,32 @@
 use super::{Configuration, Experiment, Run, Series};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-enum Side {
+pub enum Side {
     Baseline,
     Candidate,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-struct Entry {
-    side: Side,
-    warmup: bool,
-    start_ms: u64,
-    run: Run,
+pub struct Entry {
+    pub side: Side,
+    pub warmup: bool,
+    pub start_ms: u64,
+    pub run: Run,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Session {
-    version: u8,
-    baseline: Configuration,
-    candidate: Configuration,
-    repetitions: u8,
-    sequence: Vec<Entry>,
-    outcome: String,
-    restoration: String,
+    pub version: u8,
+    pub baseline: Configuration,
+    pub candidate: Configuration,
+    pub repetitions: u8,
+    pub sequence: Vec<Entry>,
+    pub outcome: String,
+    pub restoration: String,
 }
 
 impl TryFrom<Session> for Experiment {

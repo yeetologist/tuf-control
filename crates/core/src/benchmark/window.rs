@@ -11,7 +11,7 @@ pub struct Reading {
     pub package_meter_available: bool,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Window {
     pub samples: usize,
     pub elapsed_ms: u64,

@@ -1,3 +1,4 @@
+pub mod ab;
 mod display;
 pub use display::DisplayContext;
 pub mod energy;
@@ -15,7 +16,7 @@ use crate::{
     valid_id,
 };
 use serde::{Deserialize, Serialize};
-pub use session::Session;
+pub use session::{Entry, Session, Side};
 
 pub const BASELINE_BATCHES: u8 = 32;
 pub const BASELINE_FIXTURE: &str = "pbkdf2-sha256-10k-ring-v1";
@@ -94,37 +95,38 @@ impl CandidateChanges {
     }
 }
 
-const CUTOFF_MC: u32 = 92_000;
-const START_SPAN_MC: u32 = 3000;
+pub const CUTOFF_MC: u32 = 92_000;
+pub const START_SPAN_MC: u32 = 3000;
 
-#[derive(Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-enum PackageMeter {
+pub enum PackageMeter {
     CpuPackageCounter,
 }
 
-#[derive(Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-struct Conditions {
-    machine: String,
-    bios: String,
-    kernel: String,
-    gpu_driver: String,
-    source: PowerSource,
-    platform: PlatformProfile,
-    gpu_mode: Mode,
-    cooling: String,
-    gpu_policy: String,
-    display: String,
-    fixture: String,
-    charging: bool,
-    meter: Option<PackageMeter>,
-    threads: u8,
-    batches: u16,
+pub struct Conditions {
+    pub machine: String,
+    pub bios: String,
+    pub kernel: String,
+    pub gpu_driver: String,
+    pub source: PowerSource,
+    pub platform: PlatformProfile,
+    pub gpu_mode: Mode,
+    pub cooling: String,
+    pub gpu_policy: String,
+    pub display: String,
+    pub fixture: String,
+    pub charging: bool,
+    pub meter: Option<PackageMeter>,
+    pub threads: u8,
+    pub batches: u16,
 }
 
 impl Conditions {
-    fn valid(&self) -> bool {
+    #[must_use]
+    pub fn valid(&self) -> bool {
         (1..=16).contains(&self.threads)
             && (1..=500).contains(&self.batches)
             && [
@@ -148,18 +150,18 @@ impl Conditions {
     }
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-struct Configuration {
-    workload: String,
-    revision: u64,
-    cpu: CpuSettings,
-    conditions: Conditions,
+pub struct Configuration {
+    pub workload: String,
+    pub revision: u64,
+    pub cpu: CpuSettings,
+    pub conditions: Conditions,
 }
 
-#[derive(Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-enum Outcome {
+pub enum Outcome {
     Correct,
     Incorrect,
     Interrupted,
@@ -168,14 +170,14 @@ enum Outcome {
     ThermalAbort,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-struct Run {
-    outcome: Outcome,
-    elapsed_ms: u32,
-    start_mc: u32,
-    peak_mc: u32,
-    package_mj: Option<u32>,
+pub struct Run {
+    pub outcome: Outcome,
+    pub elapsed_ms: u32,
+    pub start_mc: u32,
+    pub peak_mc: u32,
+    pub package_mj: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -193,7 +195,8 @@ pub struct Experiment {
     candidate: Series,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct Range {
     pub min: u32,
     pub median: f64,
@@ -214,7 +217,8 @@ impl Range {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct Metric {
     pub baseline: Range,
     pub candidate: Range,
