@@ -2,6 +2,12 @@
 
 Start with `git status`, [AGENTS.md](AGENTS.md), [control map](CONTROL_MAP.md) and [roadmap](docs/architecture/roadmap.md). See the [decision register](docs/architecture/decisions.md) for accepted Q1–282 and [glossary](GLOSSARY.md) for terminology. The register preserves design context; proposed interfaces and example measurements are not implementation claims.
 
+## Daily deployment — check this before older generation references
+
+[Managed generation 67](docs/evidence/controller.md#daily-managed-activation--2026-12-22) activated and set as default on 2026-12-22. The pinned application is `d98a554`, not the newer review lanes. The desktop GUI and user session agent were launched unprivileged. No reboot: generation 66 was still booted, with the existing six runtime masks. Retain the verified generation 66 fallback. Recheck all three system links, actual masks, services and source before attributing new behavior. Host files preserved unrelated edits; no push of the user's separate configuration repository. Private checks and backup references are in ignored `target/daily-driver/`. TUF-only host reverse patch checked without applying it. Source, formatting, strict Clippy, 307 workspace tests, 45 guest-PCI tests, release build, flake and package checks passed. VM matrix not rerun for this deployment record.
+
+Next: ordinary daily use on Dedicated. Confirm a clean Managed boot and session startup on the next separately approved reboot; do not reboot or change MUX automatically. The three alternate entries were built and checked, not started. No stress, CO, workload application or boot acceptance claimed. This supersedes the earlier temporary deployments below.
+
 ## Current direction — M9 onward
 
 [M8 physical session](docs/evidence/m8-rounds.md#round-9--cleanup-complete): both MUX directions reviewed; generation 66 Dedicated desktop restored and temporary boot setup removed. Live dGPU re-enable failed despite flag clearance; reboot recovery succeeded. No retry or automatic recovery. [Deferred MUX readback](docs/evidence/graphics.md#deferred-mux-readback) now distinguishes acknowledged writes from post-reboot observation. The revised path is not deployed or physically verified. No host changes or new physical authorization.

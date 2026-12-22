@@ -1,6 +1,6 @@
 # Control map
 
-[Roadmap](docs/architecture/roadmap.md) · [M1–M12 audit, 2026-12-22](docs/evidence/milestones.md) · [Decisions](docs/architecture/decisions.md) · [Historical baseline](docs/evidence/fa507ui-baseline.md) · [Handoff](HANDOFF.md)
+[Roadmap](docs/architecture/roadmap.md) · [M1–M12 audit, 2026-12-22](docs/evidence/milestones.md) · [Decisions](docs/architecture/decisions.md) · [Historical baseline](docs/evidence/fa507ui-baseline.md) · [Handoff](HANDOFF.md) · [Daily Managed installation](docs/evidence/controller.md#daily-managed-activation--2026-12-22)
 
 The table tracks the **new** controller, not what the existing applications can do. All rows have design decisions. Record progress as discovered → investigated → designed → implemented → offline tested → integrated → hardware verified → recovery verified → owned → complete. Split out individual controls before granting ownership. No live verification by inference from previous tools.
 

@@ -182,3 +182,71 @@ LACT 0.10.1 (MIT) `res/lactd.service` specifies `After=multi-user.target`; Nixpk
 `nix/test-legacy-order.nix` reproduced the same dropped job before the fix using a harmless oneshot with LACT's ordering, synthetic AC, the packaged legacy `tuf-controld auto` and an empty state directory. After the fix the boot and timer transactions both completed, reporting `no automatic policy` twice. No active request or saved config appeared. An interruption marker blocked a third invocation and remained present. This checks ordering, not LACT readiness, physical tuning or real sleep/resume. The test uses an explicit timer restart rather than generating a physical power event.
 
 **Deployment impact:** fixing the cycle allows previously skipped legacy restores to execute. Check saved automation, same-source requests and interruption markers before any rollout. `crates/core/src/lib.rs::Config::select` can reuse an active same-source selection even when automatic mapping is off. The change does not grant permission to apply a profile, restart a failed timer or change the running system.
+
+## Daily Managed activation — 2026-12-22
+
+FA507UI, Ryzen 9 8945H, generation 66 booted in Dedicated, Balanced on
+conventional AC. With operator approval, activated a Managed configuration
+pinned to `central-control` at `d98a554`. This is the first daily installation,
+not M12 acceptance. No unreviewed worktree changes were included.
+
+### Deployment and rollback boundary
+
+The host checkout had pending changes. Comparing Nix derivations isolated the
+unrelated delta from the running system to two Home Manager inputs. A private
+staging tree reproduced the exact generation 66 system output **before** the
+TUF edits. The build changed the TUF input and laptop module only. The saved
+host flake keeps those pending Home Manager edits for its next normal rebuild.
+Kernel, initrd, kernel modules, firmware, Home Manager service, mouse service
+and display manager matched the running generation for the daily profile.
+
+Verified private host and root-owned state backups, existing journals, no
+pending MUX or legacy undervolt marker, and the generation 66 recovery entry
+before takeover. Never import boot-specific files from an archive as policy.
+Dry activation showed the legacy TUF socket and clean-shutdown hook stopping,
+replacement of stock supergfxd, udev and policy service restarts, and removal
+of the GameMode group. The profile excludes the old benchmark wrapper and
+GameMode rather than allowing separate tuning writers. A live `test`
+activation preceded promotion. The bootloader default and all three alternate
+entries were checked, including kernel/initrd paths. The existing masked
+`tuf-return-66.conf` entry remained intact for independent recovery.
+
+| Generation 67 entry | Scope |
+|---|---|
+| Default | Dedicated, Managed CPU, platform and paired fans, keyboard and overdrive, battery, Niri, NVML and pinned MUX backend |
+| `tuf-hybrid` | Same daily controls with Hybrid firmware expected |
+| `tuf-gpu` | Dedicated, supervised Dynamic Boost and renderer instead of Managed CPU |
+| `tuf-lact-audit` | Dedicated, private LACT inspection without the native thermal, accessory and CPU writers |
+
+A boot entry **does not switch the MUX**. The backend checks firmware against
+its read-only configuration. A mismatch is not permission to retry a switch.
+LACT can reapply saved settings even when TUF's inspection is read-only.
+Only the default profile was started. No live gaming load, V/F write, CO
+change, MUX transition, reboot or automatic workload was requested.
+
+### Observations
+
+- Persistent Managed service and pinned backend active, legacy socket gone,
+  root NVML listener present. One graphical session, NVIDIA Dedicated reported
+  and configured, no pending switch. Staging was blocked in the desktop.
+- Initially UPower still cached charge support and the controller correctly
+  reported shared, non-writable battery control. A BAT1-only udev change and
+  UPower restart removed `CHARGE_LIMIT`, preserved the saved preference and
+  yielded `no_control`, owner `tuf-control`, writable. Threshold stayed 80%.
+- Cooling writable, CPU backend enabled and eligible to probe; no SMU probe
+  or new tuning test performed. Keyboard brightness, overdrive and RGB reported
+  writable; no RGB readback or keyboard power-state write support inferred.
+- Started the installed user session agent for the existing graphical session.
+  `display status` reported DP-1 and eDP-1, no trial. Niri reported the new
+  `tuf-control` window focused, running as the desktop user, not root.
+- All 94 recorded sysfs settings matched before, after test activation,
+  after charge handoff and after GUI launch. These include fan tables/enables,
+  CPU boost/EPP/governors, MUX, dGPU flags, profile, keyboard brightness,
+  overdrive, threshold and input online flags. They do not prove SMU limits,
+  voltage, physical fan response, or that the next boot will behave identically.
+
+The running and default system was generation 67; the booted kernel was still
+from generation 66 with six runtime masks. The new default entry has no such
+kernel arguments. Cold boot without these masks, desktop session autostart,
+central notification delivery during a physical AC cycle and lifecycle
+acceptance remain separate checks. Preserve generation 66 until verified.
