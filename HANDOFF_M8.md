@@ -138,3 +138,8 @@ bridge present but no link. AMD panel usable. Intent retained, no receipt.
 No retry or Eco hold. Round 5 is SAFE recovery observation, not persistence.
 No one-shot. Keep AC connected and the external monitor disconnected.
 Use tty2, no BIOS edits.
+
+[Round 4B brightness clarification](docs/evidence/m8-rounds.md#round-4b--operator-clarification-on-brightness):
+operator pressed brightness keys; panel looked stuck at maximum despite
+20/200 reported. Check visible brightness and provider on SAFE along with
+PCI recovery. The initial link failure preceded the brightness errors.

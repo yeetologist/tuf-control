@@ -454,3 +454,23 @@ Remain on AC, external monitor disconnected, no BIOS edits. On tty2 verify
 boot succession, flags, bridge, both functions, drivers, PCM, link and
 panel independently before deciding any recovery. Do not issue another
 enable when the flag is clear. No force to Dedicated or automated replay.
+
+### Round 4B — operator clarification on brightness
+
+The operator reports pressing the brightness keys during the trial. The
+panel remained usable but appeared stuck at maximum brightness. Both
+`PEGP.EDP1` / `BRTN` / `_Q18` errors (505.400 and 506.050 seconds) are
+consistent with those key presses. The first PCI Link Down and No link
+(494.215 and 495.352) preceded them; no evidence establishes that the keys
+caused the failed PCI return. Treat the observations separately.
+
+On tty2 after the attempt the sole registered backlight was
+`nvidia_wmi_ec_backlight`. Requested and reported actual brightness were
+both 20 of 200 despite the operator's visual observation. This is not a
+luminance measurement. AMD skipped its own backlight registration on this
+boot and both preceding Hybrid boots. The Niri brightness shortcuts were
+not running. No brightness setting was written or key test requested.
+
+SAFE recovery remains next. Compare the backlight provider and readings
+with the visible result after restart, separately from checking both NVIDIA
+functions. No PCI retry, firmware change or interruption marker clearance.
