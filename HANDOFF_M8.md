@@ -183,3 +183,9 @@ Both directions verified after reboot, not on immediate readback. Round 6
 attempt intact. SAFE default, no one-shot. Dedicated guard checked only.
 Await approval for two additional supervised boots, Managed Dedicated backend
 start and review, then original desktop return. No repeat MUX or Eco request.
+
+**Current: [Round 7 complete, Managed Dedicated armed](docs/evidence/m8-rounds.md#round-7--managed-dedicated-one-shot-armed).**
+Operator approved Rounds 8–9, temporary selections, pinned Dedicated startup,
+guarded review and cleanup. AC on, monitor disconnected until Round 8 checks,
+tty2. No automatic reboot or new GPU write. SAFE default. Preserve Round 6
+attempt for review and retain the failure archive.

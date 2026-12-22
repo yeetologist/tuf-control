@@ -665,3 +665,27 @@ archive or GPU request this round. The seven originally approved restarts are
 complete. Before extending to rounds 8 and 9 obtain approval for Managed
 Dedicated reconciliation and six-mask desktop return. Keep the monitor
 disconnected until the Dedicated login check. Preserve the Round 6 attempt.
+
+### Round 7 — Managed Dedicated one-shot armed
+
+The operator approved two additional supervised boots (Rounds 8 and 9),
+temporary boot selections, the pinned Dedicated service start, guarded
+Round 6 journal review and final cleanup. No further MUX writes, PCI removal,
+Eco requests or automatic reboot. Rechecked SAFE isolation, AC, tty2, both
+firmware views 0/0, NVIDIA fb0 and eDP-1, disconnected external outputs,
+all PCI rows and PCM registrations. No observed power-state changes.
+
+After the guard verified the prior boot attempt and separate failed 4B
+archive, selected `tuf-m8-dedicated-66.conf` once. Independent EFI readback
+confirmed SAFE current and default, Managed Dedicated one-shot. Original
+loader checksums, both recovery copies and the unchanged Round 6 journal
+verified. No service start or archive action on SAFE.
+
+Next: boot normally on AC with the monitor still unplugged. Use tty2 before
+login. Verify Managed Dedicated, one-shot consumption, panel and both drivers,
+then start only the pinned backend and verify the live owner and bindings.
+Confirm panel usability and reconnect the original NVIDIA monitor route for
+comparison before guarded review. Review the **Round 6** attempt (two boots
+back after SAFE), not a new request. Keep SAFE until the original six-mask
+return is verified. Preserve the private backup, failure records and both
+reviewed MUX journals through cleanup. Push local commits when authenticated.
