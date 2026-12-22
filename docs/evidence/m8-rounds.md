@@ -717,3 +717,19 @@ Next: reconnect the monitor to its original NVIDIA USB-C port, wait for DP,
 verify the route, then prepare the original six-mask desktop as the one final
 boot. Keep tty2 and AC until the route check. Do not use the desktop or start
 Niri on tty1 yet.
+
+### Round 8 — original external monitor route restored
+
+The operator reconnected the monitor to its original port. Dedicated firmware
+0/0, NVIDIA fb0, eDP-1 and DP-1 connected/enabled. AMD eDP-2 disconnected.
+The only difference from the saved Dedicated console route is the expected
+DP-1 hotplug change; all 45 PCI rows, audio PCM, framebuffer, eDP route and
+runtime policy remain stable. Backend is active and idle, zero graphical
+sessions and no pending job. Battery threshold remains the console value
+100%; backlight reports nvidia_0 15/100. No graphics write or reboot.
+
+Final six-mask desktop preparation is next. Preserve the SAFE default until
+the existing generation-66 return is selected for one boot. Cleanup must
+verify the private backup, loader hashes, all four roots, the two reviewed
+MUX records and the failed-live archive before removing only owned temporary
+entries, trial initrd and roots. Reconnect monitor evidence is complete.

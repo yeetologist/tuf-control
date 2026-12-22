@@ -195,3 +195,8 @@ Both controller MUX directions are physically verified and journal-reviewed.
 SAFE default, no one-shot. Reconnect the original external monitor cable and
 report the DP route before final desktop preparation. Preserve the Round 4B
 archive. One final boot remains after route verification.
+
+**Round 8 [monitor route restored](docs/evidence/m8-rounds.md#round-8--original-external-monitor-route-restored).**
+NVIDIA eDP-1 and DP-1 active, only expected DP hotplug delta. Prepare the
+final existing six-mask desktop boot. Keep SAFE until final selection,
+retain the failed live archive and both MUX review records through cleanup.
