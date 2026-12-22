@@ -36,6 +36,18 @@ fn receive(socket: &mut UnixStream) -> Result<Request> {
 fn serve(mut socket: UnixStream, controller: &Controller) -> Result<()> {
     let reply = match receive(&mut socket).and_then(|req| match req {
         Request::CommandPreview { workload } => controller.command_preview(&workload, &socket),
+        Request::GpuReviewMux {
+            origin_boot,
+            target,
+        } => {
+            if !rustix::net::sockopt::socket_peercred(&socket)?
+                .uid
+                .is_root()
+            {
+                return Err(Error::other("MUX review requires a privileged operator"));
+            }
+            controller.review_mux(&origin_boot, target)
+        }
         _ => controller.handle(&req),
     }) {
         Ok(value) => json!({"result":value}),

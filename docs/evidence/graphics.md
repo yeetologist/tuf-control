@@ -1506,3 +1506,29 @@ The packaged pair VM simulates bridge disappearance after reboot; wrong PCI
 identity, leftover links or children, a connected external display, ordinary
 consent and replay are rejected. This does not establish that the physical
 firmware will accept the request or that the bridge will return.
+
+### Reviewed MUX return
+
+`test-supergfx-switch` previously moved the journal aside in the test driver.
+Instead, after a physical route and boot-history review, the root-only CLI
+`tufctl gpu review-mux hybrid|dedicated ORIGIN_BOOT --confirm` submits the
+observed target and the **originating** kernel boot ID. The daemon verifies
+socket credentials before dispatch. There is no GUI privilege escalation or
+automatic acknowledgement. Normal CLI and GUI switching remain blocked while
+an attempt is unresolved, including unreviewed PCI or dGPU return records.
+
+`Controller::review_mux` takes both locks, rejects same-boot review and
+requires the exact private attempt, idle pinned backend, both firmware views,
+zero graphical sessions, no competing transactions and two observations of
+the FA507UI graphics pair, audio binding and target panel. An inactive GPU
+may be suspended. The operator must independently check boot succession,
+playback endpoints, external routes and physical usability. Only the original
+attempt is archived under `reviewed-<origin>.json`. A no-clobber link and
+directory sync precede removal of the unresolved name. An interrupted archive
+with both names requires independent review. No MUX write, permit, service
+start or reboot occurs during review. The next request needs new authorization.
+
+The VM rejects unprivileged clients, stale or invalid boot IDs, wrong direction,
+a disabled target panel, missing audio driver, archive collision and replay.
+The synthetic MUX and firmware mirror remain unchanged during review. This
+is not evidence of a physical controller-initiated transition.

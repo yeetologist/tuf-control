@@ -13,6 +13,18 @@ fn parse_target(value: &str) -> Result<Mode> {
     }
 }
 
+pub(super) fn review(args: &[&str]) -> Result<Value> {
+    let [target, boot, "--confirm"] = args else {
+        return Err(Error::other(
+            "review-mux hybrid|dedicated ORIGIN_BOOT --confirm",
+        ));
+    };
+    call(Request::GpuReviewMux {
+        origin_boot: (*boot).to_owned(),
+        target: parse_target(target)?,
+    })
+}
+
 fn parse(args: &[&str]) -> Result<(Mode, bool)> {
     match args {
         [target] => Ok((parse_target(target)?, false)),

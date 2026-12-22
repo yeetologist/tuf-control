@@ -17,7 +17,7 @@
       boot=read(boot_id)
       sample=start(source_mode)
       assert sample['can_switch'] is True and sample['switchable_targets']==[target_mode],sample
-      for marker in ['/var/lib/tuf-bench/active.json','/var/lib/tuf-control/interrupted','/var/lib/tuf-control/undervolted']:
+      for marker in ['/var/lib/tuf-recover-pair/pair.intent','/var/lib/tuf-recover-dgpu/unresolved','/var/lib/tuf-bench/active.json','/var/lib/tuf-control/interrupted','/var/lib/tuf-control/undervolted']:
           machine.succeed(f'mkdir -p $(dirname {marker}); echo interrupted >{marker}')
           blocked=json.loads(machine.succeed(status))
           assert not blocked['can_switch'] and blocked['switchable_targets']==[],blocked
@@ -40,6 +40,8 @@
       machine.succeed(f'test ! -e {permit} && test -f /run/tuf-mux/attempted')
       machine.fail(switch_cmd(target_arg+' --confirm'))
       machine.fail(switch_cmd(('dedicated' if flag else 'hybrid')+' --confirm'))
+      review=f'tufctl gpu review-mux {target_arg} {boot} --confirm --json'
+      machine.fail(review)
       machine.succeed('cp '+mux+' /var/lib/fake-mux')
       machine.reboot()
       machine.wait_for_unit('tuf-controld.service',timeout=45)
@@ -50,7 +52,28 @@
       machine.fail(switch_cmd(('dedicated' if flag else 'hybrid')+' --confirm'))
       assert read(mux)==read(mirror)==str(flag)
       assert json.loads(read(journal))==record
-      machine.succeed(f'mv {journal} {journal}.{boot}')
+      archive=f'/var/lib/tuf-mux/reviewed-{boot}.json'
+      machine.fail(f"su -s /bin/sh operator -c '{review}'")
+      machine.fail(review.replace(boot,read(boot_id)))
+      machine.fail(review.replace(target_arg,source_mode))
+      machine.fail(review.replace('--confirm',""))
+      machine.fail(review.replace(boot,'../bad'))
+      panel=(amd+'drm/card2/card2-eDP-2/' if flag else nv+'drm/card1/card1-eDP-1/')+'enabled'
+      machine.succeed('echo disabled >'+panel)
+      machine.fail(review)
+      machine.succeed('echo enabled >'+panel+'; mv '+audio+'driver /run/old-driver')
+      machine.fail(review)
+      machine.succeed(f'mv /run/old-driver {audio}driver; touch {archive}')
+      machine.fail(review)
+      assert json.loads(read(journal))==record and read(archive)==""
+      machine.succeed('rm '+archive)
+      receipt=json.loads(machine.succeed(review))
+      assert receipt==dict(archived=True,source=source_mode,target=target_mode,hardware_write=False),receipt
+      machine.succeed(f'test ! -e {journal} && test ! -e {permit} && test ! -e /run/tuf-mux/attempted')
+      assert json.loads(read(archive))==record
+      machine.fail(review)
+      assert read(mux)==read(mirror)==str(flag)
+      unchanged()
   check_boot()
   run_leg('hybrid','Hybrid','AsusMuxDgpu',1)
   run_leg('dedicated','AsusMuxDgpu','Hybrid',0)

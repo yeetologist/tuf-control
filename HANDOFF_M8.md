@@ -53,3 +53,8 @@ Round 0 is read-only; the session is not armed.
 The [missing-bridge exception](docs/evidence/graphics.md#emergency-return-with-no-visible-bridge)
 now has an isolated VM rehearsal. It is not physical recovery evidence and
 never weakens ordinary `enable-dgpu`. No live request or reboot occurred.
+
+[Post-boot review](docs/evidence/graphics.md#reviewed-mux-return) now uses
+the packaged root-only CLI and pinned controller after each simulated MUX
+reboot, not a test driver moving the journal. Review PCI and dGPU records
+before any new staging request. No automatic clearance or live transition.

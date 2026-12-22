@@ -240,9 +240,9 @@ in {
       } // lib.optionalAttrs managed {
         StateDirectory = "tuf-control-central";
         StateDirectoryMode = "0700";
-        ReadWritePaths = [ "/run/tuf-control.lock" ] ++ lib.optional graphicsSwitch "/run/tuf-mux";
+        ReadWritePaths = [ "/run/tuf-control.lock" ] ++ lib.optionals graphicsSwitch [ "/run/tuf-mux" "-/var/lib/tuf-mux" ];
       };
     };
-    systemd.tmpfiles.rules = lib.optional managed "f /run/tuf-control.lock 0600 root root -" ++ lib.optional graphicsSwitch "d /run/tuf-mux 0700 root root -";
+    systemd.tmpfiles.rules = lib.optional managed "f /run/tuf-control.lock 0600 root root -" ++ lib.optional graphicsSwitch "d /run/tuf-mux 0700 root root -" ++ lib.optional graphicsSwitch "d /var/lib/tuf-mux 0700 root root -";
   };
 }

@@ -47,6 +47,40 @@ fn bound(row: &Value, driver: &str) -> bool {
     row["driver"] == driver && matches!(row["runtime"].as_str(), Some("active" | "suspended"))
 }
 
+#[must_use]
+pub fn mux_returned(target: super::Mode, inventory: &Value) -> bool {
+    let (Some([nv, amd]), Some([audio])) = (
+        inventory["devices"].as_array().map(Vec::as_slice),
+        inventory["nvidia_audio"].as_array().map(Vec::as_slice),
+    ) else {
+        return false;
+    };
+    if !matches_device(nv, "0000:01:00.0", "10de", "2860")
+        || !bound(nv, "nvidia")
+        || !matches_device(audio, "0000:01:00.1", "10de", "22bd")
+        || !bound(audio, "snd_hda_intel")
+        || !matches_device(amd, "0000:66:00.0", "1002", "1900")
+        || !bound(amd, "amdgpu")
+    {
+        return false;
+    }
+    let (primary, other) = match target {
+        super::Mode::Hybrid => (amd, nv),
+        super::Mode::AsusMuxDgpu => (nv, amd),
+        _ => return false,
+    };
+    let Some([panel]) = primary["edp"].as_array().map(Vec::as_slice) else {
+        return false;
+    };
+    primary["runtime"] == "active"
+        && panel["enabled"] == true
+        && panel["status"] == "connected"
+        && (other["runtime"] == "suspended" && other["edp"].is_null()
+            || other["edp"]
+                .as_array()
+                .is_some_and(|ports| ports.iter().all(|p| p["enabled"] == false)))
+}
+
 impl DgpuReturn {
     #[must_use]
     pub fn observe(
@@ -127,6 +161,25 @@ mod tests {
             {"address":"0000:66:00.0","vendor":"1002","device":"1900","driver":"amdgpu","runtime":"active",
              "edp":[{"connector":"card2-eDP-2","enabled":true,"status":"connected"}]}],
             "nvidia_audio":[{"address":"0000:01:00.1","vendor":"10de","device":"22bd","driver":"snd_hda_intel","runtime":"active"}]})
+    }
+
+    #[test]
+    fn mux_review_requires_one_panel_and_both_drivers() {
+        use crate::graphics::Mode::{AsusMuxDgpu, Hybrid, Integrated};
+        let mut data = pair();
+        assert!(!mux_returned(Hybrid, &data));
+        data["devices"][0]["runtime"] = json!("suspended");
+        assert!(mux_returned(Hybrid, &data));
+        assert!(!mux_returned(Integrated, &data));
+        assert!(!mux_returned(AsusMuxDgpu, &data));
+        data["devices"][0]["runtime"] = json!("active");
+        data["devices"][0]["edp"] = data["devices"][1]["edp"].clone();
+        assert!(!mux_returned(Hybrid, &data));
+        assert!(!mux_returned(AsusMuxDgpu, &data));
+        data["devices"][1]["edp"] = json!([]);
+        assert!(mux_returned(AsusMuxDgpu, &data));
+        data["nvidia_audio"][0]["driver"] = Value::Null;
+        assert!(!mux_returned(AsusMuxDgpu, &data));
     }
 
     #[test]

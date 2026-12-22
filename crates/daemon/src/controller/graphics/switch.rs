@@ -1,3 +1,4 @@
+mod review;
 use super::{Controller, GFX, Services, backend, services, sessions};
 use serde_json::{Value, json};
 use std::{
@@ -124,6 +125,16 @@ fn pinned(c: &Connection, owner: &str, units: &Services, expected: &Path) -> boo
 
 impl Controller {
     fn switch_clear(&self) -> Result<()> {
+        for path in [
+            "/var/lib/tuf-recover-dgpu/unresolved",
+            "/var/lib/tuf-recover-pair/pair.intent",
+            "/var/lib/tuf-recover-pair/firmware.intent",
+            "/var/lib/tuf-recover-pair/eco.intent",
+        ] {
+            if !absent(Path::new(path)) {
+                return Err(Error::other("unreviewed PCI or firmware recovery"));
+            }
+        }
         self.paths.benchmark_clear()?;
         self.paths.legacy_clear()?;
         self.check_trial()?;
