@@ -10,7 +10,7 @@
 - Proceed autonomously by default, including implementation, documentation, synthetic and VM tests, CI configuration, commits and pushes. Do not ask the user to run commands, inspect files or approve ordinary work. Report checkpoints and continue without waiting for a reply.
 - **Prevent tool loops.** Every call must advance the task. Reuse successful results unless a relevant change or a specific verification requirement justifies a fresh check. If two equivalent checks return the same result without advancing the task, stop repeating them, even with different wording or extra commands. Change approach or move to the next independent task. If blocked, explain the concrete blocker instead of polling.
 - Read-only checks have standing authorization, including live physical device reads, telemetry, baselines and independent readback. Proceed without asking, even if reading a device may briefly wake it. Prefer cached or non-waking observations and report any observed power-state changes.
-- pkexec worked! ✅ I'll use it for privileged desktop operations going forward. Use the desktop authentication prompt for the approved command only; authentication does not replace explicit authorization.
+- Use `pkexec` to run only the authorized command for privileged desktop operations. Desktop authentication does not replace explicit user approval.
 - Ask only when a physical operation requires fresh authorization or hands-on participation. Name the exact action and why it is needed. Get explicit approval before hardware writes, service or boot changes, reboot, logout, live tuning, rollback, MUX switching or stress tests. A tool that changes settings or starts a service is not read-only, even if labelled “inspect”.
 
 ## Choosing work
