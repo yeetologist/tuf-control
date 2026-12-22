@@ -340,10 +340,7 @@ impl Controller {
         if self.mode != "managed" {
             return Err(Error::other("this deployment is read-only"));
         }
-        let _lease = self
-            .writer
-            .try_lock()
-            .map_err(|_| Error::other("controller busy"))?;
+        let _lease = self.request_writer()?;
         let _transaction = match action {
             Change::Command(..) => Some(self.paths.lock()?),
             Change::Manual(_) => None,

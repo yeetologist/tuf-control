@@ -57,6 +57,7 @@ impl Default for Paths {
     fn default() -> Self {
         let trial = std::env::var("TUF_POWERD_TRIAL");
         let sequence = std::env::var_os("TUF_POWERD_MANUAL_SEQUENCE");
+        let trials = matches!(trial.as_deref(), Ok("1" | "manual"));
         Self {
             now: || {
                 rustix::time::clock_gettime(rustix::time::ClockId::Boottime)
@@ -64,12 +65,15 @@ impl Default for Paths {
                     .unsigned_abs()
             },
             policy: upower::policy,
-            check_writers: powerd::check_native_writers,
+            check_writers: if trials {
+                powerd::check_gpu_writers
+            } else {
+                powerd::check_native_writers
+            },
             renderer: std::env::var_os("TUF_RENDER")
                 .map(PathBuf::from)
                 .filter(|p| p.starts_with("/nix/store")),
-            powerd: matches!(trial.as_deref(), Ok("1" | "manual"))
-                .then(|| PathBuf::from("/var/lib/tuf-control-central/powerd.json")),
+            powerd: trials.then(|| PathBuf::from("/var/lib/tuf-control-central/powerd.json")),
             manual_sequence: (trial.as_deref() == Ok("manual") || sequence.is_some()).then(|| {
                 sequence
                     .as_deref()
@@ -220,7 +224,6 @@ impl Paths {
                 && self.cooling
                 && self.ryzen.is_some()
                 && self.nvml.is_some()
-                && self.powerd.is_none()
                 && v["supported"] == true
         );
         if v["native_gpu_benchmark"] == true {
@@ -239,6 +242,7 @@ pub(super) struct Controller {
     latest: RwLock<(BootInstant, Value)>,
     automation: Mutex<automation::State>,
     writer: Mutex<()>,
+    requests: Mutex<()>,
     benchmark_active: std::sync::atomic::AtomicBool,
     wake_generation: std::sync::atomic::AtomicU64,
     graphics_lock: Mutex<tuf_core::graphics::Tracker>,
@@ -256,6 +260,7 @@ impl Controller {
             latest,
             automation,
             writer: Mutex::new(()),
+            requests: Mutex::new(()),
             benchmark_active: std::sync::atomic::AtomicBool::new(false),
             wake_generation: std::sync::atomic::AtomicU64::new(0),
             graphics_lock: Mutex::default(),
@@ -316,6 +321,21 @@ impl Controller {
         v["age_ms"] = json!(latest.0.elapsed().as_millis());
         Ok(v)
     }
+    pub(super) fn request_writer(
+        &self,
+    ) -> Result<(std::sync::MutexGuard<'_, ()>, std::sync::MutexGuard<'_, ()>)> {
+        let request = self
+            .requests
+            .try_lock()
+            .map_err(|_| Error::other("controller busy"))?;
+        for _ in 0..30 {
+            if let Ok(writer) = self.writer.try_lock() {
+                return Ok((writer, request));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        Err(Error::other("controller busy"))
+    }
     fn check_trial(&self) -> Result<()> {
         if self.powerd_enabled() && self.paths.trial_pending()? {
             return Err(Error::other("active or unresolved Dynamic Boost trial"));
@@ -326,10 +346,8 @@ impl Controller {
         if self.mode != "managed" {
             return Err(Error::other("this deployment is read-only"));
         }
-        let _writer = self
-            .writer
-            .try_lock()
-            .map_err(|_| Error::other("busy: observation or transaction in progress"))?;
+        self.check_trial()?;
+        let _writer = self.request_writer()?;
         self.check_trial()?;
         let result = match request {
             Request::WorkloadActivate { expected } => self.activate(expected),
@@ -354,10 +372,7 @@ impl Controller {
         if self.mode != "managed" {
             return Err(Error::other("this deployment is read-only"));
         }
-        let _writer = self
-            .writer
-            .try_lock()
-            .map_err(|_| Error::other("busy: observation or transaction in progress"))?;
+        let _writer = self.request_writer()?;
         self.check_trial()?;
         let result = self.paths.policy_write(request);
         if self.paths.cooling {

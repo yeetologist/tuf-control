@@ -327,13 +327,7 @@ pub(super) fn context(
             "active charge override or unresolved battery journal",
         ));
     }
-    if paths.cpu_blocks_cooling()?
-        || paths.ryzen.is_some()
-        || paths.legacy.join("interrupted").try_exists()?
-        || paths.legacy.join("undervolted").try_exists()?
-    {
-        return Err(Error::other("CPU state not isolated"));
-    }
+    paths.trial_cpu_clear()?;
     let (cooling, source) = paths.verified_cooling()?;
     let limit = if trial.is_some() { 86_000 } else { 72_000 };
     if source != tuf_core::policy::PowerSource::Ac

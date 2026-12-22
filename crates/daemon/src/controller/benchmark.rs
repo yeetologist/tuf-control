@@ -30,10 +30,8 @@ impl Controller {
                 "requires Managed FA507UI with CPU control enabled",
             ));
         }
-        let _writer = self
-            .writer
-            .try_lock()
-            .map_err(|_| Error::other("controller busy"))?;
+        self.check_trial()?;
+        let _writer = self.request_writer()?;
         self.check_trial()?;
         let _lock = paths.lock()?;
         let sys = &paths.sys;
@@ -194,10 +192,7 @@ impl Controller {
         if self.mode != "managed" || self.paths.ryzen.is_none() || !self.paths.cooling {
             return Err(Error::other("requires Managed with CPU control enabled"));
         }
-        let _writer = self
-            .writer
-            .try_lock()
-            .map_err(|_| Error::other("controller busy"))?;
+        let _writer = self.request_writer()?;
         let _lock = self.paths.lock()?;
         let generation = self.wake_generation.load(Ordering::Acquire);
         self.benchmark_active.store(true, Ordering::Release);

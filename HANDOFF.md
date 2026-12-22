@@ -2,6 +2,12 @@
 
 Start with `git status`, [AGENTS.md](AGENTS.md), [control map](CONTROL_MAP.md) and [roadmap](docs/architecture/roadmap.md). See the [decision register](docs/architecture/decisions.md) for accepted Q1–282 and [glossary](GLOSSARY.md) for terminology. The register preserves design context; proposed interfaces and example measurements are not implementation claims.
 
+## Managed CPU and Dynamic Boost trials in one boot
+
+[Combined configuration](docs/evidence/graphics.md#managed-cpu-and-trial-coexistence) is opt-in. The one-second sampler exposed intermittent busy errors in the CPU guest. Requests now wait up to 30 × 10 ms for sampling but not for another client transaction. Active or unresolved trials block CPU changes; CPU sessions block trial start. Trial support no longer prevents factory-power benchmarks. This is **not** a persistent Boost setting.
+
+Source, fmt, strict workspace and guest Clippy, 315 workspace and 45 guest-PCI tests, release, flake, packages and `test-cpu`, `test-powerd`, `test-powerd-replacement`, `test-render` passed. Logs in ignored `target/unified/combined*`. Other guests not rerun. No host changes or stress. Generation 69 unchanged; separately verify idle start, revert, 55 W and CPU readbacks before live combined load. Keep the fallback configurations.
+
 ## Generation 69 — live native GPU baseline
 
 [Physical results](docs/evidence/benchmarks.md#dedicated-rtx-4070-laptop-baseline--2026-12-22) supersede earlier deployment notes below. `a9b3334` is active and the default boot entry; 68 and the 66 recovery entry retained. Still booted on generation 66. Exact 68 baseline reproduced before the isolated build. Only the TUF input in the separate host lock changed, without committing the user’s configuration. Protected backup verified. Quick 816.20 FPS and Standard 825.72 FPS on Dedicated/AC at the factory 55 W limit, 94/94 settings unchanged. Standard power capped 174/176 samples; ≥90% busy 29/176. No extended stress or reboot authorized. The immediate cooldown probes had unavailable clock-event status; investigate if repeated, do not relax the strict check. Next: verify a clean boot when separately authorized; longer load or cancellation requires a new physical test approval. Logs in ignored `target/gpu-deploy/`.

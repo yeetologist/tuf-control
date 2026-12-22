@@ -167,6 +167,13 @@ impl Record {
     }
 }
 impl Paths {
+    fn trial_cpu_clear(&self) -> Result<()> {
+        self.legacy_clear()?;
+        if self.cpu_blocks_cooling()? {
+            return Err(Error::other("active or unresolved CPU session"));
+        }
+        Ok(())
+    }
     pub(super) fn trial_pending(&self) -> Result<bool> {
         Ok(self
             .trial_record()?
@@ -243,7 +250,6 @@ impl Controller {
             && self.paths.powerd.is_some()
             && self.paths.cooling
             && self.paths.nvml.is_some()
-            && self.paths.ryzen.is_none()
     }
     fn trial_info(&self) -> Result<Value> {
         let mut info = json!({"enabled":true,"render_enabled":self.paths.renderer.is_some(),"renderer":self.paths.renderer,"seconds":SECONDS,"workloads":[],"journal":null});
@@ -251,7 +257,11 @@ impl Controller {
         if let Some(r) = &last {
             info["journal"] = r.result((self.paths.now)());
         }
-        if let Err(error) = self.paths.benchmark_clear() {
+        if let Err(error) = self
+            .paths
+            .benchmark_clear()
+            .and_then(|()| self.paths.trial_cpu_clear())
+        {
             info["start_blocker"] = json!(error.to_string());
         }
         if self.paths.manual_sequence.is_some() {
@@ -372,23 +382,14 @@ impl Controller {
         }
         Ok(reply)
     }
-    fn trial_writer(&self) -> Result<std::sync::MutexGuard<'_, ()>> {
-        for _ in 0..30 {
-            if let Ok(guard) = self.writer.try_lock() {
-                return Ok(guard);
-            }
-            thread::sleep(Duration::from_millis(10));
-        }
-        Err(Error::other("controller busy"))
-    }
     pub(super) fn powerd_action(&self, request: &Request) -> Result<Value> {
         if !self.powerd_enabled() {
             return Err(Error::other(
                 "requires isolated Managed Dynamic Boost deployment",
             ));
         }
-        let _writer = self.trial_writer()?;
-        let _gpu = if matches!(
+        let _writer = self.request_writer()?;
+        let gpu = if matches!(
             request,
             Request::PowerdRevert { .. }
                 | Request::RenderPulse { .. }
@@ -402,6 +403,17 @@ impl Controller {
                     .map_err(|_| Error::other("graphics busy"))?,
             )
         };
+        if gpu.is_some() {
+            self.gpu_clear()?;
+            if self
+                .automation
+                .lock()
+                .map_err(|_| Error::other("automation unavailable"))?
+                .command_active()?
+            {
+                return Err(Error::other("a command preview is active"));
+            }
+        }
         let c = system::connect()?;
         match request {
             Request::PowerdPreview { workload } => {

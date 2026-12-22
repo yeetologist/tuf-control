@@ -166,6 +166,7 @@ in pkgs.testers.runNixOSTest {
       after = [ "fixture.service" "gpu-sensor.service" ];
       requires = [ "fixture.service" "gpu-sensor.service" ];
       environment.TUF_NVML = "1";
+      environment.TUF_POWERD_TRIAL = "1";
       environment.TUF_RYZENADJ = lib.mkForce "${ryzen}";
       serviceConfig = {
         BindReadOnlyPaths = [ "/run/cpu/cpuinfo:/proc/cpuinfo" ];
@@ -399,6 +400,11 @@ in pkgs.testers.runNixOSTest {
     assert 'active command, CPU or charging session' in machine.fail(op('bench window')+' 2>&1')
     assert 'active command, CPU or charging session' in machine.fail(op(baseline)+' 2>&1')
     assert decision() == "exclusive", decision()
+    def boost_status():
+        return json.loads(machine.succeed(op('gpu powerd status')))
+    assert boost_status()['enabled'] and 'CPU session' in boost_status()['start_blocker']
+    machine.fail(op('gpu powerd trial --apply'))
+    machine.succeed('test ! -e /var/lib/tuf-control-central/powerd.json')
     assert 'Manual CPU session active' in machine.fail(op(apply)+' 2>&1')
     roles = json.loads(machine.succeed(op('capabilities')))["control_map"]
     assert roles["cpu_limits"]["state"]=="session" and roles["cooling"]["state"]=="blocked"
@@ -411,6 +417,7 @@ in pkgs.testers.runNixOSTest {
     assert history()==report
     assert cpu("restore")["preview"]["limits"]["stapm_w"] == 65
     assert cpu("restore --apply")["stage"] == "restored"
+    assert "start_blocker" not in boost_status()
     assert decision() == "disabled"
     machine.succeed(f"grep -qx '65 70 80 93' {smu}/limits && grep -qx power {freq}/policy0/energy_performance_preference && grep -qx balance_performance {freq}/policy15/energy_performance_preference")
     machine.fail(op("cpu restore --apply"))

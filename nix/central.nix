@@ -44,8 +44,8 @@ in {
         message = "dynamicBoostManualSequence requires Managed dynamicBoostTrial without renderTrial.";
       }
       {
-        assertion = !trial || (nvml && thermal && !cpu && !config.hardware.nvidia.dynamicBoost.enable);
-        message = "Dynamic Boost trials require nativeCooling, nvmlProbe, no managedCpu and the stock hardware.nvidia.dynamicBoost service disabled.";
+        assertion = !trial || (nvml && thermal && !config.hardware.nvidia.dynamicBoost.enable);
+        message = "Dynamic Boost trials require nativeCooling, nvmlProbe and the stock hardware.nvidia.dynamicBoost service disabled.";
       }
       {
         assertion = !accessories || thermal;

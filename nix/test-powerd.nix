@@ -329,12 +329,23 @@ in {
   replacement = ''
     machine.succeed('systemctl start supergfxd; echo active >/run/fixture/sys/bus/pci/devices/0000:02:00.0/power/runtime_status; echo mux >/run/fixture/state')
     journal='/var/lib/tuf-control-central/powerd.json'
+    def combined():
+        return json.loads(machine.succeed('tufctl status --json'))
+    def blocked():
+        for cmd in ['cpu probe','bench sensors']:
+            refusal=machine.fail('tufctl '+cmd+' 2>&1')
+            assert 'active or unresolved Dynamic Boost trial' in refusal,(cmd,refusal)
+    caps=combined()
+    assert caps['cpu']['backend_enabled'] and caps['native_gpu_benchmark'] and caps['powerd']['enabled']
+    machine.succeed('tufctl bench sensors')
     started=run('powerd trial --apply')
+    blocked()
     machine.succeed('systemctl kill --kill-whom=main --signal=STOP tuf-controld.service')
     machine.wait_until_succeeds('test ! -e /run/fixture/active',timeout=22)
     machine.succeed('systemctl kill --kill-whom=main --signal=CONT tuf-controld.service')
     machine.wait_until_succeeds('grep -q restored '+journal,timeout=8)
     assert run('powerd status')['journal']['restoration_verified']
+    machine.succeed('tufctl bench sensors')
     started=run('powerd trial --apply')
     unit='tuf-powerd@'+started['id']+'.service'
     machine.succeed('systemctl restart '+unit)
@@ -343,6 +354,7 @@ in {
     machine.fail(op('powerd trial --apply'))
     machine.fail(op('powerd revert '+started['id']))
     machine.succeed('systemctl stop '+unit)
+    blocked()
     machine.succeed('test ! -e /run/fixture/unexpected')
   '';
 }

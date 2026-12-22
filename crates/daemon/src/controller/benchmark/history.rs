@@ -204,10 +204,7 @@ impl Controller {
         if self.mode != "managed" || self.paths.ryzen.is_none() || !self.paths.cooling {
             return Err(Error::other("requires Managed with CPU control enabled"));
         }
-        let _writer = self
-            .writer
-            .try_lock()
-            .map_err(|_| Error::other("controller busy"))?;
+        let _writer = self.request_writer()?;
         let mut history = History::load(file(&self.paths.journal))?;
         history.entries.reverse();
         Ok(

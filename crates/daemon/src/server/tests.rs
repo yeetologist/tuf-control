@@ -2142,3 +2142,29 @@ fn changed_scaling_cap_invalidates_the_final_baseline_batch() -> Result<()> {
         handle.join().unwrap()
     })
 }
+
+#[test]
+fn a_request_waits_for_sampling_but_not_for_another_request() -> Result<()> {
+    use std::{sync::mpsc, thread, time::Duration};
+    let fixture = Fixture::new("sampling-contention")?;
+    let controller = Controller::new(fixture.paths(), "managed");
+    let held = controller.hold_writer();
+    thread::scope(|scope| {
+        let (tx, rx) = mpsc::channel();
+        let c = &controller;
+        let worker = scope.spawn(move || {
+            let _guard = c.request_writer().unwrap();
+            tx.send(()).unwrap();
+            assert!(c.request_writer().is_err());
+        });
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_millis(35)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
+        drop(held);
+        rx.recv().unwrap();
+        worker.join().unwrap();
+    });
+    assert!(controller.request_writer().is_ok());
+    Ok(())
+}

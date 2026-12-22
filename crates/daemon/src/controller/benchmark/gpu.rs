@@ -31,8 +31,10 @@ impl Controller {
         }
         self.window_guard()?;
         self.gpu_clear()?;
-        powerd::check_gpu_writers()?;
         let paths = &self.paths;
+        if paths.powerd.is_none() {
+            powerd::check_gpu_writers()?;
+        }
         if graphics::active_identity(&paths.sys)? != baseline.identity {
             return Err(Error::other(
                 "unresolved graphics change or GPU identity drift",
@@ -82,17 +84,13 @@ impl Controller {
             || paths.nvml.is_none()
             || !paths.cooling
             || paths.ryzen.is_none()
-            || paths.powerd.is_some()
             || rustix::net::sockopt::socket_peercred(socket)?.uid.is_root()
         {
             return Err(Error::other(
-                "requires unprivileged Managed CPU, cooling and NVML without Dynamic Boost trials",
+                "requires unprivileged Managed CPU, cooling and NVML with no active Dynamic Boost session",
             ));
         }
-        let _writer = self
-            .writer
-            .try_lock()
-            .map_err(|_| Error::other("controller busy"))?;
+        let _writer = self.request_writer()?;
         let _lock = paths.lock()?;
         self.benchmark_active.store(true, Ordering::Release);
         let _active = Active(&self.benchmark_active);

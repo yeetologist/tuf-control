@@ -517,6 +517,9 @@ impl Paths {
     }
     pub(super) fn cpu_change(&self, request: &Request) -> Result<Value> {
         let _lock = self.lock()?;
+        if self.powerd.is_some() {
+            (self.check_writers)()?;
+        }
         let ryzen = self.ryzen()?;
         let last = self.cpu_record()?;
         if matches!(request, Request::CpuProbe) {
