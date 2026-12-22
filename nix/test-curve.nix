@@ -68,7 +68,10 @@ in pkgs.writeShellScript "test-offline-curve" ''
   window=$(timeout 12 xdotool search --sync --onlyvisible --name 'Offline V/F draft')
   xdotool windowfocus "$window"
   sleep .6
-  xdotool key --delay 150 v shift+Right shift+Up ctrl+c
+  xdotool key --delay 150 l ctrl+c
+  sleep .5
+  timeout 3 xclip -o -sel clipboard | jq -e '.changes == [{"index":12,"delta_mhz":-15}] and .writable == false'
+  xdotool key --delay 150 ctrl+z v shift+Right shift+Up ctrl+c
   sleep .5
   timeout 3 xclip -o -sel clipboard | jq -e '.changes == [] and .writable == false and .evidence.graphics_p0.min_mhz == -10'
   xdotool key --delay 150 ctrl+z ctrl+c

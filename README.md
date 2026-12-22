@@ -313,10 +313,13 @@ nix run .#tuf-control -- --vf-draft docs/examples/synthetic-vf.json
 
 Or choose **Edit offline copy** after an explicit curve read. The editor opens in a separate window. Click a blue draft point or table row to set the anchor; Shift-click a second point to extend the selection. Use **All** for a whole-curve shift. Adjust by 1 or 15 MHz, flatten to the anchor, or restore selected points to the reported snapshot. Ctrl+Z undoes, Ctrl+Shift+Z redoes. Escape [cancels a close warning](docs/evidence/graphics.md#cancelling-an-editor-close) without losing your selection. Otherwise it collapses the selection to the cursor. **Copy JSON** exports the draft to the clipboard; paste it into a file before closing. Open it later with `tuf-control --vf-draft FILE`.
 
+**Use LACT offsets** (L) copies the captured configured V/F offsets into the selected draft range in one undoable edit. This is not Restore: Restore returns to the reported points. A configured point with missing or mismatched voltage, no reported point, unsupported index or invalid arithmetic rejects the selection. Unconfigured points retain existing edits. Review the result before saving. This imports only V/F offsets from a TUF capture, not raw LACT YAML, memory offsets, hooks or a power policy.
+
 The CLI accepts an existing `gpu curve --json` file or a draft. Use a [regular file of at most 256 KiB](docs/evidence/graphics.md#draft-file-identity-and-size), not a symlink or pipe. Both clients [reject duplicate JSON keys](docs/evidence/graphics.md#ambiguous-json-and-invalid-audit-settings) rather than choosing one of the values. The CLI prints a new draft to stdout. Use distinct output files; shell redirection to the input file would truncate it.
 
 ```sh
 tufctl gpu draft docs/examples/synthetic-vf.json 4 12 shift 15 > shifted.json
+tufctl gpu draft shifted.json 4 12 configured > configured.json
 tufctl gpu draft shifted.json 4 12 flatten 4 > flat.json
 tufctl gpu review flat.json --json
 tufctl gpu draft flat.json 4 12 restore > restored.json

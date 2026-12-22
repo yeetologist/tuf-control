@@ -2,6 +2,10 @@
 
 Start with `git status`, [AGENTS.md](AGENTS.md), [control map](CONTROL_MAP.md) and [roadmap](docs/architecture/roadmap.md). See the [decision register](docs/architecture/decisions.md) for accepted Q1–282 and [glossary](GLOSSARY.md) for terminology. The register preserves design context; proposed interfaces and example measurements are not implementation claims.
 
+## Captured LACT V/F offsets — offline only
+
+[Use LACT offsets](docs/evidence/graphics.md#importing-configured-vf-offsets) imports configured offsets from an existing TUF curve JSON into the offline selection. CLI `gpu draft FILE FIRST LAST configured`, GPUI L. Not a raw YAML importer, +500 MHz memory change, GPU write or live readback. Source, format, strict workspace and guest Clippy, 318 workspace and 45 guest-PCI tests, release, flake, packages and graphics and LACT audit VMs passed. Other guests not rerun for this edit. Logs `target/unified/import*`. Generation 69 unchanged. Actual per-point independent readback and restoration are still missing; keep LACT isolated. Next live gate remains a separately approved deployment and idle Boost trial before any GPU load.
+
 ## Supervised Boost session — not deployed
 
 [Opt-in session](docs/evidence/graphics.md#supervised-dynamic-boost-session) for external applications, up to one hour across client exit, no reapply. `dynamicBoostSession` requires the combined configuration and no manual sequence restriction. A guest verified survival past 15 s, revert, loss of controller supervision (systemd watchdog stopped the driver), AC removal and no automatic rearm. No full-hour or physical test. Generation 69 unchanged. Keep alternative boots. Next: separately approve deployment and idle start/revert with independent 55 W and CPU readbacks before any load.

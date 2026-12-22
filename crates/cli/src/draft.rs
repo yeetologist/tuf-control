@@ -11,6 +11,7 @@ fn parse(args: &[&str]) -> Option<(u8, u8, Edit)> {
         ["shift", by] => Edit::Shift(by.parse().ok()?),
         ["flatten", anchor] => Edit::Flatten(anchor.parse().ok()?),
         ["restore"] => Edit::Restore,
+        ["configured"] => Edit::Configured,
         _ => return None,
     };
     Some((first.parse().ok()?, last.parse().ok()?, edit))
@@ -18,7 +19,9 @@ fn parse(args: &[&str]) -> Option<(u8, u8, Edit)> {
 
 pub(super) fn run(args: &[&str]) -> Result<Value> {
     let usage = || {
-        Error::other("gpu draft FILE [FIRST LAST shift MHZ|flatten ANCHOR|restore] · offline only")
+        Error::other(
+            "gpu draft FILE [FIRST LAST shift MHZ|flatten ANCHOR|restore|configured] · offline only",
+        )
     };
     let [file, rest @ ..] = args else {
         return Err(usage());
@@ -29,7 +32,7 @@ pub(super) fn run(args: &[&str]) -> Result<Value> {
         let (first, last, edit) = parse(rest).ok_or_else(usage)?;
         draft
             .edit(first, last, edit)
-            .ok_or_else(|| Error::other("invalid V/F range, anchor or arithmetic"))?;
+            .ok_or_else(|| Error::other("invalid V/F range, anchor or arithmetic; configured offsets need matching reported points and voltages"))?;
     }
     Ok(curve::export(&draft))
 }

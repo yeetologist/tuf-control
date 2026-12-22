@@ -413,6 +413,11 @@ in pkgs.testers.runNixOSTest {
     machine.fail(op('review /tmp/draft.json --apply'))
     assert run('draft /tmp/draft.json 7 12 flatten 7')['changes'][1]['delta_mhz']==-85
     assert run('draft /tmp/draft.json 7 12 restore')['changes']==[]
+    imported=run('draft /tmp/draft.json 7 7 configured')
+    assert imported['changes']==[dict(index=12,delta_mhz=-15)] and imported['points']==points
+    assert imported['evidence']==draft['evidence'] and not imported['writable']
+    machine.fail(op('draft /tmp/draft.json 7 12 configured'))
+    machine.fail(op('draft /tmp/draft.json 7 7 configured --apply'))
     machine.fail(op('draft /tmp/draft.json 7 9 shift -15'))
     machine.fail(op('draft /tmp/draft.json 7 12 restore --apply'))
     machine.succeed('mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix')

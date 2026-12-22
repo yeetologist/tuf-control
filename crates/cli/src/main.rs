@@ -46,7 +46,7 @@ gpu review-mux hybrid|dedicated ORIGIN_BOOT --confirm (root only; archive after 
 gpu audit (private LACT + direct NVML recovery checks; may affect runtime power)
 gpu compare BEFORE AFTER (offline comparison of saved gpu status JSON)
 gpu review FILE (offline LACT curve limits and rollback warnings)
-gpu draft FILE [FIRST LAST shift MHZ|flatten ANCHOR|restore] (offline JSON only)
+gpu draft FILE [FIRST LAST shift MHZ|flatten ANCHOR|restore|configured] (offline JSON only)
 gpu render [--apply --confirm-stress] (5 s FurMark Vulkan + Dynamic Boost; no sudo)
 gpu powerd status | trial [--apply] | session [--apply] | workload ID [--apply] | revert ID (15 s trial or opt-in 1 h session)
 Legacy only: gpu list | gpu mode Hybrid|AsusMuxDgpu|Integrated | screen 60|165

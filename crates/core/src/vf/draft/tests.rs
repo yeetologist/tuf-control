@@ -93,3 +93,72 @@ fn history_is_bounded_and_noops_do_not_truncate_redo() {
     assert_eq!(d.edit(3, 3, Edit::Shift(0)), Some(false));
     assert!(d.redo());
 }
+
+#[test]
+fn configured_offsets_replace_edits_by_index_and_undo_together() {
+    let mut data = rows();
+    data.remove(1);
+    let point = data[0].reported.as_ref().unwrap();
+    let mut settings = BTreeMap::from([(
+        point.index,
+        Setting {
+            voltage_mv: Some(point.voltage_mv),
+            offset_mhz: 150,
+        },
+    )]);
+    settings.insert(
+        7,
+        Setting {
+            voltage_mv: Some(850),
+            offset_mhz: -641,
+        },
+    );
+    let points = data.into_iter().filter_map(|r| r.reported).collect();
+    let mut draft = Draft::new(compare(points, settings).unwrap(), &[]).unwrap();
+    draft.edit(3, 255, Edit::Shift(1)).unwrap();
+    let prior = draft.changes();
+    assert_eq!(draft.edit(3, 255, Edit::Configured), Some(true));
+    assert_eq!(draft.at(3).unwrap().offset_mhz, 150);
+    assert_eq!(draft.at(3).unwrap().frequency_mhz, 1865);
+    assert_eq!(draft.at(7).unwrap().offset_mhz, -641);
+    assert_eq!(draft.at(255).unwrap().offset_mhz, 261);
+    assert_eq!(draft.edit(3, 7, Edit::Configured), Some(false));
+    assert!(draft.undo());
+    assert_eq!(draft.changes(), prior);
+    assert!(draft.redo());
+    assert_eq!(draft.at(7).unwrap().offset_mhz, -641);
+}
+
+#[test]
+fn configured_offsets_never_skip_unmatched_settings_or_partially_import() {
+    for (mv, offset) in [
+        (None, 0),
+        (Some(851), 15),
+        (Some(850), i32::MAX),
+        (Some(850), -2000),
+    ] {
+        let points = rows().into_iter().filter_map(|r| r.reported).collect();
+        let settings = BTreeMap::from([
+            (
+                3,
+                Setting {
+                    voltage_mv: Some(850),
+                    offset_mhz: 150,
+                },
+            ),
+            (
+                7,
+                Setting {
+                    voltage_mv: mv,
+                    offset_mhz: offset,
+                },
+            ),
+        ]);
+        let mut draft = Draft::new(compare(points, settings).unwrap(), &[]).unwrap();
+        assert_eq!(draft.edit(3, 7, Edit::Configured), None);
+        assert!(draft.changes().is_empty() && !draft.undo());
+    }
+    let mut missing = Draft::new(rows(), &[]).unwrap();
+    assert_eq!(missing.edit(3, 7, Edit::Configured), None);
+    assert_eq!(missing.edit(3, 3, Edit::Configured), None);
+}

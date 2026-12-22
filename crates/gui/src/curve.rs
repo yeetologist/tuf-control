@@ -114,6 +114,9 @@ impl Editor {
         self.closing = false;
         self.notice = match action {
             Action::Edit(edit) => match self.draft.edit(first, last, edit) {
+                None if edit == Edit::Configured => {
+                    "Check LACT points, matching voltages and offset arithmetic"
+                }
                 None => "Edit rejected · Frequency or offset outside numeric range",
                 Some(false) => "No change",
                 Some(true) => "",
@@ -201,6 +204,7 @@ impl Editor {
             (false, "v") => Action::Review,
             (false, "f") => Action::Edit(Edit::Flatten(self.anchor)),
             (false, "r") => Action::Edit(Edit::Restore),
+            (false, "l") => Action::Edit(Edit::Configured),
             (false, "escape") => {
                 if self.closing {
                     self.closing = false;
@@ -228,6 +232,7 @@ impl Editor {
                     Action::Edit(Edit::Flatten(self.anchor)),
                 ),
                 ("Restore selection", Action::Edit(Edit::Restore)),
+                ("Use LACT offsets", Action::Edit(Edit::Configured)),
                 ("Undo", Action::Undo),
                 ("Redo", Action::Redo),
                 ("Copy JSON", Action::Copy),
@@ -401,7 +406,7 @@ impl Render for Editor {
             .child(self.chart(cx))
             .child(selection)
             .child(self.tools(cx))
-            .child(hint("Click or ← → select · Shift extends · ↑ ↓ shift 1 MHz (Shift: 15) · Ctrl+A all · F flatten · R restore"))
+            .child(hint("Click or ← → select · Shift extends · ↑ ↓ shift 1 MHz (Shift: 15) · Ctrl+A all · F flatten · R restore · L use LACT"))
             .child(hint("Ctrl+Z undo · Ctrl+Shift+Z redo · Ctrl+C copy JSON · V review · Esc cancel close or collapse selection"))
             .when_else(self.reviewing, |v| v.child(self.review()), |v| v.child(title(columns)).child(self.table(cx)))
     }

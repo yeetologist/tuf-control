@@ -9,6 +9,7 @@ pub enum Edit {
     Shift(i32),
     Flatten(u8),
     Restore,
+    Configured,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
@@ -142,19 +143,37 @@ impl Draft {
             return None;
         }
         let mut next = self.deltas.clone();
+        let mut imported = false;
         for (r, delta) in self.rows[start..=end].iter().zip(&mut next[start..=end]) {
+            if action == Edit::Configured && r.configured.is_some() && r.reported.is_none() {
+                return None;
+            }
             let Some(p) = r.reported.as_ref() else {
                 continue;
             };
             *delta = match action {
                 Edit::Shift(by) => delta.checked_add(by)?,
                 Edit::Restore => 0,
+                Edit::Configured => {
+                    let Some(setting) = &r.configured else {
+                        continue;
+                    };
+                    if r.index == u8::MAX || setting.voltage_mv != Some(p.voltage_mv) {
+                        return None;
+                    }
+                    setting.offset_mhz.checked_mul(1000)?;
+                    imported = true;
+                    setting.offset_mhz.checked_sub(p.offset_mhz)?
+                }
                 Edit::Flatten(anchor) if (first..=last).contains(&anchor) => {
                     i32::from(self.at(anchor)?.frequency_mhz) - i32::from(p.frequency_mhz)
                 }
                 Edit::Flatten(_) => return None,
             };
             preview(p, *delta)?;
+        }
+        if action == Edit::Configured && !imported {
+            return None;
         }
         if next == self.deltas {
             return Some(false);
