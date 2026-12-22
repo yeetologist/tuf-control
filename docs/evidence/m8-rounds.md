@@ -474,3 +474,38 @@ not running. No brightness setting was written or key test requested.
 SAFE recovery remains next. Compare the backlight provider and readings
 with the visible result after restart, separately from checking both NVIDIA
 functions. No PCI retry, firmware change or interruption marker clearance.
+
+## Round 5 — reboot restored the NVIDIA pair, live cycle still failed
+
+SAFE on tty2 immediately followed the failed 4B boot. Five consecutive boot
+IDs match the round log. Normal SAFE kernel and image, generation 66 profile,
+AC, monitor disconnected, 16 hardware writer and 18 audio masks effective.
+SAFE remains the default; no one-shot. Original menu, backup, four temporary
+entries, GC roots and kernel/initrd files verified. No recovery write, rescan,
+service start, boot change or journal modification during this checkpoint.
+
+Both NVIDIA functions enumerated at about 1.11 seconds into boot. The link
+was x8 at 2.5 GT/s when sampled. Display 2860 active on nvidia, audio 22bd
+suspended on snd_hda_intel. Resource ranges and audio power dependency match
+prior normal Hybrid boots. All 45 PCI rows, framebuffer, disconnected-monitor
+routes and PCM registration match Round 3. Independently matched the 43
+neighbors against the private pre-trial record, excluding boot-specific
+inodes. Three privileged inspections confirmed `hybrid_bindings_observed`,
+`pair_observed`, link true, endpoints 3/7/8/9, no observed audio clients.
+Both firmware views 1/0. AMD eDP-2 and fb0 active. No observed recurrence of
+PCI No link, Xid, AER error or GPU reset. Known SBIOS warnings recurred.
+This establishes reboot recovery, not a successful live return or playback.
+
+Backlight remains `nvidia_wmi_ec_backlight`, requested and reported actual
+20/200. One `PEGP.EDP1` / `BRTN` / `_Q17` error at 42.132 seconds, **with
+both NVIDIA functions already present**. Missing PCI devices are therefore
+not necessary for that error. Visible brightness and key behavior have not
+yet been confirmed for this boot. No brightness change requested.
+
+The four private trial files are intact. Both intents match the preceding
+boot and previews; the successful PCI-only observation matches the firmware
+starting identities. No `firmware.observed`, Eco attempt or remaining runtime
+permit. The live failure must never be converted to a successful receipt.
+Keep the interruption record until explicit review. No retry or persistence
+trial. Next: confirm panel usability and brightness, review the recovered
+failure before any return path. Local evidence under `live/round5.*`.

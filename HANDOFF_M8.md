@@ -143,3 +143,10 @@ Use tty2, no BIOS edits.
 operator pressed brightness keys; panel looked stuck at maximum despite
 20/200 reported. Check visible brightness and provider on SAFE along with
 PCI recovery. The initial link failure preceded the brightness errors.
+
+**Current: [Round 5 SAFE recovery confirmed](docs/evidence/m8-rounds.md#round-5--reboot-restored-the-nvidia-pair-live-cycle-still-failed).**
+All 45 PCI rows and both NVIDIA drivers returned on reboot; firmware 1/0.
+4B remains a failed live return. Preserve the interruption record; no retry.
+Backlight reads 20/200, EDP1/BRTN recurred. Await visual confirmation and
+review before further changes. AC connected, monitor off cable, SAFE default,
+no one-shot. No automatic advance.
