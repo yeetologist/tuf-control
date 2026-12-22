@@ -51,7 +51,7 @@ The synthetic clock test covers 14,999 ms, the 15,000 ms boundary, a 90 s advanc
 
 `Session::observe` treats the first known source at startup as the preview baseline. After a changed or unknown supply, AC and USB-C need another observation of that same source at least 4,000 ms later. The controller uses the suspend-inclusive millisecond clock. Switching chargers or seeing unknown restarts confirmation. A query of the cached result cannot confirm a transition. Battery is immediate. This is not a charger wattage measurement, continuous monitoring, or authorization to raise limits.
 
-While waiting, normal rules and source defaults return `confirming_source`, with matches but without a selected snapshot, variant or domain coverage. Recovery, exclusivity, manual and command previews, pause and disabled states retain precedence. Existing protective actions and one-time charge recovery are not delayed. A one-shot simulator has no prior transition. The [event replay](#offline-event-replay) does; it checks the same transition state as the controller. The VM uses a fake supply, a root-only power notification and a later sample, not a real unplug. [Barrel-adapter observations](#physical-barrel-adapter-confirmation) now cover the classifier and confirmation policy. Delivery to a deployed central daemon and resume reconciliation are still open.
+While waiting, normal rules and source defaults return `confirming_source`, with matches but without a selected snapshot, variant or domain coverage. Recovery, exclusivity, manual and command previews, pause and disabled states retain precedence. Existing protective actions and one-time charge recovery are not delayed. A one-shot simulator has no prior transition. The [event replay](#offline-event-replay) does; it checks the same transition state as the controller. The VM uses a fake supply, a root-only power notification and a later sample, not a real unplug. [Barrel-adapter observations](#physical-barrel-adapter-confirmation) now cover the classifier and confirmation policy. The [temporary Observe daemon](#temporary-observe-daemon-on-the-laptop) also sampled both transitions. Delivery through the deployed central udev rule and resume reconciliation are still open.
 
 ## Physical barrel-adapter confirmation
 
@@ -102,6 +102,55 @@ This exercises both sides of `server::wait_for_power`'s 100 ms coalescing
 window. It checks the immediate battery decision, missing manual selection,
 pending AC without a snapshot, then the original AC rule with no application.
 The guest uses the daemon's own sampling cadence, not the observer's 250 ms.
+
+## Temporary Observe daemon on the laptop
+
+On 2026-12-22 the operator performed a second barrel cycle on generation 66
+(Dedicated, Balanced). This time the packaged `af86639` controller ran in
+`observe` mode in a five-minute transient systemd unit with read-only sysfs,
+a private empty read-only central state directory and no tuning backends.
+The central socket's root peer matched the new controller PID. The existing
+legacy socket was not used. The unprivileged packaged `tufctl explain --json`
+reported template revision 0, `disabled`, preview only and no application.
+Battery control was shared and non-writable. No saved policy was used.
+
+The recorder paired direct ACAD and UCSI reads with cached CLI responses at
+nominal 250 ms intervals. Independent kernel and udev monitoring recorded
+three ACAD changes each way. Times below are differences between first
+observations, relative to the first sample of each new ACAD value. They are
+not latency guarantees or measurements of when the connector moved.
+
+| Direct ACAD change | First CLI response | Next reported state | Confirmation |
+|---|---|---|---|
+| Offline | Cached AC, age 3,041 ms | Battery after 2,073 ms | True on first battery report |
+| Online | Cached battery, age 1,706 ms | AC pending after 3,561 ms | True after 8,650 ms total |
+
+The two returning AC reports were **5,089 ms** apart. This meets the
+4,000 ms minimum. `source_confirmed` describes the sampled supply, not an
+instantaneous read. A client refresh does not force hardware discovery.
+Generation 66 still routed power events to the masked legacy timer. The
+observed behavior is consistent with the five-second fallback in
+`crates/daemon/src/server.rs::run` and `Controller::sample`, not proof of
+`nix/central.nix` → `power-event` → `power.sock` delivery on this laptop.
+The disabled decision remained unchanged throughout, so use the separate
+confirmation field rather than expecting a rule or workload to run.
+
+Both UCSI inputs were offline in all recorded samples despite a UCSI change
+notification. BAT1 reported discharging on battery, then not charging on AC;
+the end threshold stayed at 80%. The NVIDIA display function stayed runtime
+active. Its separate HDA function went from active to suspended on battery,
+remained suspended at AC confirmation, was active on a later readback and
+was suspended at final cleanup.
+No causal attribution or playback result. No CPU, GPU, charge, firmware or
+profile setting was requested. This does not test Managed application,
+USB-C charging, sleep or recovery from a failed transaction.
+
+The bounded unit and both recorders exited. The transient service was
+unloaded, its runtime directory and both sockets were gone, and the original
+legacy socket was still active with the same inode. Generation 66, all six
+inactive runtime masks, Dedicated firmware flags 0/0, ACAD online, both UCSI
+inputs offline, BAT1 100% not charging, the 80% threshold and Balanced profile
+matched the preflight checks.
 
 ## System wake
 
