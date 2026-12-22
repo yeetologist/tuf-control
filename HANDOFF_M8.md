@@ -177,3 +177,9 @@ One acknowledged write of 0, both MUX reads still 1. Attempt retained.
 No retry. Round 7 SAFE next, no one-shot; AC on, monitor disconnected,
 tty2. Check both firmware views and actual panel before deciding next steps.
 Preserve the failed Eco archive and all unsynced local commits.
+
+**Current: [Round 7 SAFE verifies Dedicated](docs/evidence/m8-rounds.md#round-7--safe-confirms-dedicated-after-one-controller-request).**
+Both directions verified after reboot, not on immediate readback. Round 6
+attempt intact. SAFE default, no one-shot. Dedicated guard checked only.
+Await approval for two additional supervised boots, Managed Dedicated backend
+start and review, then original desktop return. No repeat MUX or Eco request.

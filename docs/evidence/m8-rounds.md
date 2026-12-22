@@ -632,3 +632,36 @@ panel, framebuffer, drivers and audio first. If Dedicated is observed, a
 matching Managed Dedicated boot is needed for guarded journal review before
 the six-mask desktop return. This would mean nine restarts in total rather
 than eight. On disagreement stop; do not force Dedicated or repeat the write.
+
+## Round 7 — SAFE confirms Dedicated after one controller request
+
+All seven boot IDs agree with the saved sequence. Round 6 is the direct
+predecessor. Its journal shows one acknowledged write of MUX 0 followed by
+staging refusal, not a successful staging receipt. The private unresolved
+record matches the saved Round 6 attempt byte for byte, with the correct
+origin, Hybrid source and AsusMuxDgpu target. No repeat request.
+
+SAFE booted on tty2 with AC online, 16 writer masks and 18 audio masks.
+Both firmware views report MUX 0, dGPU disable 0. NVIDIA owns fb0 and the
+connected, enabled eDP-1; AMD eDP-2 is inactive. Three privileged inspections
+agreed on Dedicated, the PCI pair, audio runtime link, playback 3/7/8/9 and
+no observed audio clients. NVIDIA display active, audio suspended. All 45 PCI
+rows, framebuffer and PCM registrations match Round 1. Excluding variable
+sensor data, only the intentionally disconnected NVIDIA DP-1 differs in the
+graphics comparison. Backlight provider changed to nvidia_0, reading 15/100;
+no visual brightness inference. The two known SBIOS warnings recurred; no
+observed link loss, reset, Xid or AER error.
+
+Both controller directions now have one physical example of the source MUX
+persisting on immediate readback and the target appearing after reboot. Keep
+acknowledgement distinct from confirmed routing. No retry or relaxation of
+verification. Round 4B is still a failed live return with reboot recovery.
+
+Verified the original menu, archived failure records, four image roots and
+kernel/initrd pairs. The Dedicated one-shot guard passed in check-only mode.
+Private samples and selector are under the ignored `live/round7.*` directory.
+SAFE remains selected and default, no one-shot. No boot change, service start,
+archive or GPU request this round. The seven originally approved restarts are
+complete. Before extending to rounds 8 and 9 obtain approval for Managed
+Dedicated reconciliation and six-mask desktop return. Keep the monitor
+disconnected until the Dedicated login check. Preserve the Round 6 attempt.
