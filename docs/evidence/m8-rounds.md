@@ -92,3 +92,37 @@ existing generation version strings but accepted the entries. No boot test,
 backup, GC root, service or hardware change. Next: obtain explicit permission
 for a private backup, temporary boot preparation and cleanup. Recheck before
 arming; keep MUX and PCI/firmware requests separately gated at each round.
+
+## Round 0 — armed for Round 1
+
+The operator authorized a fresh private backup, temporary boot preparation,
+GC roots, seven supervised restarts and cleanup. No MUX, PCI, firmware,
+tuning, stress, playback or suspend operation is authorized by this step.
+The user initiates the reboot after saving work. Do not run an old helper.
+
+- Verified 25 private archive entries against the original state and 13
+  original loader files against checksums. Original default: generation 66,
+  no EFI default or one-shot override. Fallback 65 and six-mask return 66
+  verified. No boot-specific markers may be replayed from the backup.
+- Revalidated the four combined images. Tested menu generation, refusal of
+  an incorrect default and refusal to overwrite existing files offline.
+  Added four temporary GC roots, a separate AMD initrd, and **only** the
+  SAFE and DEDICATED entries. Hybrid and AMD entry definitions are in the
+  private plan, not selectable yet. Publish only after the appropriate
+  checks. The original entries and loader configuration remain unchanged.
+- Independent root readback confirmed the archive, original boot hashes,
+  kernel and initrd pairs, GC roots, entry contents and both EFI variables.
+  `tuf-m8-safe-66.conf` is the temporary default; the next boot only is
+  `tuf-m8-dedicated-66.conf`. Running `tuf-return-66.conf`, AC, firmware 0/0,
+  NVIDIA display active, NVIDIA audio suspended. No reboot, service start,
+  GPU write, permit or pending M8 transaction in this round.
+- Resume using the ignored local `target/m8/round0-preflight/live/` in the
+  **central-control worktree**. `backup.result` points to the private archive;
+  its `plan/paths` maps entry names, closures and GC roots. Keep all private
+  files off Git. At cleanup verify the saved manifest before removing only
+  owned temporary entries, initrd, overrides and roots; retain the archive.
+- Round 1: keep AC and the original monitor route. Check the actual boot,
+  consumed one-shot, SAFE fallback, service isolation, firmware, both routes,
+  PCI/audio and no graphical sessions. The patched backend starts only by
+  explicit request. Obtain separate consent before service start and staging
+  Hybrid. No automatic advance. If SAFE boots instead, stop there and review.

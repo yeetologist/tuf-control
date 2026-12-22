@@ -69,3 +69,10 @@ branch and commit the sanitized result of every supervised round.
 Round 0 [privileged preflight](docs/evidence/m8-rounds.md#round-0--privileged-read-only-preflight)
 passed via desktop `pkexec`, superseding the sudo blocker. No backup or boot
 changes yet. Stay on generation 66 until preparation is authorized and checked.
+
+**Current: [Round 0 armed for Round 1](docs/evidence/m8-rounds.md#round-0--armed-for-round-1).**
+Supersedes the unarmed notes above. EFI one-shot Managed Dedicated; temporary
+normal SAFE fallback. No reboot yet. No `tuf-check` installed. No live GPU
+operation authorized. Resume on `m8-graphics`, check the actual boot and
+commit each round, even on a stop. Use `pkexec` on the desktop; a text console
+may instead require the operator's local sudo authentication.
