@@ -1,6 +1,7 @@
 use super::{Paths, Preview, graphics};
 use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
 use std::{
+    collections::HashMap,
     io::{Error, Result},
     path::Path,
     thread,
@@ -19,6 +20,8 @@ use zbus::{
 
 const MANAGER: &str = "org.freedesktop.systemd1";
 const BUS: &str = "nvidia.powerd.server";
+const KBD_BACKLIGHT: &str = "systemd-backlight@leds:asus::kbd_backlight.service";
+const LIFECYCLE_TARGETS: [&str; 2] = ["sleep.target", "shutdown.target"];
 fn manager(c: &Connection) -> Result<Proxy<'_>> {
     Proxy::new(
         c,
@@ -210,10 +213,54 @@ pub(in crate::controller) fn check_native_writers() -> Result<()> {
     check_writers(&connect()?, false, None)
 }
 
-fn check_writers(c: &Connection, graphics_trial: bool, expected: Option<&str>) -> Result<()> {
-    if Path::new("/run/tuf-control.sock").try_exists()? {
+fn evaluate_writers(
+    legacy_socket: bool,
+    states: &HashMap<String, graphics::UnitState>,
+    asusd_owned: Option<bool>,
+    graphics_trial: bool,
+    expected: Option<&str>,
+) -> Result<()> {
+    if legacy_socket {
         return Err(Error::other("legacy controller socket still present"));
     }
+    if states.values().any(|s| s.job_pending) {
+        return Err(Error::other("power service job pending"));
+    }
+    for (name, s) in states {
+        if name == KBD_BACKLIGHT {
+            let quiescent = matches!(s.active_state.as_str(), "inactive" | "failed")
+                || (s.active_state == "active" && s.sub_state == "exited");
+            if !quiescent {
+                return Err(Error::other(
+                    "keyboard backlight lifecycle writer transitioning",
+                ));
+            }
+            continue;
+        }
+        if LIFECYCLE_TARGETS.contains(&name.as_str()) {
+            if !matches!(s.active_state.as_str(), "inactive" | "failed") {
+                return Err(Error::other(
+                    "system sleep or shutdown transition in progress",
+                ));
+            }
+            continue;
+        }
+        if Some(name.as_str()) != expected
+            && !(graphics_trial && name == "supergfxd.service")
+            && !matches!(s.active_state.as_str(), "inactive" | "failed")
+        {
+            return Err(Error::other("competing power service"));
+        }
+    }
+    match asusd_owned {
+        Some(false) => Ok(()),
+        Some(true) => Err(Error::other("competing ASUS bus owner: xyz.ljones.Asusd")),
+        None => Err(Error::other("cannot verify ASUS bus ownership")),
+    }
+}
+
+fn check_writers(c: &Connection, graphics_trial: bool, expected: Option<&str>) -> Result<()> {
+    let legacy_socket = Path::new("/run/tuf-control.sock").try_exists()?;
     let mut names = super::super::thermal::WRITERS
         .map(|s| format!("{s}.service"))
         .to_vec();
@@ -222,6 +269,9 @@ fn check_writers(c: &Connection, graphics_trial: bool, expected: Option<&str>) -
         "tuf-controld@*.service".into(),
         "tuf-clean-shutdown.service".into(),
         "tuf-power.timer".into(),
+        KBD_BACKLIGHT.into(),
+        "sleep.target".into(),
+        "shutdown.target".into(),
     ]);
     if graphics_trial {
         names.extend([
@@ -232,21 +282,14 @@ fn check_writers(c: &Connection, graphics_trial: bool, expected: Option<&str>) -
     }
     let states = graphics::unit_states(c, &names.iter().map(String::as_str).collect::<Vec<_>>())
         .ok_or_else(|| Error::other("unknown power service owners"))?;
-    if states.values().any(|s| s.job_pending) {
-        return Err(Error::other("power service job pending"));
-    }
-    if states.iter().any(|(name, s)| {
-        Some(name.as_str()) != expected
-            && !(graphics_trial && name == "supergfxd.service")
-            && !matches!(s.active_state.as_str(), "inactive" | "failed")
-    }) {
-        return Err(Error::other("competing power service"));
-    }
-    match crate::asusd_owner(&DBusProxy::new(c).map_err(Error::other)?) {
-        Some(false) => Ok(()),
-        Some(true) => Err(Error::other("competing ASUS bus owner: xyz.ljones.Asusd")),
-        None => Err(Error::other("cannot verify ASUS bus ownership")),
-    }
+    let asusd_owned = crate::asusd_owner(&DBusProxy::new(c).map_err(Error::other)?);
+    evaluate_writers(
+        legacy_socket,
+        &states,
+        asusd_owned,
+        graphics_trial,
+        expected,
+    )
 }
 
 pub(super) fn isolated(paths: &Paths, c: &Connection, trial: Option<&str>) -> Result<String> {
@@ -383,4 +426,73 @@ fn a_clear_slowdown_flag_requires_complete_clock_event_evidence() {
         sample.as_object_mut().unwrap().remove(field);
         assert!(check_telemetry(&sample).is_err(), "missing {field}");
     }
+}
+
+#[test]
+fn writer_guard_allows_quiescent_backlight_and_blocks_lifecycle_transitions() {
+    let unit = |active: &str, sub: &str, job_pending: bool| graphics::UnitState {
+        active_state: active.into(),
+        sub_state: sub.into(),
+        job_pending,
+    };
+    let mut states = HashMap::from([
+        (KBD_BACKLIGHT.into(), unit("active", "exited", false)),
+        ("sleep.target".into(), unit("inactive", "dead", false)),
+        ("shutdown.target".into(), unit("inactive", "dead", false)),
+    ]);
+    assert!(evaluate_writers(false, &states, Some(false), false, None).is_ok());
+    for bad_backlight in [
+        unit("activating", "start", false),
+        unit("deactivating", "stop", false),
+        unit("reloading", "reload", false),
+        unit("active", "running", false),
+        unit("active", "exited", true),
+    ] {
+        states.insert(KBD_BACKLIGHT.into(), bad_backlight);
+        assert!(evaluate_writers(false, &states, Some(false), false, None).is_err());
+    }
+    states.insert(KBD_BACKLIGHT.into(), unit("active", "exited", false));
+    for target in LIFECYCLE_TARGETS {
+        states.insert(target.into(), unit("active", "active", false));
+        assert!(evaluate_writers(false, &states, Some(false), false, None).is_err());
+        states.insert(target.into(), unit("inactive", "dead", true));
+        assert!(evaluate_writers(false, &states, Some(false), false, None).is_err());
+        states.insert(target.into(), unit("inactive", "dead", false));
+    }
+}
+
+#[test]
+fn writer_guard_blocks_competing_services_sockets_and_bus_owners() {
+    let unit = |active: &str, job_pending: bool| graphics::UnitState {
+        active_state: active.into(),
+        sub_state: "running".into(),
+        job_pending,
+    };
+    let empty = HashMap::new();
+    assert!(evaluate_writers(true, &empty, Some(false), false, None).is_err());
+    assert!(evaluate_writers(false, &empty, Some(true), false, None).is_err());
+    assert!(evaluate_writers(false, &empty, None, false, None).is_err());
+    for competing in [
+        "asusd.service",
+        "asus-shutdown.service",
+        "tlp.service",
+        "lactd.service",
+        "tuf-restore.service",
+        "tuf-clean-shutdown.service",
+        "tuf-power.timer",
+        "tuf-controld.socket",
+    ] {
+        let states = HashMap::from([(competing.into(), unit("active", false))]);
+        assert!(evaluate_writers(false, &states, Some(false), false, None).is_err());
+    }
+    let trial_id = "tuf-powerd@00000000-0000-0000-0000-000000000001.service";
+    let trial_states = HashMap::from([
+        ("supergfxd.service".into(), unit("active", false)),
+        (trial_id.into(), unit("active", false)),
+    ]);
+    assert!(evaluate_writers(false, &trial_states, Some(false), true, Some(trial_id)).is_ok());
+    assert!(evaluate_writers(false, &trial_states, Some(false), true, None).is_err());
+    let mut with_stock = trial_states;
+    with_stock.insert("nvidia-powerd.service".into(), unit("active", false));
+    assert!(evaluate_writers(false, &with_stock, Some(false), true, Some(trial_id)).is_err());
 }

@@ -212,6 +212,7 @@ fn list_units(c: &Connection, names: &[&str]) -> Option<Vec<Unit>> {
 
 pub(super) struct UnitState {
     pub(super) active_state: String,
+    pub(super) sub_state: String,
     pub(super) job_pending: bool,
 }
 
@@ -222,6 +223,7 @@ pub(super) fn unit_states(c: &Connection, names: &[&str]) -> Option<HashMap<Stri
             u.0,
             UnitState {
                 active_state: u.3,
+                sub_state: u.4,
                 job_pending: u.7 != 0,
             },
         );
