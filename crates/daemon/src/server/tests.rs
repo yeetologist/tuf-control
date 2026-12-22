@@ -512,7 +512,7 @@ fn power_bursts_are_coalesced_and_cannot_supply_a_charge_target() -> Result<()> 
     for _ in 0..4 {
         tx.send(b"charge 60")?;
     }
-    super::wait_for_power(&rx)?;
+    assert!(!super::wait_for_power(&rx)?);
     let mut bytes = [0; 16];
     assert!(rx.recv(&mut bytes).is_err());
     c.sample()?;

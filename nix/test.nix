@@ -201,6 +201,13 @@ pkgs.testers.runNixOSTest {
     assert pending["matches"][0]["id"] == "on-ac" and not pending["applied"]
     managed.wait_until_succeeds(operator("explain") + " | grep -F 'Rule: on-ac'", timeout=12)
     assert explain()["decision"] == result["decision"]
+    assert preview("select gaming")["decision"]["reason"] == "manual"
+    managed.succeed("tuf-controld power-event; systemctl start tuf-resample; tuf-controld power-event")
+    managed.wait_until_succeeds(operator("explain") + " | grep confirming_source", timeout=3)
+    wake = explain()
+    assert not wake["source_confirmed"] and wake["manual_lifetime"] is None and wake["snapshot"] is None, wake
+    managed.wait_until_succeeds(operator("explain") + " | grep -F 'Rule: on-ac'", timeout=12)
+    assert explain()["source_confirmed"] and explain()["decision"] == result["decision"]
     managed.succeed(f"test $(cat {attr}) = 80")
   '';
 }

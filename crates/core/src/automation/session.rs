@@ -94,6 +94,15 @@ impl Session {
         self.paused
     }
 
+    pub fn wake(&mut self, now_ms: u64) {
+        self.observe(None, now_ms);
+    }
+
+    #[must_use]
+    pub fn confirmed(&self, source: PowerSource) -> bool {
+        matches!(self.supply, Supply::Established(current) if current == source)
+    }
+
     pub fn observe(&mut self, source: Option<PowerSource>, now_ms: u64) {
         self.supply = self.supply.observe(source, now_ms);
         if self

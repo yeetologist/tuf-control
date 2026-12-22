@@ -152,6 +152,15 @@ fn restrictions(data: &Value, benchmark_active: bool) -> Restrictions {
 }
 
 impl Controller {
+    pub(crate) fn wake(&self) -> Result<()> {
+        self.automation
+            .lock()
+            .map_err(|_| Error::other("preview unavailable"))?
+            .session
+            .wake(tuf_protocol::now_ms());
+        Ok(())
+    }
+
     pub(super) fn observe_source(&self, data: &Value) -> Result<()> {
         let mut state = self
             .automation
@@ -232,9 +241,11 @@ impl Controller {
             .map(|work| coverage(data, work, &store))
             .transpose()?;
         current.commit(action, &session, &decision.decision, store.revision)?;
-        let may_activate = persisted && current.command.is_none() && apps.is_none();
+        let confirmed = session.confirmed(source);
+        let may_activate = confirmed && persisted && current.command.is_none() && apps.is_none();
         drop(current);
         let mut report = json!(decision);
+        report["source_confirmed"] = json!(confirmed);
         report["coverage"] = json!(coverage);
         if may_activate && let Some(expected) = activation(data, &decision) {
             report["manual_activation"] = json!(expected);

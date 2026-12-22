@@ -91,6 +91,12 @@ in pkgs.testers.runNixOSTest {
     assert steps[0]['result']['decision']['rule']=='editor' and steps[-1]['result']['decision']['rule']=='on-ac'
     assert steps[6]['command_event']=='failed' and steps[6]['command'] is None
     assert steps[10]['paused'] and steps[10]['result']['source']=='battery'
+    sample(json.dumps(dict(version=1,automatic=True,events=[
+        dict(at_ms=0,source='ac',change=dict(action='select',workload='gaming')),
+        dict(at_ms=30000,source='ac',wake=True),dict(at_ms=34000,source='ac')])))
+    wake=json.loads(machine.succeed(user('tufctl automation replay /tmp/scenario.json --json')))
+    assert [s['result']['decision']['reason'] for s in wake['steps']]==['manual','confirming_source','source_default']
+    assert wake['steps'][1]['wake'] and any('System wake' in line for line in wake['lines'])
     machine.fail(user('tufctl automation replay ${replay} --apply'))
     sample(json.dumps(dict(version=1,events=[dict(at_ms=1,source='ac',command='exited')])))
     machine.fail(user('tufctl automation replay /tmp/scenario.json'))

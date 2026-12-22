@@ -437,8 +437,8 @@ fn main() {
         println!("{v}");
         return;
     }
-    if op == "power-event" {
-        if let Err(e) = server::notify() {
+    if matches!(op.as_str(), "power-event" | "resume-event") {
+        if let Err(e) = server::notify(op == "resume-event") {
             eprintln!("power event failed: {e}");
             std::process::exit(1);
         }

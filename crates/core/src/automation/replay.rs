@@ -17,6 +17,8 @@ pub struct Replay {
 #[serde(deny_unknown_fields)]
 struct Event {
     at_ms: u64,
+    #[serde(default)]
+    wake: bool,
     source: PowerSource,
     battery_percent: Option<u8>,
     windows: Option<Windows>,
@@ -45,6 +47,7 @@ enum Command {
 pub struct Step {
     pub result: Simulation,
     pub paused: bool,
+    pub wake: bool,
     pub command: Option<String>,
     pub command_event: Option<&'static str>,
 }
@@ -86,6 +89,9 @@ impl Event {
         session: &mut Session,
         command: &mut Option<String>,
     ) -> Result<Step, String> {
+        if self.wake {
+            session.wake(self.at_ms);
+        }
         session.observe(Some(self.source), self.at_ms);
         if let Some(action) = self.change {
             if self.command.is_some() {
@@ -132,6 +138,7 @@ impl Event {
         Ok(Step {
             result,
             paused: session.paused(),
+            wake: self.wake,
             command: command.clone(),
             command_event,
         })

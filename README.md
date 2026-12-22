@@ -96,7 +96,7 @@ tufctl automation preview resume
 
 **No workload is applied.** `explain` reads the central decision; Managed also offers shared preview controls in **Quick settings → Automation preview**. Select a workload and then its duration. `pause` holds back ordinary rules and defaults, not overrides; `release` drops the override. A controller restart clears the preview. These requests never fall back to the legacy socket. See [saved rules and limitations](docs/evidence/automation.md#central-preview).
 
-After a change to AC or USB-C, ordinary automatic previews [wait for a confirming sample](docs/evidence/automation.md#external-power-confirmation) at least four seconds later. Battery observations take effect immediately. Refreshing the dashboard does not count as another power observation.
+After a change to AC or USB-C or a [system wake notification](docs/evidence/automation.md#system-wake), ordinary automatic previews [wait for a confirming sample](docs/evidence/automation.md#external-power-confirmation) at least four seconds later. Battery observations take effect immediately. Refreshing the dashboard does not count as another power observation. Wake ends an **Until source change** selection even if the same adapter is present. Select again after power is confirmed. This does not undo already applied settings.
 
 `tufctl explain` and Quick settings show [required blockers and unavailable optional actions](docs/evidence/automation.md#cached-domain-coverage) for the selected workload. These use cached observations. An empty blocker list does **not** mean a workload was applied or can be activated automatically.
 
@@ -136,7 +136,7 @@ tufctl automation replay docs/examples/automation-replay.json --json
 tuf-control --automation-replay docs/examples/automation-replay.json
 ```
 
-Unlike a single simulation, [replay](docs/evidence/automation.md#offline-event-replay) follows one preview session across power changes, override deadlines, command exit or failure and safety blocks. Append `--policy STORE.json` for a local v2 store. Ctrl+C copies the GUI timeline as JSON lines in an array. No program runs and no controller, compositor or hardware is contacted by the resolver.
+Unlike a single simulation, [replay](docs/evidence/automation.md#offline-event-replay) follows one preview session across power changes, system wake (`"wake": true`), override deadlines, command exit or failure and safety blocks. Append `--policy STORE.json` for a local v2 store. Ctrl+C copies the GUI timeline as JSON lines in an array. No program runs and no controller, compositor or hardware is contacted by the resolver.
 
 ### CPU benchmark sensors (Managed, on demand)
 

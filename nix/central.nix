@@ -163,7 +163,7 @@ in {
       description = "Refresh passive TUF observations after sleep";
       wantedBy = [ "suspend.target" "hibernate.target" "hybrid-sleep.target" "suspend-then-hibernate.target" ];
       after = [ "systemd-suspend.service" "systemd-hibernate.service" "systemd-hybrid-sleep.service" "systemd-suspend-then-hibernate.service" ];
-      serviceConfig = { Type = "oneshot"; ExecStart = "${cfg.package}/bin/tuf-controld power-event"; };
+      serviceConfig = { Type = "oneshot"; ExecStart = "${cfg.package}/bin/tuf-controld resume-event"; };
     };
     systemd.services.tuf-controld = {
       description = "TUF Control persistent controller (${cfg.mode})";

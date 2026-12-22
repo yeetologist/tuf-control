@@ -87,8 +87,15 @@ fn listen(listener: &UnixListener, controller: &Arc<Controller>) -> Result<()> {
 }
 const POWER_SOCKET: &str = "/run/tuf-control/power.sock";
 
-pub(super) fn notify() -> Result<()> {
+const RESUME: &[u8] = b"resume";
+
+pub(super) fn notify(resumed: bool) -> Result<()> {
     let socket = UnixDatagram::unbound()?;
+    if resumed {
+        socket.set_write_timeout(Some(Duration::from_secs(2)))?;
+        socket.send_to(RESUME, POWER_SOCKET)?;
+        return Ok(());
+    }
     socket.set_nonblocking(true)?;
     match socket.send_to(b"power", POWER_SOCKET) {
         Ok(_) => Ok(()),
@@ -106,20 +113,21 @@ pub(super) fn notify() -> Result<()> {
     }
 }
 
-fn wait_for_power(events: &UnixDatagram) -> Result<()> {
+fn wait_for_power(events: &UnixDatagram) -> Result<bool> {
     let mut buf = [0; 8];
     match events.recv(&mut buf) {
-        Ok(_) => {
+        Ok(n) => {
+            let mut wake = &buf[..n] == RESUME;
             thread::sleep(Duration::from_millis(100));
             events.set_nonblocking(true)?;
             for _ in 0..32 {
-                if events.recv(&mut buf).is_err() {
-                    break;
-                }
+                let Ok(n) = events.recv(&mut buf) else { break };
+                wake |= &buf[..n] == RESUME;
             }
-            events.set_nonblocking(false)
+            events.set_nonblocking(false)?;
+            Ok(wake)
         }
-        Err(e) => power_wait_error(e),
+        Err(e) => power_wait_error(e).map(|()| false),
     }
 }
 
@@ -131,12 +139,19 @@ fn power_wait_error(error: Error) -> Result<()> {
     }
 }
 
+fn wait_for_sample(controller: &Controller, events: &UnixDatagram) -> Result<()> {
+    if wait_for_power(events)? {
+        controller.wake()?;
+    }
+    Ok(())
+}
+
 fn sample(controller: &Controller, events: &UnixDatagram) {
     loop {
         if let Err(e) = controller.sample() {
             eprintln!("sampling failed: {e}");
         }
-        if let Err(e) = wait_for_power(events) {
+        if let Err(e) = wait_for_sample(controller, events) {
             eprintln!("power notifications unavailable: {e}");
             thread::sleep(Duration::from_secs(5));
         }

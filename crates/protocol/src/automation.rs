@@ -114,6 +114,10 @@ pub fn central_lines(result: &Simulation, report: &Value) -> Vec<String> {
         ),
         reason(&result.decision),
     ];
+    if report["source_confirmed"] == false && !matches!(result.decision, Decision::ConfirmingSource)
+    {
+        rows.push("External power not confirmed · Manual activation unavailable".into());
+    }
     if report["benchmark_active"] == true {
         rows.push("CPU benchmark session · checking conditions or running baseline".into());
     }
@@ -255,6 +259,9 @@ impl Timeline {
 
     fn append(lines: &mut Vec<String>, index: usize, step: &Step) {
         let result = &step.result;
+        if step.wake {
+            lines.push("System wake · Rechecking power and source-scoped selection".into());
+        }
         lines.push(format!(
             "{index}. {} ms · {} · {}{}",
             result.now_ms,

@@ -123,3 +123,29 @@ fn source_loss_invalidates_activation_before_the_first_write() -> Result<()> {
     assert!(!f.0.join("cooling.json").exists());
     Ok(())
 }
+
+#[test]
+fn wake_invalidates_the_pre_sleep_selection_even_on_matching_ac() -> Result<()> {
+    let f = Fixture::new("wake-source")?;
+    let c = Controller::new(cooling_fixture(&f)?, "managed");
+    save(&c)?;
+    let req = select(&c)?;
+    let (tx, rx) = std::os::unix::net::UnixDatagram::pair()?;
+    tx.send(b"power")?;
+    tx.send(b"resume")?;
+    tx.send(b"power")?;
+    super::super::wait_for_sample(&c, &rx)?;
+    c.sample()?;
+    let reply = round_trip(&c, req)?;
+    assert!(reply["error"].is_string(), "{reply}");
+    assert!(!f.0.join("cooling.json").exists());
+    assert!(c.handle(&Request::Explain {})?["manual_lifetime"].is_null());
+    let report = c.handle(&Request::AutomationPreview {
+        change: Action::Select {
+            workload: "desk".into(),
+        },
+    })?;
+    assert_eq!(report["source_confirmed"], false);
+    assert!(manual_activation(&report).is_none());
+    Ok(())
+}

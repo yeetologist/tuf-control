@@ -407,3 +407,37 @@ fn manual_activation_never_skips_other_domains_or_the_ac_variant() {
         .push(Domain::Cpu);
     assert!(s.simulate(&store).unwrap().activation(before).is_none());
 }
+
+#[test]
+fn wake_breaks_supply_continuity_not_pins_pause_or_deadlines() {
+    let steps = timeline(&json!([
+        {"source":"ac","at_ms":0,"change":{"action":"select","workload":"gaming"}},
+        {"source":"ac","at_ms":50000,"wake":true},
+        {"source":"ac","at_ms":53999},
+        {"source":"ac","at_ms":54000},
+        {"source":"ac","at_ms":54001,"change":{"action":"pin","workload":"gaming"}},
+        {"source":"battery","at_ms":55000,"wake":true},
+        {"source":"battery","at_ms":55001,"change":{"action":"timed","workload":"compile","minutes":1}},
+        {"source":"ac","at_ms":115_000,"wake":true},
+        {"source":"battery","at_ms":115_001,"wake":true},
+        {"source":"ac","at_ms":115_002,"change":{"action":"pause"}},
+        {"source":"ac","at_ms":120_000,"wake":true},
+        {"source":"ac","at_ms":120_001,"wake":true,"restrictions":{"recovery":true}},
+        {"source":"ac","at_ms":120_002,"change":{"action":"resume"}}
+    ]))
+    .unwrap();
+    assert!(steps[1].result.manual_lifetime.is_none());
+    for i in [1, 2, 12] {
+        assert_eq!(steps[i].result.decision, Decision::ConfirmingSource);
+    }
+    assert_eq!(steps[3].result.decision.workload(), Some("balanced"));
+    assert_eq!(steps[5].result.decision.workload(), Some("gaming"));
+    assert_eq!(
+        steps[5].result.snapshot.as_ref().unwrap().source,
+        PowerSource::Battery
+    );
+    assert_eq!(steps[7].result.decision.workload(), Some("compile"));
+    assert_eq!(steps[8].result.decision.workload(), Some("silent"));
+    assert_eq!(steps[10].result.decision, Decision::Paused);
+    assert_eq!(steps[11].result.decision, Decision::Recovery);
+}
