@@ -93,7 +93,10 @@ impl Panel {
             Request::Keep { id } | Request::Revert { id } => {
                 info["pending"]["id"].as_str() == Some(id.as_str())
             }
-            Request::Status | Request::ExplainApps {} | Request::ExplainStableApps {} => false,
+            Request::Status
+            | Request::ExplainApps {}
+            | Request::ExplainStableApps {}
+            | Request::WatchApps {} => false,
         };
         if !self.busy && permitted {
             self.display_preview = None;

@@ -197,6 +197,36 @@ impl Panel {
         }));
     }
 
+    fn watch_apps(&mut self, cx: &mut Context<Self>) {
+        self.application_sample = None;
+        self.application_check = Some(cx.spawn(async move |this, cx| {
+            let mut session = blocking::unblock(tuf_protocol::session::AppWatch::open).await;
+            loop {
+                let (next, result) = blocking::unblock(move || {
+                    let mut watch = session;
+                    let report = match &mut watch {
+                        Ok(stream) => stream.sample().map_err(|e| e.to_string()),
+                        Err(e) => Err(e.to_string()),
+                    };
+                    (watch, report)
+                })
+                .await;
+                session = next;
+                let stopped = result.is_err();
+                let updated = this.update(cx, |panel, cx| {
+                    panel.application_sample = Some(result);
+                    if stopped {
+                        panel.application_check = None;
+                    }
+                    cx.notify();
+                });
+                if stopped || updated.is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+
     fn manual_activation(&self, info: &serde_json::Value, cx: &mut Context<Self>) -> Div {
         let mut view = col();
         let Some(expected) = tuf_protocol::automation::manual_activation(info) else {
@@ -243,35 +273,51 @@ impl Panel {
     }
 
     fn window_controls(&self, cx: &mut Context<Self>) -> Div {
-        if self.application_check.is_some() {
-            return col().child("Checking configured windows…").child(button(
+        let mut view = if self.application_check.is_some() {
+            col().child(button(
                 "cancel-apps",
-                "Dismiss window check",
+                "Stop window check",
                 false,
                 cx,
-                |s, _| s.application_check = None,
-            ));
-        }
-        let mut view = col()
-            .child(button(
-                "sample-apps",
-                "Check Niri windows once",
-                false,
-                cx,
-                |s, c| s.sample_apps(false, c),
+                |s, _| {
+                    s.application_check = None;
+                    s.application_sample = None;
+                },
             ))
-            .child(button(
-                "sample-stable-apps",
-                "Check twice after 3 s · Switch focus now",
-                false,
-                cx,
-                |s, c| s.sample_apps(true, c),
-            ));
+        } else {
+            col()
+                .child(button(
+                    "sample-apps",
+                    "Check Niri windows once",
+                    false,
+                    cx,
+                    |s, c| s.sample_apps(false, c),
+                ))
+                .child(button(
+                    "sample-stable-apps",
+                    "Check twice after 3 s · Switch focus now",
+                    false,
+                    cx,
+                    |s, c| s.sample_apps(true, c),
+                ))
+                .child(button(
+                    "watch-apps",
+                    "Watch Niri windows · Preview only",
+                    false,
+                    cx,
+                    Self::watch_apps,
+                ))
+        };
+        if self.application_check.is_some() && self.application_sample.is_none() {
+            return view.child("Checking configured windows…");
+        }
         if let Some(Err(error)) = &self.application_sample {
             return view.child(format!("Application preview unavailable: {error}"));
         }
         if let Some(Ok(sample)) = &self.application_sample {
-            view = view.child(title("LAST WINDOW SAMPLE   /   NOT LIVE"));
+            if sample["application_watch"] != true {
+                view = view.child(title("LAST WINDOW SAMPLE   /   NOT LIVE"));
+            }
             for line in sample["lines"]
                 .as_array()
                 .into_iter()

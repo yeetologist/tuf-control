@@ -51,7 +51,7 @@ gpu render [--apply --confirm-stress] (5 s FurMark Vulkan + Dynamic Boost; no su
 gpu powerd status | trial [--apply] | workload ID [--apply] | revert TRIAL_ID (15 s service trial only)
 Legacy only: gpu list | gpu mode Hybrid|AsusMuxDgpu|Integrated | screen 60|165
 run --preview-workload ID -- PROGRAM [ARGS...] (runs the real program; workload preview only)
-explain [--apps [--stable]] (stable: switch focus within 3 seconds) | automation preview pause|resume|release|pin ID|select ID [MINUTES] (session preview, no apply)
+explain [--apps [--stable|--watch]] (watch: preview until Ctrl+C; stable: switch focus within 3 seconds) | automation preview pause|resume|release|pin ID|select ID [MINUTES] (session preview, no apply)
 workload activate ID REVISION [--apply] (saved manual AC selection, platform and cooling only)
 automation simulate|replay FILE [--policy STORE] (offline preview only)
 Legacy only: automation enable|disable|map BATTERY USB_C AC
@@ -191,6 +191,22 @@ fn bench(args: &[&str], interactive: bool) -> Result<()> {
     }
 }
 
+fn watch_apps(interactive: bool) -> Result<()> {
+    let mut watch = tuf_protocol::session::AppWatch::open()?;
+    loop {
+        let report = watch.sample()?;
+        let text = if interactive {
+            controller_output(&report, true)?
+        } else {
+            serde_json::to_string(&report)?
+        };
+        match writeln!(io::stdout().lock(), "{text}") {
+            Err(e) if e.kind() == io::ErrorKind::BrokenPipe => return Ok(()),
+            result => result?,
+        }
+    }
+}
+
 fn run(a: &[&str], interactive: bool) -> Result<()> {
     if a.is_empty() || a == ["--help"] {
         return output(HELP);
@@ -203,6 +219,9 @@ fn run(a: &[&str], interactive: bool) -> Result<()> {
     }
     if let ["workload", args @ ..] = a {
         return show(&activation(args)?);
+    }
+    if a == ["explain", "--apps", "--watch"] {
+        return watch_apps(interactive);
     }
     if matches!(a, ["explain", "--apps"] | ["explain", "--apps", "--stable"]) {
         let stable = a.len() == 3;

@@ -22,6 +22,7 @@ pub enum Request {
     Status,
     ExplainApps {},
     ExplainStableApps {},
+    WatchApps {},
     Apply { preview: Box<Preview> },
     Keep { id: String },
     Revert { id: String },
@@ -157,6 +158,10 @@ pub fn explain_apps(stable: bool) -> Result<Value> {
     } else {
         call(&Request::ExplainApps {})?
     };
+    validate(report, stable)
+}
+
+fn validate(report: Value, stable: bool) -> Result<Value> {
     if report["application_sample"] != true
         || report["applied"] != false
         || report["preview_only"] != true
@@ -166,4 +171,29 @@ pub fn explain_apps(stable: bool) -> Result<Value> {
         return Err(Error::other("invalid application preview"));
     }
     Ok(report)
+}
+
+pub struct AppWatch(UnixStream);
+
+impl AppWatch {
+    #[doc = include_str!("../docs/session.md")]
+    pub fn open() -> Result<Self> {
+        let (socket, _) = connect(&runtime()?.join("tuf-session.sock"))?;
+        Ok(Self(socket))
+    }
+
+    #[doc = include_str!("../docs/session.md")]
+    pub fn sample(&mut self) -> Result<Value> {
+        send(&mut self.0, &Request::WatchApps {})?;
+        let mut reply: Value = receive(&mut self.0, Duration::from_secs(5))?;
+        if let Some(error) = reply["error"].as_str() {
+            return Err(Error::other(error.to_owned()));
+        }
+        if reply["result"]["application_watch"] != true
+            || !reply["result"]["manual_activation"].is_null()
+        {
+            return Err(Error::other("invalid application watch"));
+        }
+        validate(reply["result"].take(), false)
+    }
 }

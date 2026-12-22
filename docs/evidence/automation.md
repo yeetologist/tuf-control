@@ -213,3 +213,48 @@ no trial blocker, and unverified restoration → recovery. `test-cpu` checks
 manual CPU and retained-snapshot refusals. Socket tests exercise a held
 benchmark permit and a malformed trial journal after a valid proposal.
 No live trial, performance comparison or physical restoration is implied.
+
+## Opt-in Niri window watch
+
+The previous one-shot and delayed checks could not follow a change after
+their final sample. `tufctl explain --apps --watch` and Quick Settings now
+open a **preview-only** watch. No subscription starts at login or on a
+normal status request. `--json` and non-terminal output emit one JSON
+object per line. Stop with Ctrl+C, **Stop window check**, or by leaving
+Quick Settings. This is current state, not a history of every focus event.
+
+The reference is Niri v26.04 `8ed0da44`, `niri-ipc/src/lib.rs` (`EventStream`
+and window variants), `niri-ipc/src/state.rs` (`WindowsState`) and
+`src/ipc/server.rs`. The existing independent Rust reader extends
+`crates/session/src/events.rs::Monitor` rather than copying GPL code.
+After `Handled` and an initial `WindowsChanged`, it tracks opens/changes,
+focus, closes and replacement snapshots. It ignores unrelated events and
+stops on unknown window changes or inconsistent IDs. It drains pending
+updates before publishing so rapid changes can coalesce. A watch is **not**
+a guarantee that focus held for the interval; use the delayed check for that.
+
+`crates/session/src/watch.rs` keeps one user-scoped connection, separate
+from display rollback work. A second watch is refused. Each client request
+returns one preview on a configured change or after two seconds to recheck
+cached controller state and policy. No repeated `Windows` queries. At most
+4,096 window keys, 512 frames and 1 MiB per observation, 256 KiB per frame.
+A slow or disconnected reader cannot queue unbounded replies. Only window
+keys, configured matches and the focused key survive parsing in the session
+worker. Titles, PIDs and other application names are not sent to the daemon.
+No window evidence is persisted or mixed into ordinary `explain`.
+
+`ApplicationRules` provides a revision; every `ExplainApps` still checks it.
+Stale policy, a long interruption, a broken event stream or a display trial
+ends the watch. Start a new watch after a compositor restart to bind a new
+peer and snapshot. No automatic retry, implicit focus action, activation
+proposal or hardware change. The session worker does not run as root.
+
+`nix/test-session.nix` uses the packaged CLI, user agent and controller.
+The synthetic focused Writer → unconfigured focus → last Writer closed →
+new focused Writer sequence produced `front` → `opened` → no matching rule
+→ `front`. Ordinary status stayed independent. The guest rejected a second
+watch, dropped the first on compositor exit, verified a different PID with
+unchanged outputs and started a fresh watch. Policy change and display trial
+terminated later watches. The three subscriptions added no `Windows` requests
+or display commands. Full display snapshot rollback, interrupted trial refusal
+and timeout restoration still passed. This is not live Niri or GUI evidence.

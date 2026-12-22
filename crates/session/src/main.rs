@@ -1,5 +1,6 @@
 mod events;
 mod niri;
+mod watch;
 use niri::{Backend, Niri, transition};
 use rustix::{
     net::sockopt::socket_peercred,
@@ -35,6 +36,7 @@ struct Agent {
     file: PathBuf,
     trial: Option<Trial>,
     error: Option<String>,
+    watch: Option<watch::Watch>,
 }
 impl Agent {
     fn open(dir: &Path) -> Result<Self> {
@@ -46,6 +48,7 @@ impl Agent {
             file,
             trial: None,
             error,
+            watch: None,
         })
     }
     fn start(&mut self, p: Preview, until: u64) -> Result<()> {
@@ -109,6 +112,7 @@ impl Agent {
         if p.before == target {
             return Ok(json!({"changed":false,"verified":true}));
         }
+        self.watch = None;
         self.start(p.clone(), ms + 15_000)?;
         if let Err(e) = transition(hw, &p.before, &target) {
             self.error = Some(format!("unverified change: {e}; guarded rollback pending"));
@@ -168,6 +172,7 @@ impl Agent {
         let ms = now();
         match request {
             Request::Status => self.status(hw, ms),
+            Request::WatchApps {} => Err(Error::other("resolve pending display trial first")),
             Request::ExplainApps {} | Request::ExplainStableApps {}
                 if self.trial.is_some() || self.error.is_some() =>
             {
@@ -198,11 +203,18 @@ fn serve(agent: &mut Agent, mut client: UnixStream) -> Result<()> {
         return Err(Error::other("foreign session"));
     }
     let req = receive(&mut client, Duration::from_millis(300))?;
+    client.set_write_timeout(Some(Duration::from_millis(300)))?;
+    if matches!(req, Request::WatchApps {}) && agent.trial.is_none() && agent.error.is_none() {
+        if agent.watch.as_ref().is_some_and(watch::Watch::running) {
+            return send(&mut client, &json!({"error":"window watch already active"}));
+        }
+        agent.watch = Some(watch::Watch::start(client)?);
+        return Ok(());
+    }
     let reply = match Niri::open().and_then(|mut hw| agent.handle(&mut hw, req)) {
         Ok(result) => json!({"result":result}),
         Err(e) => json!({"error":e.to_string()}),
     };
-    client.set_write_timeout(Some(Duration::from_millis(300)))?;
     send(&mut client, &reply)
 }
 fn main() -> Result<()> {

@@ -1,10 +1,11 @@
 { pkgs, package }:
 let
   compositor = pkgs.writeText "niri-fixture.py" ''
-    import json, os, socket, time, threading
+    import json, os, socket, time, threading, select
     from pathlib import Path
     root = Path(os.environ["XDG_RUNTIME_DIR"])
     listener = socket.socket(socket.AF_UNIX)
+    (root / "niri.test.sock").unlink(missing_ok=True)
     listener.bind(str(root / "niri.test.sock"))
     listener.listen()
     def mode(rate):
@@ -28,6 +29,11 @@ let
                 send(dict(WindowFocusChanged=dict(id=2)))
                 send(dict(WindowFocusChanged=dict(id=1)))
             try:
+                while not select.select([stream],[],[],0.02)[0]:
+                    event=root / 'event'
+                    if event.exists():
+                        send(json.loads(event.read_text()))
+                        event.unlink()
                 assert stream.recv(1) == b""
             except ConnectionResetError:
                 pass
@@ -128,6 +134,9 @@ in pkgs.testers.runNixOSTest {
     import shlex
     apps = user("tufctl explain --apps --json")
     machine.fail(apps)
+    watch="tufctl explain --apps --watch --json"
+    machine.fail(user(watch))
+    machine.succeed('test ! -e /run/user/1100/streams')
     store = json.loads(machine.succeed(user("tufctl policy status --json")))["store"]
     store["permissions"]["automatic_switching"] = True
     store["rules"] = [dict(id="opened",workload="compile",priority=20,when=dict(running="org.test.Writer")),dict(id="front",workload="gaming",priority=80,when=dict(focused="org.test.Writer"))]
@@ -152,12 +161,55 @@ in pkgs.testers.runNixOSTest {
     machine.succeed("rm /run/user/1100/transient; touch /run/user/1100/switch-focus")
     assert "focus changed" in machine.fail(stable+" 2>&1")
     assert json.loads(machine.succeed(plain))["decision"] == original["decision"]
+    root='/run/user/1100/'
+    def start_watch():
+        machine.succeed(user('cd '+root+'; rm -f watch-code; ('+watch+' >watch-log 2>watch-err; echo $? >watch-code) </dev/null >/dev/null 2>&1 &'))
+        machine.wait_until_succeeds('test -s '+root+'watch-log',timeout=8)
+        return watched()
+    def watched():
+        rows=[json.loads(line) for line in machine.succeed('cat '+root+'watch-log').splitlines()]
+        for row in rows:
+            assert row['application_watch'] and row['preview_only'] and row['application_sample'] and not row['applied'],row
+            assert 'manual_activation' not in row and all(v not in json.dumps(row) for v in ['other-private','private doc','org.test.Writer']),row
+        return rows[-1]
+    def event(message,rule):
+        before=len(machine.succeed('cat '+root+'watch-log').splitlines())
+        machine.succeed('cd '+root+'; echo '+shlex.quote(json.dumps(message))+' >next; mv next event')
+        machine.wait_until_succeeds(f'cd {root}; test ! -e event && test $(wc -l <watch-log) -gt {before}',timeout=5)
+        assert watched()['decision'].get('rule')==rule,watched()
+    def stopped():
+        machine.wait_until_succeeds('cd '+root+'; test -s watch-code && test $(cat watch-code) != 0',timeout=8)
+        machine.succeed('cd '+root+'; ! grep -Eq "private|org.test.Writer" watch-err')
+    assert start_watch()['decision']['rule']=='front'
+    assert 'already active' in machine.fail(user(watch)+' 2>&1')
+    assert display('status')['writable']
+    event(dict(WindowFocusChanged=dict(id=2)),'opened')
+    event(dict(WindowClosed=dict(id=1)),None)
+    event(dict(WindowOpenedOrChanged=dict(window=dict(id=4,app_id='org.test.Writer',is_focused=True,title='private doc'))),'front')
+    assert json.loads(machine.succeed(plain))['decision']==original['decision']
+    machine.succeed(user('systemctl --user stop fake-niri'))
+    stopped()
+    machine.succeed(user('systemctl --user start fake-niri'))
+    machine.wait_until_succeeds(op('status'),timeout=10)
+    restarted=display('status')['desktop']
+    assert restarted['compositor_pid']!=before['compositor_pid'] and restarted['outputs']==before['outputs']
+    before=restarted
+    assert start_watch()['decision']['rule']=='front'
+    store=json.loads(machine.succeed(user('tufctl policy status --json')))['store']
+    store['rules'][1]['priority']=81
+    machine.succeed('echo '+shlex.quote(json.dumps(store))+' >/tmp/store.json')
+    machine.succeed(user('tufctl policy save /tmp/store.json --json'))
+    stopped()
+    assert start_watch()['revision']==2
+    machine.succeed('test $(wc -l <'+root+'samples) = 7 && test ! -e '+root+'commands')
     machine.fail(op("refresh 165 --apply"))
     assert display("refresh 165.003")["target"]["current_mode"] == 1
     assert not display("refresh 59.940 --apply")["changed"]
     machine.succeed("test ! -e /run/user/1100/commands")
     trial = display("refresh 165.003 --apply")
     assert trial["verified"] and not trial["kept"]
+    stopped()
+    machine.fail(user(watch))
     machine.fail(op("vrr on --apply"))
     machine.fail(op("keep invalid"))
     machine.fail(apps)
@@ -183,8 +235,9 @@ in pkgs.testers.runNixOSTest {
     machine.fail(op("refresh 59.940 --apply"))
     machine.fail(apps)
     machine.succeed("test $(wc -l </run/user/1100/samples) = 7")
-    machine.succeed("test $(wc -l </run/user/1100/streams) = 3")
-    machine.succeed("test $(wc -l </run/user/1100/closed) = 3")
+    machine.fail(user(watch))
+    machine.succeed("test $(wc -l </run/user/1100/streams) = 6")
+    machine.succeed("test $(wc -l </run/user/1100/closed) = 5")
     machine.succeed("test $(wc -l </run/user/1100/commands) = 6")
   '';
 }

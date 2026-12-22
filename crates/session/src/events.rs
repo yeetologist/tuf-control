@@ -1,3 +1,4 @@
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -22,6 +23,9 @@ impl Windows {
             value => ids.get(value.as_str()?).cloned(),
         };
         if self.apps.insert(id, app).is_some() && initial {
+            return None;
+        }
+        if self.apps.len() > 4096 {
             return None;
         }
         if window.get("is_focused")?.as_bool()? {
@@ -66,6 +70,21 @@ impl Windows {
             _ => (),
         }
         Some(())
+    }
+
+    fn sample(&self, revision: u64) -> Applications {
+        Applications {
+            revision,
+            running: self
+                .apps
+                .values()
+                .flatten()
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .cloned()
+                .collect(),
+            focused: self.focus.and_then(|id| self.apps.get(&id)?.clone()),
+        }
     }
 
     fn matches(&self, expected: &Applications) -> bool {
@@ -171,6 +190,41 @@ impl Monitor {
         Err(unavailable())
     }
 
+    pub(super) fn observe(
+        &mut self,
+        client: &UnixStream,
+        ids: &BTreeSet<String>,
+        revision: u64,
+        previous: Option<&Applications>,
+    ) -> Result<Applications> {
+        self.frames.count = 512;
+        self.frames.remaining = 1_048_576;
+        let start = tuf_protocol::BootInstant::now();
+        let interval = Duration::from_secs(2);
+        loop {
+            while let Some(event) = self.frames.next(None)? {
+                self.windows.apply(&event, ids).ok_or_else(unavailable)?;
+            }
+            let elapsed = start.elapsed();
+            if elapsed > Duration::from_secs(3) {
+                return Err(unavailable());
+            }
+            if elapsed >= interval || previous.is_none_or(|apps| !self.windows.matches(apps)) {
+                return Ok(self.windows.sample(revision));
+            }
+            let mut fds = [
+                PollFd::new(&self.frames.socket, PollFlags::IN),
+                PollFd::new(client, PollFlags::IN),
+            ];
+            let timeout =
+                Timespec::try_from(interval.saturating_sub(elapsed)).map_err(Error::other)?;
+            poll(&mut fds, Some(&timeout))?;
+            if !fds[1].revents().is_empty() {
+                return Err(unavailable());
+            }
+        }
+    }
+
     pub(super) fn finish(mut self, ids: &BTreeSet<String>, expected: &Applications) -> Result<()> {
         let deadline = Instant::now() + Duration::from_millis(250);
         let mut matched = self.windows.matches(expected);
@@ -229,6 +283,52 @@ mod tests {
         peer.read_exact(&mut request)?;
         assert_eq!(&request, b"\"EventStream\"\n");
         Ok((monitor, peer))
+    }
+
+    #[test]
+    fn watch_tracks_configured_focus_and_last_window_only() -> Result<()> {
+        let (mut monitor, mut peer) = open()?;
+        let (client, _reader) = UnixStream::pair()?;
+        let sample = monitor.observe(&client, &ids(), 1, None)?;
+        assert_eq!(sample, expected());
+        send(&mut peer, &json!({"WindowFocusChanged":{"id":2}}))?;
+        let background = monitor.observe(&client, &ids(), 1, Some(&sample))?;
+        assert_eq!(background.focused, None);
+        assert_eq!(background.running, ["Editor"]);
+        send(&mut peer, &json!({"WindowClosed":{"id":1}}))?;
+        send(
+            &mut peer,
+            &json!({"WindowOpenedOrChanged":{"window":{"id":4,"app_id":"Game","is_focused":true}}}),
+        )?;
+        let game = monitor.observe(&client, &ids(), 1, Some(&background))?;
+        assert_eq!(game.running, ["Editor", "Game"]);
+        assert_eq!(game.focused.as_deref(), Some("Game"));
+        send(&mut peer, &json!({"WindowClosed":{"id":3}}))?;
+        let last = monitor.observe(&client, &ids(), 1, Some(&game))?;
+        assert_eq!(last.running, ["Game"]);
+        send(&mut peer, &json!({"WindowsChanged":{"windows":[]}}))?;
+        let empty = monitor.observe(&client, &ids(), 1, Some(&last))?;
+        assert!(empty.running.is_empty() && empty.focused.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn watch_requires_both_peers_and_rejects_unknown_focus() -> Result<()> {
+        let (client, reader) = UnixStream::pair()?;
+        let (mut monitor, mut peer) = open()?;
+        send(&mut peer, &json!({"WindowFocusChanged":{"id":7}}))?;
+        assert!(monitor.observe(&client, &ids(), 1, None).is_err());
+        let (mut monitor, peer) = open()?;
+        drop(peer);
+        assert!(monitor.observe(&client, &ids(), 1, None).is_err());
+        let (mut monitor, _peer) = open()?;
+        drop(reader);
+        assert!(
+            monitor
+                .observe(&client, &ids(), 1, Some(&expected()))
+                .is_err()
+        );
+        Ok(())
     }
 
     #[test]

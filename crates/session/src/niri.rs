@@ -38,7 +38,7 @@ impl Niri {
     fn ask(&mut self, request: &Value) -> Result<Value> {
         self.ask_with_timeout(request, Duration::from_secs(2))
     }
-    fn socket(&self) -> Result<std::os::unix::net::UnixStream> {
+    pub(super) fn socket(&self) -> Result<std::os::unix::net::UnixStream> {
         let (socket, pid) = connect(&self.path)
             .map_err(|e| Error::other(format!("Niri session unavailable: {e}")))?;
         if pid != self.pid {
@@ -108,13 +108,19 @@ fn confirm(first: &Applications, next: &Applications, elapsed: Duration) -> Resu
     Ok(ms)
 }
 
+pub(super) fn rules() -> Result<(BTreeSet<String>, u64)> {
+    let mut rules = call(Request::ApplicationRules {})?;
+    let ids: BTreeSet<String> = serde_json::from_value(rules["ids"].take())?;
+    let revision = rules["revision"]
+        .as_u64()
+        .filter(|_| !ids.is_empty())
+        .ok_or_else(|| Error::other("invalid application rules"))?;
+    Ok((ids, revision))
+}
+
 impl Backend for Niri {
     fn explain_apps(&mut self, stable: bool) -> Result<Value> {
-        let mut rules = call(Request::ApplicationRules {})?;
-        let ids = serde_json::from_value(rules["ids"].take())?;
-        let revision = rules["revision"]
-            .as_u64()
-            .ok_or_else(|| Error::other("invalid rule revision"))?;
+        let (ids, revision) = rules()?;
         let timeout = if stable {
             Duration::from_millis(700)
         } else {
