@@ -142,21 +142,22 @@ tuf-control --automation-replay docs/examples/automation-replay.json
 
 Unlike a single simulation, [replay](docs/evidence/automation.md#offline-event-replay) follows one preview session across power changes, system wake (`"wake": true`), override deadlines, command exit or failure and safety blocks. Append `--policy STORE.json` for a local v2 store. Ctrl+C copies the GUI timeline as JSON lines in an array. No program runs and no controller, compositor or hardware is contacted by the resolver.
 
-### Native GPU benchmark (Managed, no tuning)
+### Native GPU benchmark (Managed, factory power by default)
 
 Choose a preset under **GPU BENCHMARK / NATIVE**, review the duration and confirm. CLI commands below only preview; append `--confirm-stress` to start the selected load. Save work, connect the barrel adapter, clear the vents and supervise. Cancel in the GUI or use Ctrl-C. Never use sudo.
 
 | Purpose | Preview | Duration |
 |---|---|---|
 | Quick verification | `tufctl bench gpu` | 5 seconds |
+| Quick + temporary Dynamic Boost | `tufctl bench gpu boost-quick` | 5 seconds |
 | Standard FPS | `tufctl bench gpu standard` | 60 seconds |
 | Sustained GPU load | `tufctl bench gpu stress 15` | 5, 15, 30 or 60 **minutes** |
 
 [Filaments v1](docs/evidence/benchmarks.md#native-gpu-baseline) renders offscreen at 1280×720. Compare only matched runs of the same preset. Standard and Stress show live FPS, clocks, temperatures, draw, utilization and fan speeds. Compare the first and last five seconds for performance loss. The result counts high-load and power-limited samples; neither a single hot sample nor a completed run proves sustained load or stability. `--json` or redirected stdout produces a single final report, not progress lines.
 
-Quick stops at GPU 76 °C or CPU Tctl 86 °C. Standard and Stress allow the GPU to reach its observed 87 °C target, stopping at GPU 88 °C or Tctl 93 °C. All modes count ordinary NVIDIA software power capping, but stop for explicit thermal slowdown, hardware slowdown, power brake, missing supervision or AC loss. See [test boundaries](docs/evidence/benchmarks.md#sustained-gpu-tests).
+Both Quick modes stop at GPU 76 °C or CPU Tctl 86 °C. Standard and Stress allow the GPU to reach its observed 87 °C target, stopping at GPU 88 °C or Tctl 93 °C. All modes count ordinary NVIDIA software power capping, but stop for explicit thermal slowdown, hardware slowdown, power brake, missing supervision or AC loss. See [test boundaries](docs/evidence/benchmarks.md#sustained-gpu-tests).
 
-Install the matching GUI, CLI, worker and daemon together. Requires Managed `managedCpu`, `nativeCooling` and `nvmlProbe` with no active or unresolved Dynamic Boost trial, confirmed Dedicated routing to the active FA507UI RTX 4070 Laptop, stock 55 W enforcement, both fans spinning, thermal headroom and no competing transaction. Older deployments do not support this request. The existing `gpu render` is a **different** trial that temporarily starts Dynamic Boost.
+Install the matching GUI, CLI, worker and daemon together. Requires Managed `managedCpu`, `nativeCooling` and `nvmlProbe` with no active or unresolved Dynamic Boost trial, confirmed Dedicated routing to the active FA507UI RTX 4070 Laptop, stock 55 W enforcement, both fans spinning, thermal headroom and no competing transaction. Older deployments do not support this request. [Boosted Quick](docs/evidence/benchmarks.md#boosted-quick) additionally requires `dynamicBoostTrial` without a manual sequence restriction, Balanced, factory fans and CPU boost enabled. Only this native preset starts a temporary NVIDIA service. It requires evidence of boosted load and a verified return to 55 W before reporting FPS. After cancellation or failure, check `tufctl gpu powerd status --json` before retrying. `gpu render` is a separate FurMark trial. Neither enables everyday Dynamic Boost.
 
 ### CPU benchmark sensors (Managed, on demand)
 

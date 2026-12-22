@@ -41,6 +41,36 @@ struct Record {
     reason: Option<String>,
     render: Option<render::Session>,
 }
+pub(super) struct Boost {
+    connection: Connection,
+    record: Record,
+}
+impl Boost {
+    pub(super) fn check(&self, paths: &Paths) -> Result<()> {
+        if !self
+            .record
+            .render
+            .as_ref()
+            .is_some_and(|s| s.data.live(tuf_protocol::now_ms()))
+        {
+            return Err(Error::other("boost supervision expired"));
+        }
+        self.record.recheck(paths, &self.connection)
+    }
+    pub(super) fn record(&mut self, paths: &Paths, sample: tuf_core::render::Sample) -> Result<()> {
+        self.check(paths)?;
+        if !self
+            .record
+            .render
+            .as_mut()
+            .is_some_and(|s| s.data.renew(sample))
+        {
+            return Err(Error::other("invalid boosted GPU sample"));
+        }
+        self.record.observed = Some(sample.gpu);
+        self.record.save(paths)
+    }
+}
 impl Record {
     fn valid(&self) -> bool {
         self.preview.valid()
@@ -325,7 +355,21 @@ impl Controller {
         {
             return Err(Error::other("requires dedicated Managed render opt-in"));
         }
-        let lease = paths.lock()?;
+        let r = self.start_trial(c, p, render, paths.lock()?)?;
+        let mut reply = r.result((paths.now)());
+        if let Some(session) = r.render {
+            reply["ticket"] = json!(session.ticket);
+        }
+        Ok(reply)
+    }
+    fn start_trial(
+        &self,
+        c: &Connection,
+        p: &Preview,
+        render: bool,
+        lease: fs::File,
+    ) -> Result<Record> {
+        let paths = &self.paths;
         let id = p.workload.as_ref().map(|(id, _)| id.as_str());
         if paths.trial_preview(c, id)? != *p {
             return Err(Error::other("stale Dynamic Boost preview"));
@@ -376,11 +420,56 @@ impl Controller {
             self.restore_trial(&mut r, c, e.to_string())?;
             return Err(Error::other(format!("{e}; baseline restored")));
         }
-        let mut reply = r.result((paths.now)());
-        if let Some(session) = r.render {
-            reply["ticket"] = json!(session.ticket);
+        Ok(r)
+    }
+    pub(super) fn boosted_quick(
+        &self,
+        lease: fs::File,
+        run: impl FnOnce(&mut Boost) -> Result<Value>,
+    ) -> Result<Value> {
+        if !self.powerd_enabled()
+            || self.paths.manual_sequence.is_some()
+            || self.paths.ryzen.is_none()
+        {
+            return Err(Error::other(
+                "requires combined Managed CPU and unrestricted Dynamic Boost trials",
+            ));
         }
-        Ok(reply)
+        let _gpu = self
+            .graphics_lock
+            .try_lock()
+            .map_err(|_| Error::other("graphics busy"))?;
+        let connection = system::connect()?;
+        let preview = self.paths.trial_preview(&connection, None)?;
+        let record = self.start_trial(&connection, &preview, true, lease)?;
+        let mut boost = Boost { connection, record };
+        let result = run(&mut boost).and_then(|v| {
+            let session = boost
+                .record
+                .render
+                .as_mut()
+                .ok_or_else(|| Error::other("missing render evidence"))?;
+            if !session.data.loaded() {
+                return Err(Error::other("boosted GPU load not verified"));
+            }
+            session.data.client_completed = true;
+            Ok(v)
+        });
+        let reason = match &result {
+            Ok(_) => "boosted Quick complete".to_owned(),
+            Err(e) => format!("boosted Quick stopped: {e}"),
+        };
+        let restored = self
+            .restore_trial(&mut boost.record, &boost.connection, reason)
+            .map_err(|e| {
+                Error::other(format!(
+                    "restoration unverified: {e}; inspect gpu powerd status"
+                ))
+            })?;
+        let mut receipt = result.map_err(|e| Error::other(format!("{e}; baseline restored")))?;
+        receipt["trial"] = restored;
+        receipt["applied"] = json!(true);
+        Ok(receipt)
     }
     pub(super) fn powerd_action(&self, request: &Request) -> Result<Value> {
         if !self.powerd_enabled() {

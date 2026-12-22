@@ -85,7 +85,8 @@ impl GpuLease {
         if geteuid().is_root() || getuid() != geteuid() {
             return Err(Error::other("GPU baseline requires an unprivileged user"));
         }
-        let mut socket = submit(Request::BenchmarkGpu { mode }, Duration::from_secs(5))?;
+        let timeout = if mode == gpu::Mode::BoostQuick { 12 } else { 5 };
+        let mut socket = submit(Request::BenchmarkGpu { mode }, Duration::from_secs(timeout))?;
         let start =
             receive(&mut socket, mode)?.map_err(|_| Error::other("missing GPU permission"))?;
         socket.set_read_timeout(Some(Duration::from_millis(gpu::GAP_MS)))?;
@@ -143,11 +144,16 @@ impl GpuLease {
     pub fn finish(mut self) -> Result<Value> {
         self.check()?;
         self.socket.write_all(b"F")?;
+        let boosted = self.mode == gpu::Mode::BoostQuick;
+        if boosted {
+            self.socket
+                .set_read_timeout(Some(Duration::from_secs(10)))?;
+        }
         loop {
             match receive(&mut self.socket, self.mode)? {
                 Ok(stamp) => self.update(stamp)?,
                 Err(data) => {
-                    if !self.mode.fresh(self.start, self.latest, now_ms())
+                    if (!boosted && !self.mode.fresh(self.start, self.latest, now_ms()))
                         || data["mode"] != serde_json::json!(self.mode)
                         || data["elapsed_ms"]
                             .as_u64()
@@ -155,7 +161,8 @@ impl GpuLease {
                         || data["kind"] != "gpu_baseline"
                         || data["fixture"] != gpu::FIXTURE
                         || data["address"] != gpu::ADDRESS
-                        || data["applied"] != false
+                        || data["applied"] != boosted
+                        || (boosted && !boost_restored(&data["trial"]))
                         || data["environment_rechecked"] != true
                     {
                         return Err(Error::other("GPU baseline not confirmed"));
@@ -167,6 +174,15 @@ impl GpuLease {
     }
 }
 
+fn boost_restored(trial: &Value) -> bool {
+    trial["stage"] == "restored"
+        && trial["restoration_verified"] == true
+        && trial["after"]["enforced_limit_mw"] == tuf_core::powerd::DEFAULT_MW
+        && trial["render"]["client_completed"] == true
+        && serde_json::from_value::<tuf_core::render::Render>(trial["render"].clone())
+            .is_ok_and(|render| render.loaded())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -176,6 +192,12 @@ mod tests {
             serde_json::json!({"sample":{"at_ms":1234,"tctl_mc":88000,"rpm":[3100,3200],"gpu":{"temperature_c":82,"default_limit_mw":55000,"enforced_limit_mw":55000,"driver_limit_mw":null,"draw_mw":54000,"busy_percent":99}},"graphics_mhz":1950,"power_capped":true}),
         )?;
         for mode in gpu::Mode::ALL {
+            let mut obs = obs;
+            if mode == gpu::Mode::BoostQuick {
+                obs.sample.gpu.enforced_limit_mw = 80_000;
+                obs.sample.gpu.temperature_c = 66;
+                obs.sample.tctl_mc = 78_000;
+            }
             let (mut client, server) = UnixStream::pair()?;
             send_gpu_permit(&server, mode, obs)?;
             let permit = receive(&mut client, mode)?.unwrap();

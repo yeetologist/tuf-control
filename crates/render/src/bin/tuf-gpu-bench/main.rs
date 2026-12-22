@@ -99,10 +99,14 @@ fn run() -> Result<Value> {
     let mut args = std::env::args().skip(1);
     let flag = args.next();
     let seconds = args.next().and_then(|s| s.parse::<u64>().ok());
-    let mode = gpu::Mode::ALL
-        .into_iter()
-        .find(|m| Some(m.seconds()) == seconds)
-        .ok_or_else(|| Error::other("invalid GPU duration"))?;
+    let mode = match (seconds, args.next().as_deref()) {
+        (Some(5), Some("--dynamic-boost")) => gpu::Mode::BoostQuick,
+        (_, None) => gpu::Mode::FACTORY
+            .into_iter()
+            .find(|m| Some(m.seconds()) == seconds)
+            .ok_or_else(|| Error::other("invalid GPU duration"))?,
+        _ => return Err(Error::other("invalid GPU power mode")),
+    };
     if flag.as_deref() != Some("--confirm-stress")
         || geteuid().is_root()
         || geteuid() != getuid()

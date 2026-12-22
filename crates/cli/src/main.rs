@@ -59,7 +59,7 @@ Legacy only: automation enable|disable|map BATTERY USB_C AC
 undervolt lock|allow-experimental|restore-experimental|reset
 bench history | bench sensors | bench window (Managed CPU observations only) | bench compare FILE [--policies BASELINE CANDIDATE] (offline fixed-work comparison only)
 bench candidate ID REVISION --probe (active SMU readback only; no settings or load)
-bench gpu [quick|standard|stress 5|15|30|60] [--confirm-stress] (5 s, 60 s or stress minutes; preview by default)
+bench gpu [quick|boost-quick|standard|stress 5|15|30|60] [--confirm-stress] (5 s, 60 s or stress minutes; preview by default)
 bench baseline --confirm-stress (Managed, 32 single-thread CPU batches at current settings, no sudo)
 recover safe|restore | benchmark [tuf-bench args]";
 fn main() -> ExitCode {
@@ -153,6 +153,7 @@ fn bench_gpu(args: &[&str], interactive: bool) -> Result<()> {
     let confirmed = args.strip_suffix(&["--confirm-stress"]);
     let mode = match confirmed.unwrap_or(args) {
         [] | ["quick"] => Mode::Quick,
+        ["boost-quick"] => Mode::BoostQuick,
         ["standard"] => Mode::Standard,
         ["stress", "5"] => Mode::Stress5,
         ["stress", "15"] => Mode::Stress15,
@@ -160,7 +161,7 @@ fn bench_gpu(args: &[&str], interactive: bool) -> Result<()> {
         ["stress", "60"] => Mode::Stress60,
         _ => {
             return Err(Error::other(
-                "expected bench gpu [quick|standard|stress MINUTES] [--confirm-stress]; minutes: 5, 15, 30, 60",
+                "expected bench gpu [quick|boost-quick|standard|stress MINUTES] [--confirm-stress]; minutes: 5, 15, 30, 60",
             ));
         }
     };

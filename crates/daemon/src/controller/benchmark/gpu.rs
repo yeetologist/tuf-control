@@ -19,7 +19,12 @@ struct Baseline {
 }
 
 impl Controller {
-    fn gpu_sample(&self, baseline: &Baseline, initial: bool) -> Result<gpu::Observation> {
+    fn gpu_sample(
+        &self,
+        baseline: &Baseline,
+        initial: bool,
+        boost: Option<&mut powerd::Boost>,
+    ) -> Result<gpu::Observation> {
         self.check_wake(baseline.wake)?;
         if !self
             .automation
@@ -29,11 +34,16 @@ impl Controller {
         {
             return Err(Error::other("wait for confirmed conventional AC"));
         }
-        self.window_guard()?;
-        self.gpu_clear()?;
         let paths = &self.paths;
-        if paths.powerd.is_none() {
-            powerd::check_gpu_writers()?;
+        if let Some(trial) = boost.as_deref() {
+            Self::gpu_recovery_clear()?;
+            trial.check(paths)?;
+        } else {
+            self.window_guard()?;
+            self.gpu_clear()?;
+            if paths.powerd.is_none() {
+                powerd::check_gpu_writers()?;
+            }
         }
         if graphics::active_identity(&paths.sys)? != baseline.identity {
             return Err(Error::other(
@@ -71,6 +81,9 @@ impl Controller {
         }
         paths.check_display(Some(&baseline.display))?;
         self.check_wake(baseline.wake)?;
+        if let Some(trial) = boost {
+            trial.record(paths, s)?;
+        }
         Ok(gpu::Observation {
             sample: s,
             power_capped,
@@ -91,7 +104,7 @@ impl Controller {
             ));
         }
         let _writer = self.request_writer()?;
-        let _lock = paths.lock()?;
+        let lock = paths.lock()?;
         self.benchmark_active.store(true, Ordering::Release);
         let _active = Active(&self.benchmark_active);
         self.window_guard()?;
@@ -111,7 +124,32 @@ impl Controller {
             mode,
         };
         socket.set_write_timeout(Some(Duration::from_millis(250)))?;
-        let first = self.gpu_sample(&baseline, true)?;
+        if mode == gpu::Mode::BoostQuick {
+            require_quiet_peer(socket)?;
+            self.gpu_clear()?;
+            if !self
+                .automation
+                .lock()
+                .map_err(|_| Error::other("automation unavailable"))?
+                .ac_confirmed()
+            {
+                return Err(Error::other("wait for confirmed conventional AC"));
+            }
+            self.check_wake(wake)?;
+            return self.boosted_quick(lock, |boost| {
+                self.stream_gpu(socket, &baseline, Some(boost))
+            });
+        }
+        self.stream_gpu(socket, &baseline, None)
+    }
+    fn stream_gpu(
+        &self,
+        socket: &UnixStream,
+        baseline: &Baseline,
+        mut boost: Option<&mut powerd::Boost>,
+    ) -> Result<Value> {
+        let mode = baseline.mode;
+        let first = self.gpu_sample(baseline, true, boost.as_deref_mut())?;
         let start = first.sample.at_ms;
         let mut previous = first;
         let mut readings = Summary::default();
@@ -124,7 +162,7 @@ impl Controller {
             }
             tuf_protocol::benchmark::send_gpu_permit(socket, mode, previous)?;
             let finish = finished(socket)?;
-            let reading = self.gpu_sample(&baseline, false)?;
+            let reading = self.gpu_sample(baseline, false, boost.as_deref_mut())?;
             let at = reading.sample.at_ms;
             if at <= stamp || !mode.fresh(start, stamp, at) || !mode.fresh(start, stamp, now_ms()) {
                 return Err(Error::other("GPU sampling timeout"));
@@ -143,7 +181,7 @@ impl Controller {
         if elapsed < mode.seconds() * 1000 || readings.count < 4 {
             return Err(Error::other("incomplete GPU run"));
         }
-        let mut data = readings.receipt(&baseline, elapsed);
+        let mut data = readings.receipt(baseline, elapsed);
         if mode == gpu::Mode::Quick {
             data["samples"] = json!(quick_samples);
         }

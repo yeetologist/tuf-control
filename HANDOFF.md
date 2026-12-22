@@ -2,6 +2,10 @@
 
 Start with `git status`, [AGENTS.md](AGENTS.md), [control map](CONTROL_MAP.md) and [roadmap](docs/architecture/roadmap.md). See the [decision register](docs/architecture/decisions.md) for accepted Q1–282 and [glossary](GLOSSARY.md) for terminology. The register preserves design context; proposed interfaces and example measurements are not implementation claims.
 
+## Boosted Quick — software only
+
+[Boosted Quick](docs/evidence/benchmarks.md#boosted-quick) adds an explicitly confirmed five-second native run under the existing temporary Dynamic Boost lease. It neither enables persistent Boost nor raises a cap manually. The combined guest caught missing AMD display metadata and AC adapter type in the synthetic fixture; both were corrected without weakening production checks. Simulated disconnect and completion both restored 55 W. Source, fmt, strict Clippy, 315 workspace / 45 guest-PCI tests, release, flake, packages and CPU, powerd, render and replacement VMs passed (`target/unified/boost*`); other VMs skipped. Generation 69 unchanged. No physical load, deployment or tuning. Verify the idle trial first, then request separate physical acceptance for the boosted workload. Keep isolated recovery boots.
+
 ## Managed CPU and Dynamic Boost trials in one boot
 
 [Combined configuration](docs/evidence/graphics.md#managed-cpu-and-trial-coexistence) is opt-in. The one-second sampler exposed intermittent busy errors in the CPU guest. Requests now wait up to 30 × 10 ms for sampling but not for another client transaction. Active or unresolved trials block CPU changes; CPU sessions block trial start. Trial support no longer prevents factory-power benchmarks. This is **not** a persistent Boost setting.

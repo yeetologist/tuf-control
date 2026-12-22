@@ -5,8 +5,7 @@ use serde_json::json;
 use tuf_core::benchmark::gpu::{Mode, Observation};
 use tuf_protocol::{BootInstant, Request, call};
 
-pub const SCOPE: &str =
-    "Filaments v1 · Vulkan 1280×720 offscreen · Dedicated NVIDIA · no tuning or Dynamic Boost";
+pub const SCOPE: &str = "Filaments v1 · Vulkan 1280×720 offscreen · Dedicated NVIDIA · factory power unless explicitly boosted";
 
 fn command(mode: Mode) -> Result<Command> {
     if geteuid().is_root() || getuid() != geteuid() {
@@ -28,6 +27,9 @@ fn command(mode: Mode) -> Result<Command> {
             "/run/opengl-driver/share/vulkan/icd.d/nvidia_icd.json",
         )
         .env("__GL_SHADER_DISK_CACHE", "0");
+    if mode == Mode::BoostQuick {
+        cmd.arg("--dynamic-boost");
+    }
     Ok(cmd)
 }
 
@@ -39,13 +41,24 @@ pub fn preview(mode: Mode) -> Result<Value> {
             "requires a matching Managed daemon with CPU control, cooling and NVML",
         ));
     }
+    let scope = if mode == Mode::BoostQuick {
+        "Filaments v1 · 1280×720 · starts temporary NVIDIA Dynamic Boost and verifies 55 W restoration"
+    } else {
+        SCOPE
+    };
     Ok(
-        json!({"scope":SCOPE,"mode":mode,"duration_seconds":mode.seconds(),"started":false,"applied":false,"warning":"GPU stress: save work, clear vents and supervise. AC, routing and sensors checked on start. Ctrl-C cancels."}),
+        json!({"scope":scope,"mode":mode,"duration_seconds":mode.seconds(),"started":false,"applied":false,"warning":"GPU stress: save work, clear vents and supervise. AC, routing and sensors checked on start. Ctrl-C cancels."}),
     )
 }
 
 #[doc=include_str!("../native.md")]
 pub fn run(mode: Mode, cancel: &AtomicBool, mut progress: impl FnMut(String)) -> Result<Value> {
+    if mode == Mode::BoostQuick {
+        preview(mode)?;
+        if cancel.load(Ordering::Acquire) {
+            return Err(Error::other("cancelled before boost"));
+        }
+    }
     let mut cmd = command(mode)?;
     let start = BootInstant::now();
     let mut child = Guard::launch(&mut cmd)?;
@@ -91,6 +104,8 @@ pub fn run(mode: Mode, cancel: &AtomicBool, mut progress: impl FnMut(String)) ->
 #[must_use]
 pub fn available(data: &Value, mode: Mode) -> bool {
     data["native_gpu_benchmark"] == true
+        && (mode != Mode::BoostQuick
+            || (data["powerd"]["enabled"] == true && data["powerd"]["manual_only"] != true))
         && data["native_gpu_modes"]
             .as_array()
             .is_some_and(|modes| modes.contains(&json!(mode)))
@@ -141,7 +156,9 @@ pub fn summary(data: &Value) -> String {
         Err(_) => return "GPU mode unavailable".into(),
     };
     let count = &data["sample_count"];
-    let windows = if mode == Mode::Quick {
+    let windows = if mode == Mode::BoostQuick {
+        " · Dynamic Boost stopped, 55 W restored".to_owned()
+    } else if mode == Mode::Quick {
         String::new()
     } else {
         format!(" · First / last 5 s: {first:.1} / {last:.1} FPS")

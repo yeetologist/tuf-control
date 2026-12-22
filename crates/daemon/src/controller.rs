@@ -227,7 +227,12 @@ impl Paths {
                 && v["supported"] == true
         );
         if v["native_gpu_benchmark"] == true {
-            v["native_gpu_modes"] = json!(tuf_core::benchmark::gpu::Mode::ALL);
+            use tuf_core::benchmark::gpu::Mode;
+            v["native_gpu_modes"] = if self.powerd.is_some() && self.manual_sequence.is_none() {
+                json!(Mode::ALL)
+            } else {
+                json!(Mode::FACTORY)
+            };
         }
         v["display_session"] = json!(self.display);
         v["cpu"] = self.cpu_status(mode == "managed");

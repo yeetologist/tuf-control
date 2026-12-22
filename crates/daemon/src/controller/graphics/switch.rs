@@ -126,6 +126,13 @@ fn pinned(c: &Connection, owner: &str, units: &Services, expected: &Path) -> boo
 impl Controller {
     pub(in crate::controller) fn gpu_clear(&self) -> Result<()> {
         self.switch_clear()?;
+        Self::mux_clear()
+    }
+    pub(in crate::controller) fn gpu_recovery_clear() -> Result<()> {
+        Self::pci_clear()?;
+        Self::mux_clear()
+    }
+    fn mux_clear() -> Result<()> {
         if !absent(Path::new(JOURNAL))
             || !absent(Path::new(RUN).join("permit").as_path())
             || !absent(Path::new(RUN).join("attempted").as_path())
@@ -134,7 +141,7 @@ impl Controller {
         }
         Ok(())
     }
-    fn switch_clear(&self) -> Result<()> {
+    fn pci_clear() -> Result<()> {
         for path in [
             "/var/lib/tuf-recover-dgpu/unresolved",
             "/var/lib/tuf-recover-pair/pair.intent",
@@ -145,6 +152,10 @@ impl Controller {
                 return Err(Error::other("unreviewed PCI or firmware recovery"));
             }
         }
+        Ok(())
+    }
+    fn switch_clear(&self) -> Result<()> {
+        Self::pci_clear()?;
         self.paths.benchmark_clear()?;
         self.paths.legacy_clear()?;
         self.check_trial()?;

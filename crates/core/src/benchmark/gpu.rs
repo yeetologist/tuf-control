@@ -10,6 +10,7 @@ pub const GAP_MS: u64 = 1200;
 pub enum Mode {
     #[default]
     Quick,
+    BoostQuick,
     Standard,
     Stress5,
     Stress15,
@@ -18,8 +19,18 @@ pub enum Mode {
 }
 
 impl Mode {
-    pub const ALL: [Self; 6] = [
+    pub const FACTORY: [Self; 6] = [
         Self::Quick,
+        Self::Standard,
+        Self::Stress5,
+        Self::Stress15,
+        Self::Stress30,
+        Self::Stress60,
+    ];
+
+    pub const ALL: [Self; 7] = [
+        Self::Quick,
+        Self::BoostQuick,
         Self::Standard,
         Self::Stress5,
         Self::Stress15,
@@ -30,7 +41,7 @@ impl Mode {
     #[must_use]
     pub const fn seconds(self) -> u64 {
         match self {
-            Self::Quick => 5,
+            Self::Quick | Self::BoostQuick => 5,
             Self::Standard => 60,
             Self::Stress5 => 300,
             Self::Stress15 => 900,
@@ -43,6 +54,7 @@ impl Mode {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Quick => "Quick · 5 s",
+            Self::BoostQuick => "Quick + Dynamic Boost · 5 s",
             Self::Standard => "Standard · 60 s",
             Self::Stress5 => "Stress · 5 min",
             Self::Stress15 => "Stress · 15 min",
@@ -60,6 +72,13 @@ impl Mode {
 
     #[doc=include_str!("../../docs/gpu-benchmark.md")]
     pub fn validate(self, s: Sample, initial: bool) -> Result<(), &'static str> {
+        if self == Self::BoostQuick {
+            return if s.safe() && (!initial || s.ready()) {
+                Ok(())
+            } else {
+                Err("Dynamic Boost lost or outside supervised render limits")
+            };
+        }
         if !s.gpu.restored() || !(1..102_000).contains(&s.gpu.draw_mw) || s.gpu.busy_percent > 100 {
             return Err("GPU power, utilization or factory 55 W limit outside baseline");
         }
@@ -103,7 +122,7 @@ mod tests {
             tctl_mc: 50_000,
             rpm: [2600, 2400],
         };
-        for mode in Mode::ALL {
+        for mode in Mode::FACTORY {
             assert!(mode.validate(s, true).is_ok());
             let mut loaded = s;
             loaded.gpu.busy_percent = 100;

@@ -1,6 +1,40 @@
 { pkgs, python }:
 let
   gui = import ./test-powerd-gui.nix { inherit pkgs; };
+  peer = pkgs.writeText "boost-quick.py" ''
+    import json, pathlib, socket, sys
+    load=pathlib.Path('/run/fixture/peer/load')
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.settimeout(12)
+        sock.connect('/run/tuf-control/control.sock')
+        sock.sendall(json.dumps(dict(version=1,request=dict(op='benchmark_gpu',mode='boost_quick'))).encode()+bytes(1))
+        def sample():
+            tag=sock.recv(1)
+            if tag==b'{':return json.loads(tag+sock.makefile('rb').read())
+            assert tag==b'T',tag
+            size=int.from_bytes(sock.recv(2,socket.MSG_WAITALL),'little')
+            data=json.loads(sock.recv(size,socket.MSG_WAITALL))['sample']
+            assert data['gpu']['enforced_limit_mw']==90567,data
+            return data['at_ms']
+        first=sample()
+        assert isinstance(first,int),first
+        if sys.argv[1]=='drop':sys.exit(0)
+        load.touch()
+        try:
+            stamp=first
+            while stamp-first<5000:
+                stamp=sample()
+                assert isinstance(stamp,int),stamp
+            sock.sendall(b'F')
+            end=sample()
+            assert 'result' in end,end
+            data=end['result']
+            assert data['mode']=='boost_quick' and data['applied'] and data['peak_draw_mw']==85000,data
+            trial=data['trial']
+            assert trial['render']['client_completed'] and trial['restoration_verified'] and trial['after']['enforced_limit_mw']==55000,trial
+        finally:
+            load.unlink()
+  '';
   daemon = pkgs.writeText "powerd.py" ''
     import asyncio, signal
     from pathlib import Path
@@ -68,6 +102,7 @@ in {
   '';
   telemetry = ''
     extern int access(const char *, int);
+    int nvmlDeviceGetClockInfo(void *d,unsigned type,unsigned *v){ *v=1950;return 0; }
     int nvmlDeviceGetTemperature(void *d,unsigned type,unsigned *v){ *v=50;return 0; }
     int nvmlDeviceGetCurrentClocksThrottleReasons(void *d,unsigned long long *v){
       if (!access("/run/fixture/active",0)) {
@@ -327,7 +362,7 @@ in {
     untouched()
   '';
   replacement = ''
-    machine.succeed('systemctl start supergfxd; echo active >/run/fixture/sys/bus/pci/devices/0000:02:00.0/power/runtime_status; echo mux >/run/fixture/state')
+    machine.succeed('systemctl start supergfxd; echo active >/run/fixture/sys/bus/pci/devices/0000:01:00.0/power/runtime_status; echo mux >/run/fixture/state')
     journal='/var/lib/tuf-control-central/powerd.json'
     def combined():
         return json.loads(machine.succeed('tufctl status --json'))
@@ -346,6 +381,15 @@ in {
     machine.wait_until_succeeds('grep -q restored '+journal,timeout=8)
     assert run('powerd status')['journal']['restoration_verified']
     machine.succeed('tufctl bench sensors')
+    with subtest('Boosted native stream restores on disconnect and completion'):
+        preview=json.loads(machine.succeed("su -s /bin/sh operator -c 'tufctl bench gpu boost-quick --json'"))
+        assert not preview['started'] and preview['mode']=='boost_quick' and preview['duration_seconds']==5
+        for case in ['drop','load']:
+            machine.succeed(f"su -s /bin/sh operator -c '${python}/bin/python ${peer} {case}'")
+            machine.wait_until_succeeds('grep -q restored '+journal,timeout=10)
+            result=run('powerd status')['journal']
+            assert result['restoration_verified'] and result['render']['client_completed']==(case=='load'),result
+            machine.succeed('test ! -e /run/fixture/active && flock -n /run/tuf-control.lock true')
     started=run('powerd trial --apply')
     unit='tuf-powerd@'+started['id']+'.service'
     machine.succeed('systemctl restart '+unit)

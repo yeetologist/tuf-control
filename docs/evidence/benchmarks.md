@@ -168,6 +168,14 @@ The worker checks controller permits and its parent's heartbeat before drawing e
 
 Verification: `nix/package.nix` selects Mesa lavapipe in the isolated package check. `scene::tests::software_vulkan_frames` explicitly selects a CPU adapter for tests only, rejects it for production, checks the marker and runs the timed loop. The unit timing fixture covers nonuniform frame durations. `nix/test-gpu-baseline.nix` extends the Managed CPU guest with a synthetic NVML socket and client. Physical GPU FPS, saturation, driver behavior and cancellation still require separate supervised acceptance on a matching deployment. Do not infer them from the software renderer or VM.
 
+## Boosted Quick
+
+The reference is the [supervised render trial](graphics.md#managed-dynamic-boost-trial), not a fixed 95 W request. `tufctl bench gpu boost-quick` only previews. Explicit `--confirm-stress` or the GUI confirmation requests five seconds of Filaments v1 inside a new daemon-owned trial. No existing service is adopted. Standard, Stress and ordinary Quick still require the factory ceiling throughout.
+
+`Controller::boosted_quick` uses the original journal, systemd backstop, raised-ceiling checks and invocation-matched release. The client may not select a service, power cap or duration. `gpu_sample` rechecks the held trial, AC, CPU state, PCI identity, routing, wake generation, thermals, clock events and both fans. In addition to Quick limits the enforced ceiling must remain above 55 W and at most 95 W. `Render::loaded` requires at least three samples at ≥90% utilization **and** >55 W measured draw. A raised ceiling alone is not a score. The worker checks permits during rendering; waiting for the separate restoration receipt happens only after rendering ends. Any disconnect, lost permit, early finish or invalid observation suppresses the score. Inspect the journal if the client exits before cleanup. No automatic rearm or persistent Boost.
+
+`test-powerd-replacement` uses a synthetic operator peer and NVML fixture, not an NVIDIA performance measurement. Physical acceptance still requires a separately approved matching deployment, idle restoration check, supervised run and independent post-test readbacks. Keep FurMark and isolated configurations pending comparison.
+
 ## Sustained GPU tests
 
 [Q162](../architecture/decisions.md#q162--separate-benchmark-objectives) distinguishes verifying operation from measuring throughput and exercising sustained load. `benchmark::gpu::Mode` keeps the original Quick path (including requests without a mode), adds Standard (60 s) and limits Stress to 5/15/30/60 minutes. No unlimited loop, load at preview, automatic retry or simultaneous CPU workload. The latter is gated separately by [Q167](../architecture/decisions.md#q167--combined-cpu-and-gpu-benchmarks). The 55 W policy is checked, not set or overridden. No changes to Dynamic Boost or the FurMark trial.

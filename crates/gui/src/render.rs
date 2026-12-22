@@ -192,7 +192,8 @@ impl Panel {
             && time.elapsed().as_secs() < 15
             && tuf_render::native::available(&s.data, mode)
         {
-            view.child("Save work, stay on AC, clear the vents and supervise. One run cannot prove stability.")
+            view.when(mode == Mode::BoostQuick, |v| v.child("Starts temporary NVIDIA Dynamic Boost; checks return to 55 W. If cancelled, check Dynamic Boost status."))
+                .child("Save work, stay on AC, clear the vents and supervise. One run cannot prove stability.")
                 .child(button("native-run",format!("Confirm GPU load: {}",mode.label()),true,cx,move |p,c|p.native_run(mode,c)))
                 .child(button("native-back","Change test",false,cx,|p,_|p.render.confirm=None))
         } else {

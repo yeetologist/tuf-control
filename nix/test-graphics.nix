@@ -3,6 +3,7 @@ let
   python = pkgs.python3.withPackages (p: [ p.dbus-next ]);
   workload = import ./test-render.nix { inherit pkgs; };
   legacyHandoff = handoff && (render || guiHandoff);
+  nvBus = if replacement then "01" else "02";
   trialGui = trial && !render && (!handoff || guiHandoff) && !replacement;
   transition = import ./test-render-handoff.nix { inherit pkgs workload render partialBoot; };
   powerd = import ./test-powerd.nix { inherit pkgs python; };
@@ -167,20 +168,20 @@ let
     int nvmlShutdown(void) { return 0; }
     int nvmlDeviceGetHandleByPciBusId_v2(const char *id, void **gpu) {
       if (!ready) return 6;
-      if (__builtin_strcmp(id,"0000:02:00.0")) return 2;
+      if (__builtin_strcmp(id,"0000:${nvBus}:00.0")) return 2;
       static int device;
       *gpu=&device;
       return 0;
     }
     extern int access(const char *, int);
     int nvmlDeviceGetPciInfo_v3(void *d, Pci *p) {
-      *p=(Pci){.id=0x286010de,.sub=0xabcd1043,.bus=2,.addr="00000000:02:00.0"};
+      *p=(Pci){.id=0x286010de,.sub=0xabcd1043,.bus=${if replacement then "1" else "2"},.addr="00000000:${nvBus}:00.0"};
       ${pkgs.lib.optionalString private audit.pci}
       return 0;
     }
     int nvmlDeviceGetPerformanceState(void *d, unsigned *v) { *v=4; return 0; }
     ${pkgs.lib.optionalString private audit.driver}
-    int loaded(void) { return !access("/run/fixture/load",0) && !access("/run/fixture/active",0); }
+    int loaded(void) { return !access("/run/fixture/${if replacement then "peer/" else ""}load",0) && !access("/run/fixture/active",0); }
     int nvmlDeviceGetPowerUsage(void *d, unsigned *v) { *v=loaded()?85000:12340; return 0; }
     ${if trial then powerd.telemetry else ''
     int nvmlDeviceGetCurrentClocksThrottleReasons(void *d,unsigned long long *v) {
@@ -273,15 +274,36 @@ in pkgs.testers.runNixOSTest {
           ln -s "$4" "$1/driver"
           echo "$5" >"$1/power/runtime_status"
         }
-        gpu 0000:02:00.0 0x10de 0x2860 nvidia suspended
+        gpu 0000:${nvBus}:00.0 0x10de 0x2860 nvidia suspended
         gpu 0000:03:00.0 0x1002 0x15bf amdgpu active
         gpu 0000:02:00.1 0x10de 0x22bd snd_hda_intel suspended
         echo 0x040300 >0000:02:00.1/class
-        panel=0000:02:00.0/drm/card7/card7-eDP-1
+        panel=0000:${nvBus}:00.0/drm/card7/card7-eDP-1
         mkdir -p $panel
         echo connected >$panel/status
         echo enabled >$panel/enabled
         echo 21 >0000:03:00.0/gpu_busy_percent
+        ${lib.optionalString replacement ''
+          mv 0000:03:00.0 0000:66:00.0
+          echo 0x1900 >0000:66:00.0/device
+          panel=0000:66:00.0/drm/card1/card1-eDP-1
+          mkdir -p $panel
+          echo disconnected >$panel/status
+          echo disabled >$panel/enabled
+          mv 0000:02:00.1 0000:01:00.1
+          smu=$d/kernel/ryzen_smu_drv
+          battery=$d/class/power_supply/BAT9
+          mkdir -p $smu $battery $d/class/power_supply/ACAD
+          echo Mains >$d/class/power_supply/ACAD/type
+          echo 0.1.7 >$smu/drv_version
+          touch $smu/smn $smu/pm_table $smu/pm_table_size
+          echo Battery >$battery/type
+          echo 'Not charging' >$battery/status
+          echo 1 >$battery/present
+          echo 80 >$battery/charge_control_end_threshold
+          mkdir /run/fixture/peer
+          chown operator /run/fixture/peer
+        ''}
         ${lib.optionalString trial powerd.sensors}
       '';
     };
