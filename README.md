@@ -138,7 +138,7 @@ For a [short observation window](docs/evidence/benchmarks.md#cpu-starting-condit
 
 With `managedCpu` enabled, **CPU → CPU baseline… → Confirm CPU stress** or `tufctl bench baseline --confirm-stress --json` starts a [single-thread CPU baseline](docs/evidence/benchmarks.md#supervised-cpu-baseline). This runs real work, unlike `bench window`. Save work, stay on conventional AC, keep vents clear and supervise. Never use sudo. Cancel in the dashboard or interrupt the CLI with Ctrl+C. An interrupted run has no result; do not automatically retry.
 
-The controller checks a new starting window, then authorizes 32 small batches individually. The client verifies every answer. `work_us` covers the computation and result checks; `elapsed_ms` includes supervision. No SMU command, settings change, CO reset or restoration. This is neither a stability verdict nor a comparison file.
+The controller checks a new starting window, then authorizes 32 small batches individually. The client verifies every answer. `work_us` covers the computation and result checks; `elapsed_ms` includes supervision. [CPU package energy](docs/evidence/benchmarks.md#aggregate-cpu-package-energy) includes all activity during supervision. `package_mj: null` means unavailable, not zero. No SMU command, settings change, CO reset or restoration. This is neither a stability verdict nor a comparison file.
 
 ### Compare saved CPU benchmark results (offline)
 

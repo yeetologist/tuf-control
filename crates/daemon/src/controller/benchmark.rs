@@ -219,6 +219,11 @@ impl Controller {
         let start_mc = self.checked_temperature(baseline)?;
         window.check_start(start_mc).map_err(Error::other)?;
         let mut peak = start_mc;
+        let mut energy = window
+            .package_meter_available
+            .then(|| cpu::package_energy(&self.paths.sys))
+            .flatten()
+            .map(tuf_core::benchmark::energy::Total::new);
         let start = now_ms();
         let mut previous = start;
         for index in 1..=BASELINE_BATCHES {
@@ -235,9 +240,12 @@ impl Controller {
             }
             check_time(start, at, now_ms())?;
             peak = peak.max(self.checked_temperature(baseline)?);
+            energy =
+                energy.and_then(|total| total.next_sample(cpu::package_energy(&self.paths.sys)?));
             previous = at;
         }
         let end = now_ms();
+        let package_mj = energy.and_then(tuf_core::benchmark::energy::Total::millijoules);
         check_time(start, previous, end)?;
         if end == start {
             return Err(Error::other("missing CPU baseline duration"));
@@ -251,7 +259,7 @@ impl Controller {
             "threads":1,"batches":BASELINE_BATCHES,"source":"ac","platform":baseline.cooling.profile,
             "battery_status":baseline.status,"frequency":baseline.frequency,"cooling":baseline.cooling,
             "window":window,"elapsed_ms":end-start,"start_mc":start_mc,"peak_mc":peak,
-            "package_mj":null,"applied":false,"environment_rechecked":true}),
+            "package_mj":package_mj,"meter":package_mj.map(|_|"cpu_package_counter"),"applied":false,"environment_rechecked":true}),
         )
     }
 }

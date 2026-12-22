@@ -1794,3 +1794,62 @@ fn cpu_baseline_aborts_before_the_next_permit() -> Result<()> {
     assert!(!f.0.join("cpu.json").exists());
     Ok(())
 }
+
+#[test]
+fn cpu_baseline_only_reports_aggregate_package_energy() -> Result<()> {
+    use std::io::Read;
+    use tuf_core::benchmark::BASELINE_BATCHES;
+    let f = Fixture::new("baseline-energy")?;
+    let paths = window_fixture(&f)?;
+    let meter = paths.sys.join("class/powercap/intel-rapl:0");
+    fs::create_dir_all(&meter)?;
+    fs::write(meter.join("name"), "package-0")?;
+    fs::write(meter.join("max_energy_range_uj"), "65532610987")?;
+    let counter = meter.join("energy_uj");
+    let c = Controller::new(paths, "managed");
+    for mode in ["complete", "loss", "reset", "replaced"] {
+        fs::write(&counter, "123456789")?;
+        let (mut client, server) = UnixStream::pair()?;
+        client.write_all(br#"{"version":1,"request":{"op":"benchmark_baseline"}}"#)?;
+        client.write_all(&[0])?;
+        thread::scope(|scope| -> Result<()> {
+            let controller = &c;
+            let handle = scope.spawn(move || serve(server, controller));
+            if rustix::process::geteuid().is_root() {
+                let reply: Value = serde_json::from_reader(client)?;
+                assert!(reply["error"].is_string());
+                return handle.join().unwrap();
+            }
+            for index in 1..=BASELINE_BATCHES {
+                let mut permit = [0; 9];
+                client.read_exact(&mut permit)?;
+                assert_eq!(permit[0], index);
+                let value = 123_456_789 + u64::from(index) * 1500;
+                match (index, mode) {
+                    (13, "loss") => fs::remove_file(&counter)?,
+                    (13, "reset") => fs::write(&counter, "0")?,
+                    (13, "replaced") => {
+                        fs::rename(&counter, meter.join("old"))?;
+                        fs::write(&counter, value.to_string())?;
+                    }
+                    _ => fs::write(&counter, value.to_string())?,
+                }
+                client.write_all(&[index])?;
+            }
+            let reply: Value = serde_json::from_reader(client)?;
+            let data = &reply["result"];
+            assert_eq!(data["environment_rechecked"], true, "{reply}");
+            assert!(data.get("outcome").is_none());
+            if mode == "complete" {
+                assert_eq!(data["package_mj"], 48);
+                assert_eq!(data["meter"], "cpu_package_counter");
+            } else {
+                assert!(data["package_mj"].is_null() && data["meter"].is_null());
+            }
+            assert!(!reply.to_string().contains("123456789"));
+            assert!(!reply.to_string().contains("65532610987"));
+            handle.join().unwrap()
+        })?;
+    }
+    Ok(())
+}

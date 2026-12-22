@@ -259,10 +259,27 @@ pub fn tctl(sys: &Path) -> Result<i32> {
 
 #[must_use]
 pub fn package_meter_available(sys: &Path) -> bool {
+    package_energy(sys).is_some()
+}
+
+#[must_use]
+pub fn package_energy(sys: &Path) -> Option<tuf_core::benchmark::energy::Sample> {
+    use std::os::unix::fs::MetadataExt;
     let zone = sys.join("class/powercap/intel-rapl:0");
-    let number = |name: &str| attribute(&zone.join(name))?.parse::<u64>().ok();
-    attribute(&zone.join("name")).as_deref() == Some("package-0")
-        && number("max_energy_range_uj")
-            .zip(number("energy_uj"))
-            .is_some_and(|(range, value)| value < range)
+    let counter = zone.join("energy_uj");
+    let identity = || {
+        let m = counter.metadata().ok()?;
+        Some((m.dev(), m.ino()))
+    };
+    let id = identity()?;
+    if attribute(&zone.join("name"))? != "package-0" {
+        return None;
+    }
+    let range_uj = attribute(&zone.join("max_energy_range_uj"))?.parse().ok()?;
+    let value_uj = attribute(&counter)?.parse().ok()?;
+    (value_uj < range_uj && identity()? == id).then_some(tuf_core::benchmark::energy::Sample {
+        id,
+        range_uj,
+        value_uj,
+    })
 }

@@ -171,6 +171,7 @@ in pkgs.testers.runNixOSTest {
     assert 0<run['elapsed_ms']<=10000 and 0<run['work_us']<=(run['elapsed_ms']+1)*1000,run
     assert run['window']['samples']==5 and run['start_mc']==run['peak_mc']==48250,run
     assert run['environment_rechecked'] and not run['applied'] and run['package_mj'] is None,run
+    assert run['window']['package_meter_available'] and run['meter'] is None,run
     assert run['source']=='ac' and run['platform']=='balanced' and not run['frequency']['boost'],run
     assert len(run['frequency']['policies'])==16 and '123456789' not in json.dumps(run),run
     machine.succeed('echo 92000 >/run/cpu/sys/class/hwmon/hwmon2/temp1_input')
