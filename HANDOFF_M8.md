@@ -76,3 +76,9 @@ normal SAFE fallback. No reboot yet. No `tuf-check` installed. No live GPU
 operation authorized. Resume on `m8-graphics`, check the actual boot and
 commit each round, even on a stop. Use `pkexec` on the desktop; a text console
 may instead require the operator's local sudo authentication.
+
+**Current: [Round 1 Dedicated, paused before backend start](docs/evidence/m8-rounds.md#round-1--managed-dedicated-before-backend-start).**
+The one-shot was consumed. SAFE is the fallback. Tty1 launches Niri on login;
+use tty2 after normal logout. Recheck the actual session count before any
+request. No backend start, MUX switch or next one-shot yet. Keep AC and the
+original external connection until instructed. No old helper.

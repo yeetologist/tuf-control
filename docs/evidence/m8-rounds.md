@@ -126,3 +126,34 @@ The user initiates the reboot after saving work. Do not run an old helper.
   PCI/audio and no graphical sessions. The patched backend starts only by
   explicit request. Obtain separate consent before service start and staging
   Hybrid. No automatic advance. If SAFE boots instead, stop there and review.
+
+## Round 1 — Managed Dedicated, before backend start
+
+The selected `tuf-m8-dedicated-66.conf` boot and running closure match the
+planned Dedicated image. The one-shot was consumed; `tuf-m8-safe-66.conf`
+remains the EFI default. System profile 66, all four GC roots, six original
+masks and 14 console writer exclusions confirmed. Managed controller running
+from the combined package; no pending graphics job. The pinned Dedicated
+backend is configured but **has not started**. No live service or hardware
+request made during inspection.
+
+AC, FA507UI.313, WMI and Armoury MUX/disable 0/0. NVIDIA fb0, eDP-1 and DP-1
+connected and enabled (2560×1440 at approximately 165 and 180 Hz respectively).
+Bridge 1022:14ed, secondary/subordinate 01/01, only 2860 and 22bd present.
+NVIDIA active on nvidia, audio suspended on snd_hda_intel with runtime link 1
+and playback 3/7/8/9. Both AMD HDA peers suspended with unchanged endpoints.
+AMD GPU active, power control `on` versus desktop `auto`; threshold 100%
+versus desktop 80%. Compare again on return, do not normalize. PCI INT A
+routing messages on 00:08.2 and the two NVIDIA SBIOS query warnings also
+occurred on the preceding desktop boot. No observed Xid or GPU reset.
+Private 45-function PCI, route, audio and controller snapshots are under
+`live/round1` in the ignored preparation directory from Round 0.
+
+**Hold before switching.** Despite multi-user.target and no display manager,
+the installed Zsh login profile executes `niri-session` on tty1. Logind and
+both packaged `tufctl gpu status` samples show one Wayland session and
+`can_switch=false`. The backend is absent too, so this is not a single-cause
+refusal test. Switching VTs alone leaves the session online. Save work and
+log out of Niri normally, then use tty2 for the rest of this boot and for
+future text-only logins. Verify zero graphical sessions before separately
+approved backend start and MUX staging. No reboot or BIOS change needed now.
