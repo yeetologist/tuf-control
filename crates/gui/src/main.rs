@@ -7,6 +7,7 @@ mod curve;
 mod display;
 mod graphics;
 mod monitor;
+mod policy;
 mod powerd;
 mod render;
 mod status;
@@ -41,6 +42,8 @@ struct Panel {
     charge: i32,
     advanced: bool,
     page: usize,
+    central_page: usize,
+    policy: policy::State,
     active: String,
     failure: Option<String>,
     blocked: bool,
@@ -192,6 +195,8 @@ impl Panel {
             cpu_preview: None,
             advanced: false,
             page: 0,
+            central_page: 0,
+            policy: policy::State::default(),
             active: "—".into(),
             failure: None,
             blocked: false,

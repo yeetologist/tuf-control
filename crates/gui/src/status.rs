@@ -152,7 +152,37 @@ impl Controller {
             && info["start_blocker"].is_null()
             && (info["journal"].is_null() || info["journal"]["stage"] == "restored")
     }
+    fn permits_policy(&self, request: &Request) -> Option<bool> {
+        let managed = matches!(
+            self,
+            Self::Central(s) if s.fresh() && s.data["mode"] == "managed"
+        );
+        match request {
+            Request::PolicyStatus
+            | Request::PolicyHistory
+            | Request::PolicyExport { .. }
+            | Request::PolicyPresetUsers { .. }
+            | Request::PolicyPlan { .. } => Some(matches!(self, Self::Central(_))),
+            Request::PolicyMigrate {
+                legacy,
+                apply: false,
+            } => Some(matches!(self, Self::Central(_)) && legacy.valid()),
+            Request::PolicySave { store, .. } | Request::PolicyImport { store } => {
+                Some(managed && store.valid())
+            }
+            Request::PolicyRestoreRevision { .. } => Some(managed),
+            Request::PolicyMigrate {
+                legacy,
+                apply: true,
+            } => Some(managed && legacy.valid()),
+            _ => None,
+        }
+    }
+
     pub(super) fn permits(&self, request: &Request) -> bool {
+        if let Some(allowed) = self.permits_policy(request) {
+            return allowed;
+        }
         if matches!(
             request,
             Request::BenchmarkHistory {}
@@ -464,6 +494,7 @@ impl Panel {
                 self.powerd_preview = None;
                 self.application_sample = None;
                 self.application_check = None;
+                self.policy.clear_transient();
                 self.controller = Controller::Offline(error);
                 self.confirm = None;
                 return;
@@ -486,6 +517,7 @@ impl Panel {
             if matches!(self.controller, Controller::Legacy(_)) {
                 self.confirm = None;
                 self.msg.clear();
+                self.policy.reset();
             }
             if let Controller::Central(old) = &self.controller
                 && old.data["cpu"] != next.data["cpu"]
@@ -838,5 +870,97 @@ mod tests {
         assert!(!c.permits(&preview));
         assert!(c.permits(&Request::PowerdRevert { id: "one".into() }));
         assert!(!c.permits(&Request::PowerdRevert { id: "two".into() }));
+    }
+
+    #[test]
+    fn policy_requests_enforce_central_modes_freshness_validation_and_legacy_separation() {
+        use tuf_core::policy::{Domain, PolicyStore, PowerSource};
+        let store = PolicyStore::default();
+        let mut invalid_store = store.clone();
+        invalid_store.permissions.allow_auto_undervolt = true;
+        let legacy_cfg = Config::default();
+        let mut invalid_legacy = Config::default();
+        invalid_legacy.mapping[0] = "missing".into();
+
+        let reads = [
+            Request::PolicyStatus,
+            Request::PolicyHistory,
+            Request::PolicyExport {
+                id: "gaming".into(),
+            },
+            Request::PolicyPresetUsers {
+                domain: Domain::Cooling,
+                id: "turbo_rust".into(),
+            },
+            Request::PolicyPlan {
+                id: "gaming".into(),
+                draft: None,
+                source: Some(PowerSource::Ac),
+            },
+            Request::PolicyMigrate {
+                legacy: legacy_cfg.clone(),
+                apply: false,
+            },
+        ];
+        let writes = [
+            Request::PolicySave {
+                store: store.clone(),
+                note: None,
+            },
+            Request::PolicyRestoreRevision { revision: 0 },
+            Request::PolicyImport { store },
+            Request::PolicyMigrate {
+                legacy: legacy_cfg,
+                apply: true,
+            },
+        ];
+
+        let legacy_ctrl = Controller::Legacy(super::Readings {
+            ac: true,
+            stats: Default::default(),
+            rpms: Default::default(),
+        });
+        for req in reads.iter().chain(writes.iter()) {
+            assert!(!legacy_ctrl.permits(req));
+        }
+
+        for mode in ["observe", "baseline"] {
+            let mut data = managed();
+            data["mode"] = json!(mode);
+            let ctrl = central(data);
+            for req in &reads {
+                assert!(ctrl.permits(req), "{mode} should permit read");
+            }
+            for req in &writes {
+                assert!(!ctrl.permits(req), "{mode} must refuse write");
+            }
+        }
+
+        let ctrl = central(managed());
+        for req in reads.iter().chain(writes.iter()) {
+            assert!(ctrl.permits(req));
+        }
+        assert!(!ctrl.permits(&Request::PolicySave {
+            store: invalid_store.clone(),
+            note: None,
+        }));
+        assert!(!ctrl.permits(&Request::PolicyImport {
+            store: invalid_store,
+        }));
+        assert!(!ctrl.permits(&Request::PolicyMigrate {
+            legacy: invalid_legacy.clone(),
+            apply: false,
+        }));
+        assert!(!ctrl.permits(&Request::PolicyMigrate {
+            legacy: invalid_legacy,
+            apply: true,
+        }));
+
+        let mut stale = managed();
+        stale["age_ms"] = json!(15_000);
+        let stale_ctrl = central(stale);
+        for req in &writes {
+            assert!(!stale_ctrl.permits(req));
+        }
     }
 }

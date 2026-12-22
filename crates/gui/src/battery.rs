@@ -296,10 +296,39 @@ impl Panel {
                 cx,
                 |s, c| s.send(Request::Status, c),
             ));
+        let tabs = row()
+            .child(button(
+                "central-tab-dashboard",
+                "Dashboard",
+                self.central_page == 0,
+                cx,
+                |s, _| s.central_page = 0,
+            ))
+            .child(button(
+                "central-tab-policy",
+                "Policy Editor (v2)",
+                self.central_page == 1,
+                cx,
+                |s, c| {
+                    s.central_page = 1;
+                    if !s.policy.is_loaded() {
+                        s.load_policy(false, c);
+                    }
+                },
+            ));
+        if self.central_page == 1 {
+            return col()
+                .gap_3()
+                .flex_shrink_0()
+                .child(header("Central policy (v2)", badge))
+                .child(tabs)
+                .child(self.policy_view(snapshot, cx));
+        }
         col()
             .gap_3()
             .flex_shrink_0()
             .child(header("Battery & status", badge))
+            .child(tabs)
             .child(
                 div()
                     .flex()
