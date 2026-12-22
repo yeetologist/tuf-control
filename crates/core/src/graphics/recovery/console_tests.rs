@@ -117,3 +117,73 @@ fn removed_devices_are_not_a_firmware_transition() {
         AmdConsole::EmptyFlagSet
     );
 }
+
+#[test]
+fn missing_pci_pair_stays_blocked_for_recovery_and_mux_return() {
+    use super::mux_returned;
+    use crate::graphics::Mode::{AsusMuxDgpu, Hybrid};
+
+    let mut absent_pair = console();
+    absent_pair["graphics"]["devices"] = json!([absent_pair["graphics"]["devices"][1]]);
+    absent_pair["graphics"]["nvidia_audio"] = json!([]);
+    let flags_clear = [AsusGraphics {
+        mux_optimus: Some(true),
+        dgpu_disabled: Some(false),
+    }; 2];
+    assert_eq!(
+        DgpuReturn::observe(true, flags_clear, flags_clear, &absent_pair["graphics"]),
+        DgpuReturn::IncompletePciPair
+    );
+    assert_eq!(
+        observe(
+            &absent_pair,
+            false,
+            DgpuBranch::EmptyObserved,
+            None,
+            AudioClients::Incomplete,
+            &Value::Null,
+        ),
+        AmdConsole::EmptyFlagClear
+    );
+    assert!(!mux_returned(Hybrid, &absent_pair["graphics"]));
+    assert!(!mux_returned(AsusMuxDgpu, &absent_pair["graphics"]));
+
+    let mut display_only = console();
+    display_only["graphics"]["nvidia_audio"] = json!([]);
+    assert_eq!(
+        DgpuReturn::observe(true, flags_clear, flags_clear, &display_only["graphics"]),
+        DgpuReturn::IncompletePciPair
+    );
+    assert_eq!(
+        observe(
+            &display_only,
+            false,
+            DgpuBranch::DisplayOnly,
+            None,
+            AudioClients::Incomplete,
+            &Value::Null,
+        ),
+        AmdConsole::DisplayOnly
+    );
+    assert!(!mux_returned(Hybrid, &display_only["graphics"]));
+    assert!(!mux_returned(AsusMuxDgpu, &display_only["graphics"]));
+
+    let mut audio_only = console();
+    audio_only["graphics"]["devices"] = json!([audio_only["graphics"]["devices"][1]]);
+    assert_eq!(
+        DgpuReturn::observe(true, flags_clear, flags_clear, &audio_only["graphics"]),
+        DgpuReturn::IncompletePciPair
+    );
+    assert_eq!(
+        observe(
+            &audio_only,
+            false,
+            DgpuBranch::AudioOnly,
+            None,
+            AudioClients::NoneObserved,
+            &json!({"playback":[3,7,8,9],"capture":[]}),
+        ),
+        AmdConsole::Unconfirmed
+    );
+    assert!(!mux_returned(Hybrid, &audio_only["graphics"]));
+}
