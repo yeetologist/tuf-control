@@ -581,3 +581,22 @@ No service start, MUX request, firmware write or boot change. Next: confirm
 panel usability and obtain permission to start the pinned Hybrid backend;
 verify owner and eligibility before separately requesting Dedicated. No Eco
 retry. Keep SAFE default and preserve the archive through cleanup.
+
+### Round 6 — Hybrid backend started, Dedicated eligible
+
+The operator authorized backend start and eligibility checks only. One start
+of the pinned Hybrid service, no restart. The unique root D-Bus owner matched
+the systemd PID and cgroup. The executable, read-only source configuration,
+read-only sysfs and writable MUX attribute matched the reviewed deployment.
+Both copies of the failed 4B records remained intact. No outstanding MUX
+permit, attempt, or checked interruption marker.
+
+Two packaged observations: Nvidia 5.2.7, reported and configured Hybrid,
+no pending action, graphical sessions or graphics service jobs. Dedicated
+was the only eligible target, with no preview blockers. Both firmware views
+remained 1/0. All 45 PCI rows, power policies, connector routes, framebuffer
+and PCM registrations matched the pre-start readings. NVIDIA display active,
+audio suspended, runtime link present. AMD eDP-2 enabled, AC connected, all
+external ports disconnected. No MUX request, PCI operation or boot selection
+change. SAFE remains default. Separate authorization required for a single
+Dedicated request. Do not retry on an inconclusive immediate readback.

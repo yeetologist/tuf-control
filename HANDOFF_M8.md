@@ -167,3 +167,7 @@ Matches unplugged Round 3 and SAFE Round 5. On tty2, AC connected and monitor
 disconnected. SAFE fallback, no one-shot. Await authorized backend start;
 no MUX switch yet. Preserve both recovery archive copies. Local commits await
 desktop authentication.
+
+**Current: [Round 6 pinned backend active](docs/evidence/m8-rounds.md#round-6--hybrid-backend-started-dedicated-eligible).**
+Dedicated eligible, not requested. Await separate authorization. Remain on
+tty2 with AC connected, monitor disconnected and SAFE default. No one-shot.
