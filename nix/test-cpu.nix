@@ -298,6 +298,10 @@ in pkgs.testers.runNixOSTest {
         cpu=dict(mode='unmanaged'), gpu=dict(mode='unmanaged'), display_hz=dict(mode='unmanaged')))
     machine.succeed(f"echo '{json.dumps(store)}' >/run/policy")
     revision = json.loads(machine.succeed(op('policy save /run/policy')))['revision']
+    def cmap():
+        return json.loads(machine.succeed(op('capabilities')))['control_map']
+    assert cmap()['automation']['state']=='preview' and cmap()['automation']['backend']=='TUF Control (platform/cooling)'
+    assert cmap()['gpu_switching']['state']=='unmanaged'
     activate = f'workload activate desk {revision}'
     apply = activate+' --apply'
     machine.fail(op(apply))
@@ -306,10 +310,12 @@ in pkgs.testers.runNixOSTest {
         message=blocked['coverage']['activation_blocker']
         assert reason in message and 'Manual activation blocked: '+message in blocked['lines'],blocked
         assert not blocked['coverage']['activation_available'] and 'manual_activation' not in blocked,blocked
+        assert cmap()['automation']['state']=='blocked'
         refusal=machine.fail(op(apply)+' 2>&1')
         assert ('not selected' if reason=='CPU' else message) in refusal,refusal
     selection = json.loads(machine.succeed(op('automation preview select desk')))
     assert selection['coverage']['activation_available'] and not selection['applied'],selection
+    assert cmap()['automation']['state']=='manual'
     proposal = json.loads(machine.succeed(op(activate)))
     assert proposal['preview']==selection['manual_activation'] and not proposal['applied'],proposal
     assert proposal['preview']['target']==dict(profile='quiet',curves=None),proposal
@@ -325,6 +331,7 @@ in pkgs.testers.runNixOSTest {
     assert receipt['revision']==revision and receipt['workload']=='desk' and not receipt['automatic_restore'],receipt
     assert not json.loads(machine.succeed(op(apply)))['changed']
     machine.succeed(op('automation preview release'))
+    assert cmap()['automation']['state']=='session'
     machine.fail(op(apply))
     machine.succeed(f'grep -qx quiet {profile} && test -s {cooling_record} && test ! -e {smu}/commands && test ! -e {journal}')
     undo='workload restore '+receipt['restore_id']
@@ -335,6 +342,7 @@ in pkgs.testers.runNixOSTest {
     machine.succeed(f'grep -qx quiet {profile}')
     restored=json.loads(machine.succeed(op(undo+' --apply')))
     assert restored['changed'] and restored['workload_restored'] and restored['observed']==before,restored
+    assert cmap()['automation']['state']=='preview'
     assert not restored['workload_applied'] and not restored['physical_response_verified'],restored
     machine.fail(op(undo+' --apply'))
     assert json.loads(machine.succeed(op('cooling status')))['observed']==before
@@ -397,6 +405,7 @@ in pkgs.testers.runNixOSTest {
     roles = json.loads(machine.succeed(op('capabilities')))["control_map"]
     assert roles["cpu_limits"]["state"]=="session" and roles["cooling"]["state"]=="blocked"
     assert roles["curve_optimizer"]["verification"]=="acknowledgement only"
+    assert roles["automation"]["state"]=="blocked"
     machine.fail("su -s /bin/sh operator -c 'tufctl run --preview-workload compile -- touch /tmp/ran'")
     machine.succeed("test ! -e /tmp/ran")
     machine.succeed("systemctl restart tuf-controld")
@@ -415,6 +424,7 @@ in pkgs.testers.runNixOSTest {
     assert reduced["recovery_incomplete"] and reduced["co_locked"] and reduced["snapshot_retained"], reduced
     assert decision() == "recovery"
     assert 'CPU session requires recovery' in machine.fail(op(apply)+' 2>&1')
+    assert cmap()["automation"]["state"]=="review"
     assert not reduced["limits_restored"] and reduced["stage"] == "reduced_with_snapshot", reduced
     machine.succeed(f"grep -qx '20 20 25 80' {smu}/limits && grep -qx balance_power {freq}/policy0/energy_performance_preference")
     machine.fail(op("cpu workload balanced --apply"))

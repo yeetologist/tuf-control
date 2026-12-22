@@ -1,6 +1,15 @@
 ''
   machine.wait_for_unit('tuf-controld.service')
   status="su -s /bin/sh operator -c 'tufctl gpu status --json'"
+  def cmap(cmd='capabilities --json'):
+      return json.loads(machine.succeed("su -s /bin/sh operator -c 'tufctl "+cmd+"'"))['control_map']
+  machine.fail('systemctl is-active supergfxd')
+  initial_map=cmap()
+  assert initial_map['gpu_switching']['state']=='guarded_staging' and initial_map['gpu_switching']['backend']=='pinned supergfxd',initial_map
+  assert initial_map==cmap('status --json')
+  assert initial_map==cmap('inspect --json')
+  assert 'live gpu status required' in initial_map['gpu_switching']['verification']
+  machine.fail('systemctl is-active supergfxd')
   def switch_cmd(args):
       return f"su -s /bin/sh operator -c 'tufctl gpu switch {args}'"
   def start(mode):
@@ -57,6 +66,7 @@
       check_boot()
       post=start(target_mode)
       assert post['can_switch'] is False and post['switchable_targets']==[],post
+      assert cmap()['gpu_switching']['state']=='review'
       machine.fail(switch_cmd(('dedicated' if flag else 'hybrid')+' --confirm'))
       assert read(mux)==read(mirror)==str(flag)
       assert json.loads(read(journal))==record
@@ -78,6 +88,7 @@
       receipt=json.loads(machine.succeed(review))
       assert receipt==dict(archived=True,source=source_mode,target=target_mode,hardware_write=False,observed_after_reboot=True),receipt
       machine.succeed(f'test ! -e {journal} && test ! -e {permit} && test ! -e /run/tuf-mux/attempted')
+      machine.wait_until_succeeds("su -s /bin/sh operator -c 'tufctl capabilities --json' | grep -q guarded_staging",timeout=20)
       assert json.loads(read(archive))==record
       machine.fail(review)
       assert read(mux)==read(mirror)==str(flag)
