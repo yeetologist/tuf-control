@@ -1,3 +1,4 @@
+mod events;
 mod niri;
 use niri::{Backend, Niri, transition};
 use rustix::{

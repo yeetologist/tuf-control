@@ -100,7 +100,7 @@ After a change to AC or USB-C or a [system wake notification](docs/evidence/auto
 
 `tufctl explain` and Quick settings show [required blockers and unavailable optional actions](docs/evidence/automation.md#cached-domain-coverage) for the selected workload. These use cached observations. An empty blocker list does **not** mean a workload was applied or can be activated automatically.
 
-With `niriSession` enabled and saved `running` or `focused` conditions, use `tufctl explain --apps` or **Check Niri windows once**. Plain status and explanations never request window lists. The sample reports window matches, not headless processes. Clicking the button or running a terminal command can itself move focus. To test another window, use `tufctl explain --apps --stable` or **Check twice after 3 s**, switch to the target within three seconds and leave it focused. The [two-sample preview](docs/evidence/automation.md#delayed-window-check) refuses a changed match. No background monitoring or activation.
+With `niriSession` enabled and saved `running` or `focused` conditions, use `tufctl explain --apps` or **Check Niri windows once**. Plain status and explanations never request window lists. The sample reports window matches, not headless processes. Clicking the button or running a terminal command can itself move focus. To test another window, use `tufctl explain --apps --stable` or **Check twice after 3 s**, switch to the target within three seconds and leave it focused. The [two-sample preview](docs/evidence/automation.md#delayed-window-check) also checks a brief local Niri event stream for changes between samples. No background monitoring, activity log or activation.
 
 ### Apply a platform and cooling workload once
 

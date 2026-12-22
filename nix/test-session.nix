@@ -1,7 +1,7 @@
 { pkgs, package }:
 let
   compositor = pkgs.writeText "niri-fixture.py" ''
-    import json, os, socket, time
+    import json, os, socket, time, threading
     from pathlib import Path
     root = Path(os.environ["XDG_RUNTIME_DIR"])
     listener = socket.socket(socket.AF_UNIX)
@@ -14,11 +14,35 @@ let
         return dict(name=name, make="Fake", model="Fixture", modes=[mode(59940),mode(165003)], current_mode=0, is_custom_mode=False, logical=layout, vrr_supported=True, vrr_enabled=False)
     panel = output("eDP-8")
     outputs = {"eDP-8":panel,"DP-2":output("DP-2")}
+    def events(stream):
+        with stream:
+            windows = [dict(id=1,app_id="org.test.Writer",is_focused=True,title="private doc"),dict(id=2,app_id="other-private",is_focused=False)]
+            def send(data):
+                stream.sendall((json.dumps(data)+"\n").encode())
+            send(dict(Ok="Handled"))
+            send(dict(WindowsChanged=dict(windows=windows)))
+            time.sleep(0.15)
+            windows[0]['title'] = 'updated private doc'
+            send(dict(WindowOpenedOrChanged=dict(window=windows[0])))
+            if (root / 'transient').exists():
+                send(dict(WindowFocusChanged=dict(id=2)))
+                send(dict(WindowFocusChanged=dict(id=1)))
+            try:
+                assert stream.recv(1) == b""
+            except ConnectionResetError:
+                pass
+            with (root / "closed").open("a") as log:
+                print("closed",file=log)
     while True:
         client, _ = listener.accept()
         with client, client.makefile('r') as f:
             for line in f:
                 req = json.loads(line)
+                if req == "EventStream":
+                    with (root / "streams").open("a") as log:
+                        print("stream",file=log)
+                    threading.Thread(target=events,args=(client.dup(),),daemon=True).start()
+                    break
                 if req == "Outputs":
                     reply = dict(Outputs=outputs)
                 elif req == "Windows":
@@ -123,7 +147,9 @@ in pkgs.testers.runNixOSTest {
     assert 500 <= pair["application_interval_ms"] <= 1500 and pair["decision"] == result["decision"], pair
     assert "Two matching window samples" in pair["lines"][0] and not pair["applied"]
     assert all(private not in json.dumps(pair) for private in ["org.test.Writer","other-private","private doc"])
-    machine.succeed("touch /run/user/1100/switch-focus")
+    machine.succeed("touch /run/user/1100/transient")
+    assert "focus changed" in machine.fail(stable+" 2>&1")
+    machine.succeed("rm /run/user/1100/transient; touch /run/user/1100/switch-focus")
     assert "focus changed" in machine.fail(stable+" 2>&1")
     assert json.loads(machine.succeed(plain))["decision"] == original["decision"]
     machine.fail(op("refresh 165 --apply"))
@@ -156,7 +182,9 @@ in pkgs.testers.runNixOSTest {
     assert not interrupted["writable"] and "interrupted" in interrupted["error"]
     machine.fail(op("refresh 59.940 --apply"))
     machine.fail(apps)
-    machine.succeed("test $(wc -l </run/user/1100/samples) = 5")
+    machine.succeed("test $(wc -l </run/user/1100/samples) = 7")
+    machine.succeed("test $(wc -l </run/user/1100/streams) = 3")
+    machine.succeed("test $(wc -l </run/user/1100/closed) = 3")
     machine.succeed("test $(wc -l </run/user/1100/commands) = 6")
   '';
 }

@@ -38,12 +38,16 @@ impl Niri {
     fn ask(&mut self, request: &Value) -> Result<Value> {
         self.ask_with_timeout(request, Duration::from_secs(2))
     }
-    fn ask_with_timeout(&self, request: &Value, timeout: Duration) -> Result<Value> {
-        let (mut socket, pid) = connect(&self.path)
+    fn socket(&self) -> Result<std::os::unix::net::UnixStream> {
+        let (socket, pid) = connect(&self.path)
             .map_err(|e| Error::other(format!("Niri session unavailable: {e}")))?;
         if pid != self.pid {
             return Err(Error::other("Niri compositor changed during request"));
         }
+        Ok(socket)
+    }
+    fn ask_with_timeout(&self, request: &Value, timeout: Duration) -> Result<Value> {
+        let mut socket = self.socket()?;
         send(&mut socket, request)
             .map_err(|e| Error::other(format!("Niri request write failed: {e}")))?;
         let reply: std::result::Result<Value, String> = receive(&mut socket, timeout)
@@ -122,14 +126,16 @@ impl Backend for Niri {
                 .and_then(|v| applications(&v["Windows"], &ids, revision))
                 .ok_or_else(|| Error::other("Niri windows unavailable or ambiguous"))
         };
-        let apps = sample()?;
         if !stable {
-            return call(Request::ExplainApps { apps });
+            return call(Request::ExplainApps { apps: sample()? });
         }
+        let monitor = crate::events::Monitor::start(self.socket()?, &ids)?;
+        let apps = sample()?;
         let clock = tuf_protocol::BootInstant::now();
         self.wait(500);
         let next = sample()?;
         let interval = confirm(&apps, &next, clock.elapsed())?;
+        monitor.finish(&ids, &apps)?;
         let mut report = call(Request::ExplainApps { apps: next })?;
         report["application_interval_ms"] = json!(interval);
         let label = report["lines"]
