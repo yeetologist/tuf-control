@@ -21,6 +21,7 @@ use tuf_core::display::{Change, Preview};
 pub enum Request {
     Status,
     ExplainApps {},
+    ExplainStableApps {},
     Apply { preview: Box<Preview> },
     Keep { id: String },
     Revert { id: String },
@@ -150,12 +151,17 @@ pub fn preview(status: &Value, change: Change) -> Result<Preview> {
 }
 
 #[doc = include_str!("../docs/session.md")]
-pub fn explain_apps() -> Result<Value> {
-    let report = call(&Request::ExplainApps {})?;
+pub fn explain_apps(stable: bool) -> Result<Value> {
+    let report = if stable {
+        call(&Request::ExplainStableApps {})?
+    } else {
+        call(&Request::ExplainApps {})?
+    };
     if report["application_sample"] != true
         || report["applied"] != false
         || report["preview_only"] != true
         || !report["lines"].is_array()
+        || stable && !matches!(report["application_interval_ms"].as_u64(), Some(500..=1500))
     {
         return Err(Error::other("invalid application preview"));
     }

@@ -48,7 +48,7 @@ gpu render [--apply --confirm-stress] (5 s FurMark Vulkan + Dynamic Boost; no su
 gpu powerd status | trial [--apply] | workload ID [--apply] | revert TRIAL_ID (15 s service trial only)
 Legacy only: gpu list | gpu mode Hybrid|AsusMuxDgpu|Integrated | screen 60|165
 run --preview-workload ID -- PROGRAM [ARGS...] (runs the real program; workload preview only)
-explain [--apps] | automation preview pause|resume|release|pin ID|select ID [MINUTES] (session preview, no apply)
+explain [--apps [--stable]] (stable: switch focus within 3 seconds) | automation preview pause|resume|release|pin ID|select ID [MINUTES] (session preview, no apply)
 workload activate ID REVISION [--apply] (saved manual AC selection, platform and cooling only)
 automation simulate|replay FILE [--policy STORE] (offline preview only)
 Legacy only: automation enable|disable|map BATTERY USB_C AC
@@ -185,8 +185,15 @@ fn run(a: &[&str], interactive: bool) -> Result<()> {
     if let ["workload", args @ ..] = a {
         return show(&activation(args)?);
     }
-    if a == ["explain", "--apps"] {
-        let report = tuf_protocol::session::explain_apps()?;
+    if matches!(a, ["explain", "--apps"] | ["explain", "--apps", "--stable"]) {
+        let stable = a.len() == 3;
+        if stable && interactive {
+            eprintln!("Switch to the target window now · Checking twice in 3 seconds");
+        }
+        if stable {
+            std::thread::sleep(std::time::Duration::from_secs(3));
+        }
+        let report = tuf_protocol::session::explain_apps(stable)?;
         return output(&controller_output(&report, interactive)?);
     }
     if let ["display", rest @ ..] = a {

@@ -14,7 +14,7 @@ pub enum Action {
     Timed { workload: String, minutes: u16 },
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Applications {
     pub revision: u64,

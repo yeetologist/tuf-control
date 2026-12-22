@@ -24,7 +24,10 @@ let
                 elif req == "Windows":
                     with (root / "samples").open("a") as log:
                         print("sample",file=log)
-                    reply = dict(Windows=[dict(app_id="org.test.Writer",is_focused=True,title="private doc"),dict(app_id="other-private",is_focused=False)])
+                    switch = root / "switch-focus"
+                    focused = not switch.exists()
+                    switch.unlink(missing_ok=True)
+                    reply = dict(Windows=[dict(app_id="org.test.Writer",is_focused=focused,title="private doc"),dict(app_id="other-private",is_focused=not focused)])
                 else:
                     assert req["Output"]["output"] == "eDP-8"
                     a = req["Output"]["action"]
@@ -114,6 +117,14 @@ in pkgs.testers.runNixOSTest {
     assert result["application_sample"] and not result["applied"] and result["decision"].get("rule")=="front", result
     assert [m["id"] for m in result["matches"]] == ["front","opened"]
     assert all(private not in json.dumps(result) for private in ["org.test.Writer","other-private","private doc"])
+    assert "application_interval_ms" not in result
+    stable = user("tufctl explain --apps --stable --json")
+    pair = json.loads(machine.succeed(stable))
+    assert 500 <= pair["application_interval_ms"] <= 1500 and pair["decision"] == result["decision"], pair
+    assert "Two matching window samples" in pair["lines"][0] and not pair["applied"]
+    assert all(private not in json.dumps(pair) for private in ["org.test.Writer","other-private","private doc"])
+    machine.succeed("touch /run/user/1100/switch-focus")
+    assert "focus changed" in machine.fail(stable+" 2>&1")
     assert json.loads(machine.succeed(plain))["decision"] == original["decision"]
     machine.fail(op("refresh 165 --apply"))
     assert display("refresh 165.003")["target"]["current_mode"] == 1
@@ -145,7 +156,7 @@ in pkgs.testers.runNixOSTest {
     assert not interrupted["writable"] and "interrupted" in interrupted["error"]
     machine.fail(op("refresh 59.940 --apply"))
     machine.fail(apps)
-    machine.succeed("test $(wc -l </run/user/1100/samples) = 1")
+    machine.succeed("test $(wc -l </run/user/1100/samples) = 5")
     machine.succeed("test $(wc -l </run/user/1100/commands) = 6")
   '';
 }

@@ -10,7 +10,7 @@ struct Fake {
     delay: bool,
 }
 impl Backend for Rc<RefCell<Fake>> {
-    fn explain_apps(&mut self) -> Result<Value> {
+    fn explain_apps(&mut self, _: bool) -> Result<Value> {
         Ok(json!({"application_sample":true}))
     }
     fn desktop(&mut self) -> Result<Desktop> {
@@ -215,8 +215,18 @@ fn application_checks_yield_to_display_recovery() -> Result<()> {
     );
     agent.apply(&mut hw, &preview, now())?;
     assert!(agent.handle(&mut hw, check.clone()).is_err());
+    assert!(
+        agent
+            .handle(&mut hw, Request::ExplainStableApps {})
+            .is_err()
+    );
     let mut restarted = Agent::open(&dir.0)?;
     assert!(restarted.handle(&mut hw, check).is_err());
+    assert!(
+        restarted
+            .handle(&mut hw, Request::ExplainStableApps {})
+            .is_err()
+    );
     agent.expire(u64::MAX, || Ok(Rc::clone(&hw)));
     assert_eq!(hw.desktop()?, preview.before);
     Ok(())

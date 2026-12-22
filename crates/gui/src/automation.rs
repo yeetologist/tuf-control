@@ -181,25 +181,20 @@ fn change_button(
 }
 
 impl Panel {
-    fn sample_apps(&mut self, cx: &mut Context<Self>) {
+    fn sample_apps(&mut self, stable: bool, cx: &mut Context<Self>) {
         self.application_sample = None;
-        self.busy = true;
-        self.msg = "Checking configured application rules…".into();
-        cx.spawn(async move |this, cx| {
-            let result = blocking::unblock(tuf_protocol::session::explain_apps).await;
+        self.application_check = Some(cx.spawn(async move |this, cx| {
+            if stable {
+                gpui::Timer::after(std::time::Duration::from_secs(3)).await;
+            }
+            let result =
+                blocking::unblock(move || tuf_protocol::session::explain_apps(stable)).await;
             let _ = this.update(cx, |s, cx| {
-                s.busy = false;
-                match result {
-                    Ok(report) => {
-                        s.application_sample = Some(report);
-                        s.msg = "Window sample complete · Hardware unchanged".into();
-                    }
-                    Err(e) => s.msg = format!("Application preview unavailable: {e}"),
-                }
+                s.application_check = None;
+                s.application_sample = Some(result.map_err(|e| e.to_string()));
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     fn manual_activation(&self, info: &serde_json::Value, cx: &mut Context<Self>) -> Div {
@@ -247,6 +242,48 @@ impl Panel {
             ))
     }
 
+    fn window_controls(&self, cx: &mut Context<Self>) -> Div {
+        if self.application_check.is_some() {
+            return col().child("Checking configured windows…").child(button(
+                "cancel-apps",
+                "Dismiss window check",
+                false,
+                cx,
+                |s, _| s.application_check = None,
+            ));
+        }
+        let mut view = col()
+            .child(button(
+                "sample-apps",
+                "Check Niri windows once",
+                false,
+                cx,
+                |s, c| s.sample_apps(false, c),
+            ))
+            .child(button(
+                "sample-stable-apps",
+                "Check twice after 3 s · Switch focus now",
+                false,
+                cx,
+                |s, c| s.sample_apps(true, c),
+            ));
+        if let Some(Err(error)) = &self.application_sample {
+            return view.child(format!("Application preview unavailable: {error}"));
+        }
+        if let Some(Ok(sample)) = &self.application_sample {
+            view = view.child(title("LAST WINDOW SAMPLE   /   NOT LIVE"));
+            for line in sample["lines"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(serde_json::Value::as_str)
+            {
+                view = view.child(line.to_owned());
+            }
+        }
+        view
+    }
+
     pub(super) fn automation_card(&self, snapshot: &Snapshot, cx: &mut Context<Self>) -> Div {
         let info = &snapshot.data["automation"];
         let mut view = card().child(title("QUICK SETTINGS   /   AUTOMATION PREVIEW"));
@@ -268,24 +305,7 @@ impl Panel {
             view = view.child(line.to_owned());
         }
         if info["application_rules"] == true {
-            view = view.child(button(
-                "sample-apps",
-                "Check Niri windows once",
-                false,
-                cx,
-                Self::sample_apps,
-            ));
-            if let Some(sample) = &self.application_sample {
-                view = view.child(title("LAST WINDOW SAMPLE   /   NOT LIVE"));
-                for line in sample["lines"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(serde_json::Value::as_str)
-                {
-                    view = view.child(line.to_owned());
-                }
-            }
+            view = view.child(self.window_controls(cx));
         }
         if snapshot.data["mode"] != "managed" {
             return view;

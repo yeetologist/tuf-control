@@ -15,7 +15,7 @@ use tuf_protocol::{
 };
 
 pub(super) trait Backend {
-    fn explain_apps(&mut self) -> Result<Value>;
+    fn explain_apps(&mut self, stable: bool) -> Result<Value>;
     fn desktop(&mut self) -> Result<Desktop>;
     fn policy(&self) -> Result<Policy>;
     fn change(&mut self, before: &Desktop, to: &Desktop) -> Result<()>;
@@ -36,6 +36,9 @@ impl Niri {
         Ok(Self { path, pid })
     }
     fn ask(&mut self, request: &Value) -> Result<Value> {
+        self.ask_with_timeout(request, Duration::from_secs(2))
+    }
+    fn ask_with_timeout(&self, request: &Value, timeout: Duration) -> Result<Value> {
         let (mut socket, pid) = connect(&self.path)
             .map_err(|e| Error::other(format!("Niri session unavailable: {e}")))?;
         if pid != self.pid {
@@ -43,9 +46,8 @@ impl Niri {
         }
         send(&mut socket, request)
             .map_err(|e| Error::other(format!("Niri request write failed: {e}")))?;
-        let reply: std::result::Result<Value, String> =
-            receive(&mut socket, Duration::from_secs(2))
-                .map_err(|e| Error::other(format!("Niri response read failed: {e}")))?;
+        let reply: std::result::Result<Value, String> = receive(&mut socket, timeout)
+            .map_err(|e| Error::other(format!("Niri response read failed: {e}")))?;
         reply.map_err(Error::other)
     }
 }
@@ -92,19 +94,52 @@ fn applications(windows: &Value, ids: &BTreeSet<String>, revision: u64) -> Optio
     })
 }
 
+fn confirm(first: &Applications, next: &Applications, elapsed: Duration) -> Result<u64> {
+    let ms = u64::try_from(elapsed.as_millis()).map_err(Error::other)?;
+    if first != next || !(500..=1500).contains(&ms) {
+        return Err(Error::other(
+            "configured windows or focus changed, or samples too far apart",
+        ));
+    }
+    Ok(ms)
+}
+
 impl Backend for Niri {
-    fn explain_apps(&mut self) -> Result<Value> {
+    fn explain_apps(&mut self, stable: bool) -> Result<Value> {
         let mut rules = call(Request::ApplicationRules {})?;
         let ids = serde_json::from_value(rules["ids"].take())?;
         let revision = rules["revision"]
             .as_u64()
             .ok_or_else(|| Error::other("invalid rule revision"))?;
-        let apps = self
-            .ask(&json!("Windows"))
-            .ok()
-            .and_then(|v| applications(&v["Windows"], &ids, revision))
-            .ok_or_else(|| Error::other("Niri windows unavailable or ambiguous"))?;
-        call(Request::ExplainApps { apps })
+        let timeout = if stable {
+            Duration::from_millis(700)
+        } else {
+            Duration::from_secs(2)
+        };
+        let sample = || {
+            self.ask_with_timeout(&json!("Windows"), timeout)
+                .ok()
+                .and_then(|v| applications(&v["Windows"], &ids, revision))
+                .ok_or_else(|| Error::other("Niri windows unavailable or ambiguous"))
+        };
+        let apps = sample()?;
+        if !stable {
+            return call(Request::ExplainApps { apps });
+        }
+        let clock = tuf_protocol::BootInstant::now();
+        self.wait(500);
+        let next = sample()?;
+        let interval = confirm(&apps, &next, clock.elapsed())?;
+        let mut report = call(Request::ExplainApps { apps: next })?;
+        report["application_interval_ms"] = json!(interval);
+        let label = report["lines"]
+            .as_array_mut()
+            .and_then(|rows| rows.first_mut())
+            .ok_or_else(|| Error::other("missing preview lines"))?;
+        *label = json!(format!(
+            "Preview only · No workload applied · Two matching window samples {interval} ms apart"
+        ));
+        Ok(report)
     }
     fn desktop(&mut self) -> Result<Desktop> {
         let mut v = self.ask(&json!("Outputs"))?;
@@ -185,4 +220,40 @@ fn windows_are_filtered_before_leaving_the_session() {
         assert!(sample(malformed).is_none());
     }
     assert_eq!(sample(json!([])).unwrap().running, Vec::<String>::new());
+}
+
+#[test]
+fn matching_samples_require_the_same_configured_apps_focus_revision_and_bounded_gap() {
+    let first = Applications {
+        revision: 10,
+        running: vec!["Editor".into(), "Game".into()],
+        focused: Some("Game".into()),
+    };
+    let check = |next: &Applications, ms| confirm(&first, next, Duration::from_millis(ms));
+    for ms in [500, 1500] {
+        assert_eq!(check(&first, ms).unwrap(), ms);
+    }
+    for ms in [499, 1501, u64::MAX] {
+        assert!(check(&first, ms).is_err());
+    }
+    for next in [
+        Applications {
+            revision: 11,
+            ..first.clone()
+        },
+        Applications {
+            focused: None,
+            ..first.clone()
+        },
+        Applications {
+            focused: Some("Editor".into()),
+            ..first.clone()
+        },
+        Applications {
+            running: vec!["Game".into()],
+            ..first.clone()
+        },
+    ] {
+        assert!(check(&next, 500).is_err());
+    }
 }
