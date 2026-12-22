@@ -51,6 +51,49 @@ pub fn candidate(
     })
 }
 
+pub struct CandidateChanges {
+    pub settings: Vec<&'static str>,
+    pub epp_policies: Vec<usize>,
+}
+
+impl CandidateChanges {
+    #[must_use]
+    pub fn between(observed: &Snapshot, requested: &Snapshot) -> Option<Self> {
+        let (before, after) = (&observed.frequency, &requested.frequency);
+        if !before.compatible()
+            || !after.compatible()
+            || before.policies.len() != after.policies.len()
+        {
+            return None;
+        }
+        let mut epp_policies = Vec::new();
+        for (id, (a, b)) in before.policies.iter().zip(&after.policies).enumerate() {
+            if a.available != b.available {
+                return None;
+            }
+            if a.epp != b.epp {
+                epp_policies.push(id);
+            }
+        }
+        let (a, b) = (observed.limits, requested.limits);
+        let settings = [
+            ("sustained_power_w", a.stapm_w != b.stapm_w),
+            ("slow_ppt_w", a.slow_ppt_w != b.slow_ppt_w),
+            ("fast_ppt_w", a.fast_ppt_w != b.fast_ppt_w),
+            ("temperature_limit_c", a.tctl_c != b.tctl_c),
+            ("boost", before.boost != after.boost),
+            ("epp", !epp_policies.is_empty()),
+        ]
+        .into_iter()
+        .filter_map(|(name, changed)| changed.then_some(name))
+        .collect();
+        Some(Self {
+            settings,
+            epp_policies,
+        })
+    }
+}
+
 const CUTOFF_MC: u32 = 92_000;
 const START_SPAN_MC: u32 = 3000;
 
@@ -407,6 +450,49 @@ mod tests {
         other = store.clone();
         other.presets.cpu.insert("build".into(), settings);
         assert!(result.check_policies(&store, &other).is_err());
+    }
+
+    #[test]
+    fn candidate_differences_count_epp_once_and_preserve_policy_numbers() {
+        let policy = json!({"boost":false,"driver":"amd-pstate-epp","governor":"powersave","epp":"power","available":["power","balance_power"]});
+        let mut before = Snapshot {
+            limits: CpuSettings::default().into(),
+            frequency: serde_json::from_value(json!({"boost":false,"policies":vec![policy;16]}))
+                .unwrap(),
+        };
+        let mut after = before.clone();
+        let diff = CandidateChanges::between(&before, &after).unwrap();
+        assert!(diff.settings.is_empty() && diff.epp_policies.is_empty());
+        for id in [0, 3, 15] {
+            after.frequency.policies[id].epp = "balance_power".into();
+        }
+        let diff = CandidateChanges::between(&before, &after).unwrap();
+        assert_eq!(diff.settings, ["epp"]);
+        assert_eq!(diff.epp_policies, [0, 3, 15]);
+        before.frequency = before.frequency.with_boost(true);
+        before.limits = crate::cpu::Limits {
+            stapm_w: 65,
+            slow_ppt_w: 70,
+            fast_ppt_w: 80,
+            tctl_c: 93,
+        };
+        assert_eq!(
+            CandidateChanges::between(&before, &after).unwrap().settings,
+            [
+                "sustained_power_w",
+                "slow_ppt_w",
+                "fast_ppt_w",
+                "temperature_limit_c",
+                "boost",
+                "epp"
+            ]
+        );
+        before.frequency.policies[1]
+            .available
+            .push("performance".into());
+        assert!(CandidateChanges::between(&before, &after).is_none());
+        before.frequency.policies.pop();
+        assert!(CandidateChanges::between(&before, &after).is_none());
     }
 
     #[test]

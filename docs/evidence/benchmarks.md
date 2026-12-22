@@ -60,6 +60,12 @@ Previously `cpu workload ID` resolved a target from cached observations and `cpu
 
 `nix/test-cpu.nix` uses a fake SMU: 65/70/80 W at 93 °C with mixed EPP, versus saved Balanced 20/20/25 W at 80 °C and `balance_power`. The guest checks two `--info` calls only, no CPU journal or history change, refusal before probing stale or incompatible targets, and rejection when the fixture changes STAPM to 64 W between reads. The controller leaves the changed limit untouched. Unit tests cover missing authorization, authorized negative CO, revision drift, GUI admission and shared output. No physical SMU read or tuning trial is implied.
 
+### Candidate differences
+
+[Q171](../architecture/decisions.md#q171--controlled-ab-comparisons) distinguishes one setting from a workload comparison. The preflight originally displayed two sets of limits and EPP names without identifying simultaneous changes or the policies affected. `CandidateChanges::between` compares STAPM, slow and fast PPT, Tctl limit, boost and EPP. The daemon supplies `changed_cpu_settings` in that order, counting EPP once, and lists every differing policy index separately in `changed_epp_policies`. Both clients label the result. A missing difference list from an older controller means unavailable, not identical.
+
+The CPU guest's Balanced target changes all four limits and all 16 preferences, not boost. The synthetic mixed-policy case changes EPP on indices 0, 3 and 15 only; this is one setting. CO is not readable and is never included in this count. Neither the absence of readable differences nor a single difference establishes an unchanged machine, causal result or authorization to write.
+
 ## Supervised CPU baseline
 
 [Q163–165](../architecture/decisions.md#q164--benchmark-privilege-separation) require exclusive control and unprivileged, deterministic computation. This is the **current-settings baseline only**. It never enters `tuf-bench.py::main`'s compare or reset branch. No CPU settings are changed, so there is no snapshot to replay or new hardware recovery marker. Existing interruptions still block admission. Losing the result does not justify another run. This baseline is not an ordered comparison or evidence of stability.

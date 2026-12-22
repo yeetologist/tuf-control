@@ -148,7 +148,7 @@ For a [short observation window](docs/evidence/benchmarks.md#cpu-starting-condit
 
 In Managed with `managedCpu`, use `tufctl bench candidate ID REVISION --probe --json` with a saved workload ID and its current store revision. In the CPU dashboard choose **Preview** for that workload, then **Compare CPU target · Probe SMU only**. This is separate from **Confirm CPU settings**, which writes hardware.
 
-The [candidate check](docs/evidence/benchmarks.md#cpu-candidate-preflight) requires conventional AC, matching cooling, confirmed GPU routing and a zero-CO target. It actively reads SMU limits twice and reports `observed` separately from `requested`. It does not start a load, apply settings, verify rollback or grant permission to run a comparison. Current CO is unknown.
+The [candidate check](docs/evidence/benchmarks.md#cpu-candidate-preflight) requires conventional AC, matching cooling, confirmed GPU routing and a zero-CO target. It actively reads SMU limits twice and reports `observed` separately from `requested`. Check `changed_cpu_settings` and `changed_epp_policies`: a workload comparison changes multiple settings and cannot isolate one effect. It does not start a load, apply settings, verify rollback or grant permission to run a comparison. Current CO is unknown.
 
 ### Supervised CPU baseline (Managed, explicit CPU load)
 

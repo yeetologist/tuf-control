@@ -357,6 +357,8 @@ in pkgs.testers.runNixOSTest {
     assert check['observed']['limits']==dict(stapm_w=65,slow_ppt_w=70,fast_ppt_w=80,tctl_c=93),check
     assert check['requested']['limits']==dict(stapm_w=20,slow_ppt_w=20,fast_ppt_w=25,tctl_c=80),check
     assert check['observed']['frequency']==run['frequency'],check
+    assert check['changed_cpu_settings']==['sustained_power_w','slow_ppt_w','fast_ppt_w','temperature_limit_c','epp'],check
+    assert check['changed_epp_policies']==list(range(16)),check
     assert all(p['epp']=='balance_power' for p in check['requested']['frequency']['policies'])
     assert check['co_readback'] is None and not any(check[k] for k in ['applied','run_available','started','restoration_verified'])
     assert machine.succeed(f'cat {smu}/commands').splitlines()==['--info']*2

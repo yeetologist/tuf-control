@@ -170,15 +170,46 @@ fn cpu_state(data: &Value) -> String {
     )
 }
 
+fn candidate_changes(data: &Value) -> String {
+    let Some(changes) = data["changed_cpu_settings"].as_array() else {
+        return "CPU differences unavailable".into();
+    };
+    let label = match changes.len() {
+        0 => return "No difference in readable CPU settings".into(),
+        1 => "Single CPU setting",
+        _ => "Workload comparison · multiple CPU settings",
+    };
+    let names = changes
+        .iter()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut text = format!("{label}: {names}");
+    if let Some(ids) = data["changed_epp_policies"]
+        .as_array()
+        .filter(|ids| !ids.is_empty())
+    {
+        let numbers = ids
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        text.push_str(" · EPP policies: ");
+        text.push_str(&numbers);
+    }
+    text
+}
+
 #[must_use]
 pub fn sensor_summary(data: &Value) -> String {
     if data["kind"] == "cpu_benchmark_candidate" {
         return format!(
-            "CPU only · {} revision {} · Observed {} → requested {} · CO unknown · No run, apply or verified restore",
+            "CPU only · {} revision {} · Observed {} → requested {} · {} · CO unknown · No run, apply or verified restore",
             data["workload"],
             data["revision"],
             cpu_state(&data["observed"]),
-            cpu_state(&data["requested"])
+            cpu_state(&data["requested"]),
+            candidate_changes(data)
         );
     }
     if data["kind"] == "cpu_benchmark_history" {
@@ -251,6 +282,29 @@ fn candidate_summary_separates_observed_and_requested_limits() {
     );
     assert!(text.contains("Observed 65/70/80 W") && text.contains("requested 20/70/80 W"));
     assert!(text.contains("balance_power/power") && text.contains("CO unknown"));
+}
+
+#[test]
+fn candidate_summary_flags_multiple_changes_and_mixed_epp() {
+    let text = sensor_summary(&json!({"kind":"cpu_benchmark_candidate",
+        "changed_cpu_settings":["sustained_power_w","epp"],"changed_epp_policies":[0,3,15]}));
+    assert!(
+        text.contains("Workload comparison") && text.contains("sustained_power_w"),
+        "{text}"
+    );
+    assert!(text.contains("EPP policies: 0, 3, 15"), "{text}");
+    assert_eq!(
+        candidate_changes(&json!({"changed_cpu_settings":[]})),
+        "No difference in readable CPU settings"
+    );
+    assert_eq!(
+        candidate_changes(&json!({"changed_cpu_settings":["boost"]})),
+        "Single CPU setting: boost"
+    );
+    assert_eq!(
+        candidate_changes(&Value::Null),
+        "CPU differences unavailable"
+    );
 }
 
 #[test]

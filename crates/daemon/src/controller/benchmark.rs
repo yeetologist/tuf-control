@@ -317,9 +317,16 @@ impl Controller {
             .map_err(Error::other)?;
         wait(socket, 0)?;
         self.check_wake(generation)?;
+        let observed = tuf_core::cpu::Snapshot {
+            frequency: baseline.frequency.clone(),
+            limits: observed,
+        };
+        let changes = tuf_core::benchmark::CandidateChanges::between(&observed, &target)
+            .ok_or_else(|| Error::other("incompatible CPU policies for comparison"))?;
         Ok(
             json!({"kind":"cpu_benchmark_candidate","workload":workload,"revision":revision,
-                "observed":{"frequency":baseline.frequency,"limits":observed},"requested":target,
+                "observed":observed,"requested":target,
+                "changed_cpu_settings":changes.settings,"changed_epp_policies":changes.epp_policies,
                 "source":"ac","cooling":baseline.cooling,"graphics":display,"window":observation,
                 "scaling_bounds_khz":baseline.scaling_bounds_khz,"co_readback":null,
                 "started":false,"applied":false,"run_available":false,"restoration_verified":false}),
