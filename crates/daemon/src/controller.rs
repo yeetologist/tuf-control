@@ -3,6 +3,8 @@ mod automation;
 mod benchmark;
 mod conservation;
 mod control_map;
+#[cfg(test)]
+mod coordinated;
 mod cpu;
 mod graphics;
 mod lact;
