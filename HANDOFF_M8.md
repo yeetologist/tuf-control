@@ -150,3 +150,8 @@ All 45 PCI rows and both NVIDIA drivers returned on reboot; firmware 1/0.
 Backlight reads 20/200, EDP1/BRTN recurred. Await visual confirmation and
 review before further changes. AC connected, monitor off cable, SAFE default,
 no one-shot. No automatic advance.
+
+**Round 5 [visual brightness normal, tty2 hotkeys ineffective](docs/evidence/m8-rounds.md#round-5--normal-visible-level-brightness-keys-ineffective-on-tty2).**
+Niri/Noctalia inactive; ACPI brightness error recurred. No brightness write.
+SAFE still selected and default. Preserve the Round 4B failed-return record
+pending explicit review; do not retry the firmware cycle.

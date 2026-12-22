@@ -509,3 +509,22 @@ permit. The live failure must never be converted to a successful receipt.
 Keep the interruption record until explicit review. No retry or persistence
 trial. Next: confirm panel usability and brightness, review the recovered
 failure before any return path. Local evidence under `live/round5.*`.
+
+### Round 5 — normal visible level, brightness keys ineffective on tty2
+
+The operator reports that the panel looks normal again after the SAFE
+restart but the brightness keys still do not change it. The same 20/200
+requested and actual reading accompanied two different visible levels in
+Rounds 4B and 5. Do not infer brightness from that reading alone.
+
+The installed Niri bindings for `XF86MonBrightnessUp` and `Down` launch
+`panel-brightness`, which selects the active eDP output via Niri and asks
+Noctalia to adjust it. Neither desktop component is running on tty2. The
+three loaded acpid rules cover AC, lid and power only. The ASUS WMI vendor
+hotkey path is conditional on `acpi_backlight_vendor`; the registered
+provider here is `nvidia_wmi_ec_backlight`. The ACPI BRTN abort recurred
+with both NVIDIA functions present. These observations explain why desktop
+handling is absent, not whether key events reach Linux or direct brightness
+control works. No hotkey capture, brightness write, service change or reboot.
+Retest normal desktop controls separately after restoration. Keep the
+transient maximum-level report separate from the console key limitation.
