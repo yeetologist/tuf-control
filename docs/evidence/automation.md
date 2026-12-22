@@ -188,3 +188,28 @@ or observation requires review, not an automatic retry.
 `nix/test-cpu.nix` checks explanations and CLI refusals before applying the
 eligible Desk variant. GUI permission tests reject a contradictory proposal;
 the guest does not physically operate Quick Settings or the laptop.
+
+## Session conflicts before selection
+
+When a recovery or exclusive session wins, there is no selected workload
+and therefore no `coverage.activation_blocker`. Previously an unreadable
+Dynamic Boost journal returned only `recovery`, and an attempt to apply a
+saved selection could say that the workload was not selected. The controller
+now reports the first relevant `session_blocker` from the same facts that
+produce `Restrictions`. Charging, CPU, cooling and Dynamic Boost recovery
+still take priority over active trials and CPU sessions. The benchmark bit
+and legacy benchmark marker are reported separately. This is not a scan for
+external processes. No new hardware query or policy writer is involved.
+
+`central_lines` supplies Quick Settings and `tufctl explain` with the same
+message. `selected_activation` names conflicts before testing the selected
+ID, without returning journal contents. The daemon still checks the writer
+lock, unresolved trial, current observations and complete proposal before a
+write. A restored trial is not an activation or an automatic retry.
+
+The `test-powerd` guest uses a synthetic battery to isolate the service trial
+from charge recovery. It checks running → exclusive, verified restoration →
+no trial blocker, and unverified restoration → recovery. `test-cpu` checks
+manual CPU and retained-snapshot refusals. Socket tests exercise a held
+benchmark permit and a malformed trial journal after a valid proposal.
+No live trial, performance comparison or physical restoration is implied.

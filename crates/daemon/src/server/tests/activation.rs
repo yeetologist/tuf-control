@@ -213,3 +213,33 @@ fn manual_preview_explains_ineligible_selections_without_applying() -> Result<()
     assert!(!f.0.join("cpu.json").exists());
     Ok(())
 }
+
+#[test]
+fn unreadable_dynamic_boost_state_explains_and_blocks_a_saved_offer() -> Result<()> {
+    let f = Fixture::new("blocked-graphics")?;
+    let mut paths = cooling_fixture(&f)?;
+    let journal = f.0.join("powerd.json");
+    paths.powerd = Some(journal.clone());
+    paths.nvml = Some(f.0.join("unused"));
+    let c = Controller::new(paths, "managed");
+    save(&c)?;
+    let stale = select(&c)?;
+    fs::write(&journal, "incomplete-private-record")?;
+    let report = c.handle(&Request::Explain {})?;
+    assert_eq!(report["decision"]["reason"], "recovery");
+    assert_eq!(
+        report["session_blocker"],
+        "Dynamic Boost status unavailable"
+    );
+    assert_eq!(
+        report["session_blocker"],
+        c.handle(&Request::Status)?["automation"]["session_blocker"]
+    );
+    assert!(report["lines"].to_string().contains("Dynamic Boost"));
+    assert!(!report.to_string().contains("private-record"));
+    assert!(manual_activation(&report).is_none());
+    assert!(round_trip(&c, stale)?["error"].is_string());
+    assert_eq!(fs::read_to_string(journal)?, "incomplete-private-record");
+    assert!(!f.0.join("cooling.json").exists());
+    Ok(())
+}

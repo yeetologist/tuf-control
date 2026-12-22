@@ -1802,6 +1802,12 @@ fn cpu_baseline_aborts_before_the_next_permit() -> Result<()> {
             let during = c.handle(&Request::Explain {})?;
             assert_eq!(during["decision"]["reason"], "exclusive");
             assert_eq!(during["benchmark_active"], true);
+            let blocked = tuf_protocol::automation::selected_activation(
+                &during,
+                "desk",
+                during["revision"].as_u64().unwrap(),
+            );
+            assert!(blocked.is_err_and(|reason| reason.contains("CPU benchmark session active")));
             let status = c.handle(&Request::Status)?;
             assert_eq!(status["automation"]["decision"], during["decision"]);
             assert!(fs::File::open(f.paths().lock)?.try_lock().is_err());

@@ -380,6 +380,7 @@ in pkgs.testers.runNixOSTest {
     assert 'active command, CPU or charging session' in machine.fail(op('bench window')+' 2>&1')
     assert 'active command, CPU or charging session' in machine.fail(op(baseline)+' 2>&1')
     assert decision() == "exclusive", decision()
+    assert 'Manual CPU session active' in machine.fail(op(apply)+' 2>&1')
     roles = json.loads(machine.succeed(op('capabilities')))["control_map"]
     assert roles["cpu_limits"]["state"]=="session" and roles["cooling"]["state"]=="blocked"
     assert roles["curve_optimizer"]["verification"]=="acknowledgement only"
@@ -400,6 +401,7 @@ in pkgs.testers.runNixOSTest {
     reduced = cpu("reduce --keep-snapshot --apply")
     assert reduced["recovery_incomplete"] and reduced["co_locked"] and reduced["snapshot_retained"], reduced
     assert decision() == "recovery"
+    assert 'CPU session requires recovery' in machine.fail(op(apply)+' 2>&1')
     assert not reduced["limits_restored"] and reduced["stage"] == "reduced_with_snapshot", reduced
     machine.succeed(f"grep -qx '20 20 25 80' {smu}/limits && grep -qx balance_power {freq}/policy0/energy_performance_preference")
     machine.fail(op("cpu workload balanced --apply"))

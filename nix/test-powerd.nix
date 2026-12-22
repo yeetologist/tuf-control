@@ -167,7 +167,17 @@ in {
     store['workloads']['balanced']['base']['dynamic_boost_trial']=True
     machine.succeed(f"echo '{json.dumps(store)}' >/run/policy; tufctl policy save /run/policy")
     assert trial('status')['workloads']==['balanced']
+    supply='/run/fixture/sys/class/power_supply'
+    machine.succeed(f'mkdir {supply}/BAT9; echo Battery >{supply}/BAT9/type; echo 1 >{supply}/BAT9/present; echo 80 >{supply}/BAT9/charge_control_end_threshold; echo Mains >{supply}/ACAD/type; tuf-controld power-event')
+    machine.wait_until_succeeds("tufctl explain --json | grep -q 'session_blocker.*null'",timeout=15)
+    def conflict(decision,reason):
+        reply=json.loads(machine.succeed("su -s /bin/sh operator -c 'tufctl explain --json'"))
+        assert reply['decision']['reason']==decision and reply['session_blocker']==reason,reply
+        assert reason in reply['lines'] and reply['coverage'] is None and 'manual_activation' not in reply,reply
+        refusal=machine.fail("su -s /bin/sh operator -c 'tufctl workload activate balanced 1 --apply' 2>&1")
+        assert reason in refusal,refusal
     started=trial('workload balanced --apply')
+    conflict('exclusive','Dynamic Boost trial active or unresolved')
     assert started['stage']=='running' and started['workload']==['balanced',1] and started['observed']['enforced_limit_mw']==90567,started
     machine.fail('flock -n /run/tuf-control.lock true')
     machine.fail(op('powerd trial --apply'))
@@ -175,6 +185,7 @@ in {
     machine.fail(op('probe'))
     assert trial('revert '+started['id'])['restoration_verified']
     restored()
+    assert json.loads(machine.succeed('tufctl explain --json'))['session_blocker'] is None
     trial('trial --apply')
     machine.succeed('echo interrupted >'+marker+'; tuf-controld power-event')
     assert 'benchmark' in restored()['reason']
@@ -229,6 +240,7 @@ in {
     machine.succeed('test -f /run/fixture/refused && test ! -e /run/fixture/active')
     failed=trial('status')['journal']
     assert failed['stage']=='unverified' and not failed['restoration_verified'],failed
+    conflict('recovery','Dynamic Boost restoration unverified')
     machine.fail(op('powerd trial --apply'))
     machine.succeed('test ! -e /run/fixture/unexpected')
   '';

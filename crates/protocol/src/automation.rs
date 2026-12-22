@@ -118,6 +118,9 @@ pub fn central_lines(result: &Simulation, report: &Value) -> Vec<String> {
     {
         rows.push("External power not confirmed · Manual activation unavailable".into());
     }
+    if let Some(blocker) = report["session_blocker"].as_str() {
+        rows.push(blocker.to_owned());
+    }
     if report["benchmark_active"] == true {
         rows.push("CPU benchmark session · checking conditions or running baseline".into());
     }
@@ -280,11 +283,19 @@ impl Timeline {
     }
 }
 
+fn session_blocker(report: &Value) -> Option<&str> {
+    report["benchmark_blocker"]
+        .as_str()
+        .or_else(|| report["session_blocker"].as_str())
+        .or_else(|| (report["benchmark_active"] == true).then_some("CPU benchmark session active"))
+}
+
 #[must_use]
 pub fn manual_activation(report: &Value) -> Option<tuf_core::automation::Activation> {
     let expected: tuf_core::automation::Activation =
         serde_json::from_value(report.get("manual_activation")?.clone()).ok()?;
-    (report["coverage"]["activation_blocker"].is_null()
+    (session_blocker(report).is_none()
+        && report["coverage"]["activation_blocker"].is_null()
         && report["mode"] == "managed"
         && report["preview_only"] == true
         && report["persisted"] == true
@@ -305,6 +316,9 @@ pub fn selected_activation(
 ) -> Result<tuf_core::automation::Activation, String> {
     if report["revision"] != revision {
         return Err("policy revision changed; check tufctl explain".into());
+    }
+    if let Some(reason) = session_blocker(report) {
+        return Err(format!("{reason}; check tufctl explain"));
     }
     if report["decision"]["workload"] != workload {
         return Err("requested workload is not selected; check tufctl explain".into());

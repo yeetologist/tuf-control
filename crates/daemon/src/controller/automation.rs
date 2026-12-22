@@ -148,27 +148,44 @@ fn coverage(data: &Value, work: &ResolvedWorkload, store: &PolicyStore) -> Resul
     )
 }
 
-fn restrictions(data: &Value, benchmark_active: bool) -> Restrictions {
+fn restrictions(data: &Value, benchmark_active: bool) -> (Restrictions, Option<&'static str>) {
     let trial = &data["powerd"];
     let battery = &data["battery"];
     let cpu = &data["cpu"];
     let cpu_session = cpu["can_reduce"] == true;
     let cpu_active =
         cpu_session && cpu["journal"]["stage"] == "applied" && cpu["restore"].is_object();
-    Restrictions {
-        recovery: battery["interrupted"] == true
-            || data["mode"] == "managed" && !battery["error"].is_null()
-            || battery["expired_session"] == true
-            || battery["journal"]["stage"] == "drifted"
-            || cpu["backend_enabled"] == true && !cpu["error"].is_null()
-            || cpu_session && !cpu_active
-            || data["cooling"]["owner"] == "unknown" && !data["cooling"]["error"].is_null()
-            || !trial["error"].is_null()
-            || trial["journal"]["stage"] == "unverified",
-        exclusive: benchmark_active
-            || cpu_active
-            || trial["journal"].is_object() && trial["journal"]["stage"] != "restored",
-    }
+    let recovery = if !trial["error"].is_null() {
+        Some("Dynamic Boost status unavailable")
+    } else if trial["journal"]["stage"] == "unverified" {
+        Some("Dynamic Boost restoration unverified")
+    } else if cpu_session && !cpu_active {
+        Some("CPU session requires recovery")
+    } else if cpu["backend_enabled"] == true && !cpu["error"].is_null() {
+        Some("CPU status needs review")
+    } else if data["cooling"]["owner"] == "unknown" && !data["cooling"]["error"].is_null() {
+        Some("Cooling ownership unknown")
+    } else if battery["interrupted"] == true
+        || data["mode"] == "managed" && !battery["error"].is_null()
+        || battery["expired_session"] == true
+        || battery["journal"]["stage"] == "drifted"
+    {
+        Some("Charging state needs review")
+    } else {
+        None
+    };
+    let exclusive = if trial["journal"].is_object() && trial["journal"]["stage"] != "restored" {
+        Some("Dynamic Boost trial active or unresolved")
+    } else if cpu_active {
+        Some("Manual CPU session active")
+    } else {
+        None
+    };
+    let limits = Restrictions {
+        recovery: recovery.is_some(),
+        exclusive: benchmark_active || exclusive.is_some(),
+    };
+    (limits, recovery.or(exclusive))
 }
 
 impl Controller {
@@ -251,7 +268,7 @@ impl Controller {
         let active = self
             .benchmark_active
             .load(std::sync::atomic::Ordering::Acquire);
-        let mut limits = restrictions(data, active);
+        let (mut limits, session_blocker) = restrictions(data, active);
         let blocker = self.paths.benchmark_clear().err();
         limits.recovery |= blocker.is_some();
         let decision = session
@@ -278,6 +295,7 @@ impl Controller {
                 Err(reason) => report["coverage"]["activation_blocker"] = json!(reason),
             }
         }
+        report["session_blocker"] = json!(session_blocker);
         report["benchmark_active"] = json!(active);
         if let Some(error) = blocker {
             report["benchmark_blocker"] = json!(error.to_string());
@@ -336,15 +354,31 @@ impl Controller {
 #[test]
 fn restorable_cpu_sessions_block_even_without_an_error() {
     let mut data = json!({"mode":"managed","cpu":{"backend_enabled":true,"can_reduce":true,"journal":{"stage":"applied"},"restore":{}}});
-    let active = restrictions(&data, false);
+    let (active, reason) = restrictions(&data, false);
+    assert_eq!(reason, Some("Manual CPU session active"));
     assert!(active.exclusive && !active.recovery);
     data["cpu"]["journal"]["stage"] = json!("reduced_with_snapshot");
-    assert!(restrictions(&data, false).recovery);
+    assert!(restrictions(&data, false).0.recovery);
     data["cpu"]["journal"]["stage"] = json!("applied");
     data["cpu"]["can_reduce"] = json!(false);
     data["cpu"]["restore"] = Value::Null;
-    let expired = restrictions(&data, false);
+    let (expired, reason) = restrictions(&data, false);
+    assert!(reason.is_none());
     assert!(!expired.recovery && !expired.exclusive);
+}
+
+#[test]
+fn recovery_takes_priority_over_a_running_trial_and_benchmark() {
+    let mut data = json!({"powerd":{"journal":{"stage":"running"}},
+        "cooling":{"owner":"unknown","error":"unavailable"}});
+    let (limits, reason) = restrictions(&data, true);
+    assert!(limits.recovery && limits.exclusive);
+    assert_eq!(reason, Some("Cooling ownership unknown"));
+    data["cooling"] = Value::Null;
+    data["battery"] = json!({"interrupted":true});
+    let (limits, reason) = restrictions(&data, true);
+    assert!(limits.recovery && limits.exclusive);
+    assert_eq!(reason, Some("Charging state needs review"));
 }
 
 fn activation(
