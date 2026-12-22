@@ -2,6 +2,10 @@
 
 Start with `git status`, [AGENTS.md](AGENTS.md), [control map](CONTROL_MAP.md) and [roadmap](docs/architecture/roadmap.md). See the [decision register](docs/architecture/decisions.md) for accepted Q1–282 and [glossary](GLOSSARY.md) for terminology. The register preserves design context; proposed interfaces and example measurements are not implementation claims.
 
+## Generation 70 — boosted Quick attempted once
+
+[Sequence 8](docs/evidence/benchmarks.md#generation-70-boosted-quick) supersedes the pending Quick gate below. Observed 90.032 W peak draw but 89% peak busy, no accepted score. Automatic restoration verified at 55 W, 126/126 settings matched. No retry, host edits or persistent Boost. Private observations in ignored `target/boost-quick-70/`. No code or safety changes; documentation checks only. Next physical gate: separately authorize a temporary Balanced → Performance → Balanced idle readback with factory cooling, no Boost or stress. Do not infer 140 W availability from the driver maximum.
+
 ## Generation 70 — combined Dedicated deployment
 
 [Live idle trial](docs/evidence/graphics.md#generation-70-idle-boost-trial) supersedes the generation 69 notes below. `cf6b922` is active and default; still booted from 66. Generation 69 and rescue boot files verified. One idle trial, 55 → 93.58 → 55 W, explicitly reverted, 126/126 settings matched. Session available but inactive. No load or reboot. Private records under ignored `target/unified/candidate-cf6b922/live/`. The locked system build matched the reviewed candidate. Documentation only after activation; no repeat VM matrix. Next: separately authorize one five-second boosted Quick with independent readback and cooldown. Full session and cold boot remain unverified.

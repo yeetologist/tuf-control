@@ -176,6 +176,16 @@ The reference is the [supervised render trial](graphics.md#managed-dynamic-boost
 
 `test-powerd-replacement` uses a synthetic operator peer and NVML fixture, not an NVIDIA performance measurement. Physical acceptance still requires a separately approved matching deployment, idle restoration check, supervised run and independent post-test readbacks. Keep FurMark and isolated configurations pending comparison.
 
+### Generation 70 boosted Quick
+
+**Physical attempt, 2026-12-22 — increased power confirmed, no accepted FPS score.** One `tufctl bench gpu boost-quick --confirm-stress --json` on `cf6b922`, FA507UI, RTX 4070 Laptop, driver 615.78.08, Dedicated, conventional AC, Balanced, CPU boost on and factory fans. No retry, manual cap, profile change, undervolt or extended session. The idle baseline was 55 W enforced, 14.06 W draw and 49 °C.
+
+Sequence 8 recorded 17 controller samples spanning 5,720 ms including admission. The ceiling initially rose to 92.467 W; across the 13 samples with draw above 55 W it varied from 85.896 to 89.057 W. Sampled draw peaked at 90.032 W (independent `nvidia-smi`: 89.67 W), GPU temperature at 67 °C and CPU Tctl at 68.75 °C. Sampled draw is not a limit request or a sustained measurement. Both streams peaked at 89% busy. `Render::loaded` required three samples at ≥90% busy **and** >55 W draw; zero qualified. `boosted GPU load not verified` suppressed the score. No FPS comparison or thermal stability conclusion is possible.
+
+The trial stopped automatically. The journal confirmed restoration, independent samples returned to 55 W, and all 126 settings including CPU policy bounds matched immediately and after cooldown. The last cooldown sample was 52 °C and 14.44 W. No active trial or session remained. NVIDIA display was active and audio suspended at both endpoints.
+
+[ASUS lists the FA507UI at up to 140 W](https://www.asus.com/laptops/for-gaming/tuf-gaming-a15-2024/techspec/) (115 W + 25 W Dynamic Boost). NVIDIA reported a 140 W maximum but a 55 W default; ASUS `nv_base_tgp` read 55, `nv_tgp` and `nv_dynamic_boost` returned `ENODEV`, and the configurable NVML limit was unavailable. The current trial requires Balanced and rejects ceilings above 95 W and draw at or above 102 W. It does not request 95 W, and changing those checks would not request 140 W. Performance-mode base power and loaded allocation are unverified. Establish the profile-specific idle baseline and restoration separately before considering a new loaded envelope.
+
 ## Sustained GPU tests
 
 [Q162](../architecture/decisions.md#q162--separate-benchmark-objectives) distinguishes verifying operation from measuring throughput and exercising sustained load. `benchmark::gpu::Mode` keeps the original Quick path (including requests without a mode), adds Standard (60 s) and limits Stress to 5/15/30/60 minutes. No unlimited loop, load at preview, automatic retry or simultaneous CPU workload. The latter is gated separately by [Q167](../architecture/decisions.md#q167--combined-cpu-and-gpu-benchmarks). The 55 W policy is checked, not set or overridden. No changes to Dynamic Boost or the FurMark trial.
