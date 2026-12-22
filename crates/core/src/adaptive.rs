@@ -1,4 +1,6 @@
 pub mod gate;
+pub mod replay;
+pub mod trial;
 
 use crate::{
     graphics::Mode,
@@ -174,3 +176,5 @@ impl GateVerdict {
 
 #[cfg(test)]
 mod gate_tests;
+#[cfg(test)]
+mod trial_tests;

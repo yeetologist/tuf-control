@@ -1,0 +1,68 @@
+{
+  "version": 1,
+  "started_at_ms": 10000,
+  "events": [
+    {
+      "kind": "sample",
+      "at_ms": 10500,
+      "sensor_observed_at_ms": 10400,
+      "tctl_mc": 74000,
+      "fan_rpm": [2800, 2900],
+      "source": "ac",
+      "platform": "balanced",
+      "cooling": "active",
+      "writer": "exclusive"
+    },
+    {
+      "kind": "sample",
+      "at_ms": 20500,
+      "sensor_observed_at_ms": 20400,
+      "tctl_mc": 80000,
+      "fan_rpm": [3100, 3100],
+      "source": "ac",
+      "platform": "balanced",
+      "cooling": "active",
+      "writer": "exclusive"
+    },
+    {
+      "kind": "sample",
+      "at_ms": 31000,
+      "sensor_observed_at_ms": 30900,
+      "tctl_mc": 71000,
+      "fan_rpm": [2900, 2900],
+      "source": "ac",
+      "platform": "balanced",
+      "cooling": "active",
+      "writer": "exclusive"
+    },
+    {
+      "kind": "sample",
+      "at_ms": 34000,
+      "sensor_observed_at_ms": 31500,
+      "tctl_mc": 72000,
+      "fan_rpm": [2900, 2900],
+      "source": "ac",
+      "platform": "balanced",
+      "cooling": "active",
+      "writer": "exclusive"
+    },
+    {
+      "kind": "retry_attempt",
+      "at_ms": 35000
+    },
+    {
+      "kind": "review_recovery",
+      "at_ms": 36000,
+      "reviewer": "operator",
+      "restoration_verified": false,
+      "note": "checked logs only"
+    },
+    {
+      "kind": "review_recovery",
+      "at_ms": 37000,
+      "reviewer": "operator",
+      "restoration_verified": true,
+      "note": "verified baseline 20W restored and sensor recovered"
+    }
+  ]
+}
