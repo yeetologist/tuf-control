@@ -102,3 +102,11 @@ The lock is **not** held across client receipt, process creation or child execut
 `nix build .#test-cpu` with an otherwise healthy battery fixture initially returned `disabled` after the guest applied Balanced. Cooling already refused changes. `Paths::cpu_options` sets `can_reduce` from `Journal::blocks` and returns a valid `restore` without an error for a restorable session. The preview previously checked CPU errors only. The isolated `restorable_cpu_sessions_block_even_without_an_error` regression failed on the same input without a cache, clock or client.
 
 `controller::automation::restrictions` now gives an applied, restorable blocking CPU session exclusive precedence. Other blocking CPU sessions, including an incomplete reduction retaining its snapshot, require recovery. A historical `applied` label alone does not imply an active session. This consumes the existing passive status, not another SMU query. The guest checks command refusal before launch, controller restart, verified restore and the reduced-with-snapshot case. No changes to the CPU writer or recovery procedure.
+
+## CPU benchmark exclusivity
+
+Before the fix, a socket client held the first baseline permit and the process lock while `Explain` returned `disabled`. The writer already excluded new command previews and hardware transactions. The cached automation report did not reflect that exclusion.
+
+`controller::benchmark::observe` now scopes `benchmark_active` to the locked starting window or supervised baseline. `controller::automation::restrictions` uses that live bit for both `Explain` and the dashboard status response. The resolver still prioritizes recovery. The shared explanation names the CPU session without implying that work started. This is not an inventory of legacy or arbitrary external work. A cached dashboard may miss a short session.
+
+Socket tests check the first permit, both views, and a separate observation window; timeout, disconnect, incorrect acknowledgement, thermal cutoff and a changed battery state must release the flag with the locks. The synthetic disabled decision returns after the session. No preview is activated.

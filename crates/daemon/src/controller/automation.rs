@@ -49,6 +49,11 @@ pub(super) enum Change<'a> {
     Command(&'a str, &'a UnixStream),
 }
 
+fn battery_percent(data: &Value) -> Option<u8> {
+    let percent = data["battery"]["telemetry"]["capacity_percent"].as_u64()?;
+    u8::try_from(percent).ok().filter(|n| *n <= 100)
+}
+
 fn source(data: &Value) -> Option<PowerSource> {
     PowerSource::parse(data["power"]["source"].as_str()?)
 }
@@ -96,7 +101,7 @@ fn coverage(data: &Value, work: &ResolvedWorkload, store: &PolicyStore) -> Resul
     )
 }
 
-fn restrictions(data: &Value) -> Restrictions {
+fn restrictions(data: &Value, benchmark_active: bool) -> Restrictions {
     let trial = &data["powerd"];
     let battery = &data["battery"];
     let cpu = &data["cpu"];
@@ -113,7 +118,8 @@ fn restrictions(data: &Value) -> Restrictions {
             || data["cooling"]["owner"] == "unknown" && !data["cooling"]["error"].is_null()
             || !trial["error"].is_null()
             || trial["journal"]["stage"] == "unverified",
-        exclusive: cpu_active
+        exclusive: benchmark_active
+            || cpu_active
             || trial["journal"].is_object() && trial["journal"]["stage"] != "restored",
     }
 }
@@ -156,10 +162,7 @@ impl Controller {
             source(data).ok_or_else(|| Error::other("unknown or multiple power sources"))?;
         let (store, persisted) = self.paths.load_policy()?;
         let now = tuf_protocol::now_ms();
-        let battery = data["battery"]["telemetry"]["capacity_percent"]
-            .as_u64()
-            .and_then(|n| u8::try_from(n).ok())
-            .filter(|n| *n <= 100);
+        let battery = battery_percent(data);
         let mut current = self
             .automation
             .lock()
@@ -187,7 +190,10 @@ impl Controller {
             applications: apps,
             command: command.as_deref(),
         };
-        let mut limits = restrictions(data);
+        let active = self
+            .benchmark_active
+            .load(std::sync::atomic::Ordering::Acquire);
+        let mut limits = restrictions(data, active);
         let blocker = self.paths.benchmark_clear().err();
         limits.recovery |= blocker.is_some();
         let decision = session
@@ -217,6 +223,7 @@ impl Controller {
         drop(current);
         let mut report = json!(decision);
         report["coverage"] = json!(coverage);
+        report["benchmark_active"] = json!(active);
         if let Some(error) = blocker {
             report["benchmark_blocker"] = json!(error.to_string());
         }
@@ -274,13 +281,13 @@ impl Controller {
 #[test]
 fn restorable_cpu_sessions_block_even_without_an_error() {
     let mut data = json!({"mode":"managed","cpu":{"backend_enabled":true,"can_reduce":true,"journal":{"stage":"applied"},"restore":{}}});
-    let active = restrictions(&data);
+    let active = restrictions(&data, false);
     assert!(active.exclusive && !active.recovery);
     data["cpu"]["journal"]["stage"] = json!("reduced_with_snapshot");
-    assert!(restrictions(&data).recovery);
+    assert!(restrictions(&data, false).recovery);
     data["cpu"]["journal"]["stage"] = json!("applied");
     data["cpu"]["can_reduce"] = json!(false);
     data["cpu"]["restore"] = Value::Null;
-    let expired = restrictions(&data);
+    let expired = restrictions(&data, false);
     assert!(!expired.recovery && !expired.exclusive);
 }

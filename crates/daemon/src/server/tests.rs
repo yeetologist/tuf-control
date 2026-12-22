@@ -1693,6 +1693,13 @@ fn cancelled_or_changed_conditions_release_the_transaction() -> Result<()> {
             }
             thread::sleep(Duration::from_millis(100));
             assert!(c.handle(&Request::BenchmarkSensors {}).is_err());
+            let during = c.handle(&Request::Explain {})?;
+            assert_eq!(during["decision"]["reason"], "exclusive");
+            assert!(
+                during["lines"]
+                    .to_string()
+                    .contains("CPU benchmark session")
+            );
             assert!(fs::File::open(f.paths().lock)?.try_lock().is_err());
             if reason == "cancelled" {
                 drop(client);
@@ -1704,6 +1711,7 @@ fn cancelled_or_changed_conditions_release_the_transaction() -> Result<()> {
             Ok(())
         })?;
         c.handle(&Request::BenchmarkSensors {})?;
+        assert_eq!(c.handle(&Request::Explain {})?["benchmark_active"], false);
         fs::remove_file(f.paths().lock)?;
     }
     Ok(())
@@ -1751,6 +1759,11 @@ fn cpu_baseline_aborts_before_the_next_permit() -> Result<()> {
                 return handle.join().unwrap();
             }
             assert_eq!(permit[0], 1);
+            let during = c.handle(&Request::Explain {})?;
+            assert_eq!(during["decision"]["reason"], "exclusive");
+            assert_eq!(during["benchmark_active"], true);
+            let status = c.handle(&Request::Status)?;
+            assert_eq!(status["automation"]["decision"], during["decision"]);
             assert!(fs::File::open(f.paths().lock)?.try_lock().is_err());
             match reason {
                 "disconnect" => {
@@ -1770,6 +1783,9 @@ fn cpu_baseline_aborts_before_the_next_permit() -> Result<()> {
             assert!(reason == "timeout" || error.contains(reason), "{error}");
             handle.join().unwrap()
         })?;
+        let after = c.handle(&Request::Explain {})?;
+        assert_eq!(after["benchmark_active"], false);
+        assert_eq!(after["decision"]["reason"], "disabled");
         c.handle(&Request::BenchmarkSensors {})?;
         fs::File::open(f.paths().lock)?
             .try_lock()

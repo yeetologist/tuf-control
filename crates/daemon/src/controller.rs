@@ -214,6 +214,7 @@ pub(super) struct Controller {
     latest: RwLock<(BootInstant, Value)>,
     automation: Mutex<automation::State>,
     writer: Mutex<()>,
+    benchmark_active: std::sync::atomic::AtomicBool,
     graphics_lock: Mutex<tuf_core::graphics::Tracker>,
     powerd_lease: Mutex<Option<std::fs::File>>,
 }
@@ -229,6 +230,7 @@ impl Controller {
             latest,
             automation,
             writer: Mutex::new(()),
+            benchmark_active: std::sync::atomic::AtomicBool::new(false),
             graphics_lock: Mutex::default(),
             powerd_lease: Mutex::new(None),
         }

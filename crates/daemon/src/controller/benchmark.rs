@@ -3,6 +3,7 @@ use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use serde_json::{Value, json};
 use std::io::{Error, Read, Result, Write};
 use std::os::unix::net::UnixStream;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tuf_core::benchmark::{BASELINE_BATCHES, BASELINE_FIXTURE, MAX_BATCH_MS, MAX_RUN_MS};
 use tuf_core::{
@@ -55,6 +56,13 @@ impl Controller {
             "tctl_mc":tctl,"fan_rpm":rpm,"package_meter_available":package_meter,
             "sampled_at_ms":sampled_at_ms,"applied":false,"started":false,"run_available":false}),
         )
+    }
+}
+
+struct Active<'a>(&'a AtomicBool);
+impl Drop for Active<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
     }
 }
 
@@ -137,6 +145,8 @@ impl Controller {
             .try_lock()
             .map_err(|_| Error::other("controller busy"))?;
         let _lock = self.paths.lock()?;
+        self.benchmark_active.store(true, Ordering::Release);
+        let _active = Active(&self.benchmark_active);
         wait(socket, 0)?;
         self.window_guard()?;
         let baseline = self.paths.benchmark_conditions()?;

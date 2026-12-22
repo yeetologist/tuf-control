@@ -114,6 +114,9 @@ pub fn central_lines(result: &Simulation, report: &Value) -> Vec<String> {
         ),
         reason(&result.decision),
     ];
+    if report["benchmark_active"] == true {
+        rows.push("CPU benchmark session · checking conditions or running baseline".into());
+    }
     if let Some(blocker) = report["benchmark_blocker"].as_str() {
         rows.push(blocker.to_owned());
     }
