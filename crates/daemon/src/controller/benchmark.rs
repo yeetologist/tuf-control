@@ -132,6 +132,13 @@ fn wait(socket: &UnixStream, ms: u64) -> Result<()> {
 }
 
 impl Controller {
+    fn check_wake(&self, generation: u64) -> Result<()> {
+        if self.wake_generation.load(Ordering::Acquire) != generation {
+            return Err(Error::other("system wake during CPU observation"));
+        }
+        Ok(())
+    }
+
     fn window_guard(&self) -> Result<()> {
         self.check_trial()?;
         if self.paths.cpu_blocks_cooling()?
@@ -170,6 +177,7 @@ impl Controller {
             .try_lock()
             .map_err(|_| Error::other("controller busy"))?;
         let _lock = self.paths.lock()?;
+        let generation = self.wake_generation.load(Ordering::Acquire);
         self.benchmark_active.store(true, Ordering::Release);
         let _active = Active(&self.benchmark_active);
         wait(socket, 0)?;
@@ -178,6 +186,7 @@ impl Controller {
         let display = graphics::display_context(&self.paths.sys)?;
         let mut delay = 0;
         let check = || {
+            self.check_wake(generation)?;
             if self.paths.benchmark_conditions()? != baseline {
                 return Err(Error::other("CPU environment changed during observation"));
             }
@@ -203,10 +212,17 @@ impl Controller {
         self.paths.check_display(display.as_ref())?;
         check()?;
         wait(socket, 0)?;
+        self.check_wake(generation)?;
         if run {
             let history =
                 history::History::begin(&self.paths, &baseline, &observation, display.as_ref())?;
-            let result = self.collect_baseline(socket, &baseline, &observation, display.as_ref());
+            let result = self.collect_baseline(
+                socket,
+                &baseline,
+                &observation,
+                display.as_ref(),
+                generation,
+            );
             return history.finish(result);
         }
         let mut report = json!(observation);
@@ -245,6 +261,7 @@ impl Controller {
         baseline: &Conditions,
         window: &Window,
         display: Option<&tuf_core::benchmark::DisplayContext>,
+        generation: u64,
     ) -> Result<Value> {
         socket.set_read_timeout(Some(Duration::from_millis(MAX_BATCH_MS)))?;
         socket.set_write_timeout(Some(Duration::from_millis(MAX_BATCH_MS)))?;
@@ -267,6 +284,7 @@ impl Controller {
             let mut permit = [0; 9];
             permit[0] = index;
             permit[1..].copy_from_slice(&at.to_le_bytes());
+            self.check_wake(generation)?;
             socket.write_all(&permit)?;
             let mut ack = [0];
             socket.read_exact(&mut ack)?;
@@ -290,6 +308,7 @@ impl Controller {
         peak = peak.max(self.checked_temperature(baseline)?);
         check_time(start, previous, now_ms())?;
         require_quiet_peer(socket)?;
+        self.check_wake(generation)?;
         Ok(
             json!({"kind":"cpu_benchmark_baseline", "fixture":BASELINE_FIXTURE,
             "threads":1,"batches":BASELINE_BATCHES,"source":"ac","platform":baseline.cooling.profile,

@@ -1682,7 +1682,7 @@ fn cancelled_or_changed_conditions_release_the_transaction() -> Result<()> {
     let f = Fixture::new("window-cancel")?;
     let c = Controller::new(window_fixture(&f)?, "managed");
     let status = f.paths().sys.join("class/power_supply/BAT9/status");
-    for reason in ["cancelled", "environment changed"] {
+    for reason in ["cancelled", "environment changed", "wake"] {
         let (client, server) = UnixStream::pair()?;
         client.shutdown(Shutdown::Write)?;
         thread::scope(|scope| -> Result<()> {
@@ -1704,6 +1704,8 @@ fn cancelled_or_changed_conditions_release_the_transaction() -> Result<()> {
             assert!(fs::File::open(f.paths().lock)?.try_lock().is_err());
             if reason == "cancelled" {
                 drop(client);
+            } else if reason == "wake" {
+                c.wake()?;
             } else {
                 fs::write(&status, "Charging")?;
             }
@@ -1745,7 +1747,7 @@ fn cpu_baseline_aborts_before_the_next_permit() -> Result<()> {
     let f = Fixture::new("baseline-abort")?;
     let c = Controller::new(window_fixture(&f)?, "managed");
     let sensor = f.paths().sys.join("class/hwmon/hwmon2/temp1_input");
-    for reason in ["acknowledgement", "cutoff", "disconnect", "timeout"] {
+    for reason in ["acknowledgement", "cutoff", "disconnect", "timeout", "wake"] {
         fs::write(&sensor, "45000")?;
         let (mut client, server) = UnixStream::pair()?;
         client.write_all(br#"{"version":1,"request":{"op":"benchmark_baseline"}}"#)?;
@@ -1784,6 +1786,10 @@ fn cpu_baseline_aborts_before_the_next_permit() -> Result<()> {
                     client.write_all(&[1])?;
                 }
                 "timeout" => (),
+                "wake" => {
+                    c.wake()?;
+                    client.write_all(&[1])?;
+                }
                 _ => client.write_all(&[2])?,
             }
             let reply: Value = serde_json::from_reader(client)?;

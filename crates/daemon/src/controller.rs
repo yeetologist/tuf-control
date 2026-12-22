@@ -225,6 +225,7 @@ pub(super) struct Controller {
     automation: Mutex<automation::State>,
     writer: Mutex<()>,
     benchmark_active: std::sync::atomic::AtomicBool,
+    wake_generation: std::sync::atomic::AtomicU64,
     graphics_lock: Mutex<tuf_core::graphics::Tracker>,
     powerd_lease: Mutex<Option<std::fs::File>>,
 }
@@ -241,6 +242,7 @@ impl Controller {
             automation,
             writer: Mutex::new(()),
             benchmark_active: std::sync::atomic::AtomicBool::new(false),
+            wake_generation: std::sync::atomic::AtomicU64::new(0),
             graphics_lock: Mutex::default(),
             powerd_lease: Mutex::new(None),
         }

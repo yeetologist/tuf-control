@@ -48,6 +48,14 @@ A disconnect, missing or invalid acknowledgement, sensor failure, missed deadlin
 
 Socket fixtures exercise stale and wrong permits, failed computation, cancellation, invalid framing, timeout, disconnect and a 92 °C observation between batches. The CPU guest uses the installed CLI as `operator`, the synthetic Managed conditions above and an initially interrupted legacy benchmark. It checks explicit confirmation, root refusal, competing lock, cutoff, completion, blocked manual-session overlap and absence of SMU commands and CPU journal changes. No laptop stress test.
 
+### Wake during supervision
+
+A boot-clock deadline alone does not exclude sleep. Before this check, a synthetic [wake notification](automation.md#system-wake) with unchanged AC and cooling still produced a five-sample window at 45,000 m°C in 1,010 ms. In a separate socket test the controller continued the permit exchange after wake and acknowledgement of batch one. Both fell within the existing time bounds.
+
+`Controller::wake` advances an in-memory generation before waiting for automation state or a new hardware sample. `controller::benchmark::observe` captures it under the transaction locks. A change during the window, before a batch permit or at the final receipt check rejects the measurement. A rejected window creates no baseline entry. After baseline admission the existing history records `stopped` with `conditions_or_io` and no score. Neither path automatically retries or changes settings.
+
+`cancelled_or_changed_conditions_release_the_transaction` and `cpu_baseline_aborts_before_the_next_permit` exercise those failures and subsequent lock availability. `nix/test-cpu.nix` sends the packaged resume notification during a guest CLI observation on fixed AC. This checks **processed notifications**, not physical sleep detection. A notification can arrive late or be missed, and an already permitted batch may finish. The independent time and environmental checks still apply.
+
 ### Queued acknowledgements
 
 At `1754a81`, an unprivileged synthetic peer read permit one and sent all 32 acknowledgement bytes at once, without running a workload. Each byte matched the next expected index, so supervision ended with `rechecked` (46 ms in the regression). This was not a correctness receipt. Unlike `tuf-bench.py::measure`, the daemon does not run the computation itself. The client in `protocol::benchmark::baseline::execute` waits for each permit before doing work and sending a single acknowledgement.

@@ -203,6 +203,13 @@ in pkgs.testers.runNixOSTest {
     assert window['battery_status']=='Not charging' and window['platform']=='balanced' and not window['boost'],window
     assert window['package_meter_available'] and '123456789' not in json.dumps(window)
     assert not any(window[k] for k in ['applied','started','run_available'])
+    with subtest('Invalidate a starting window on a synthetic resume with unchanged AC'):
+        machine.succeed('(set +e; ' + op('bench window') + ' >/tmp/wake-out 2>/tmp/wake-err; echo $? >/tmp/wake-code) </dev/null >/dev/null 2>&1 &')
+        machine.succeed('timeout 3 sh -c "until tufctl explain --json | grep -q exclusive; do sleep 0.03; done"; tuf-controld resume-event')
+        machine.wait_until_succeeds('test -s /tmp/wake-code',timeout=5)
+        machine.succeed('test $(cat /tmp/wake-code) != 0 && grep -q "system wake" /tmp/wake-err && test ! -s /tmp/wake-out')
+        machine.wait_until_succeeds(op('bench sensors'),timeout=5)
+        assert decision()=='disabled'
     machine.fail(op('bench baseline'))
     machine.fail(op(baseline+' --apply'))
     machine.fail('tufctl '+baseline)

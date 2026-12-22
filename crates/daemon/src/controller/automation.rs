@@ -153,6 +153,8 @@ fn restrictions(data: &Value, benchmark_active: bool) -> Restrictions {
 
 impl Controller {
     pub(crate) fn wake(&self) -> Result<()> {
+        self.wake_generation
+            .fetch_add(1, std::sync::atomic::Ordering::Release);
         self.automation
             .lock()
             .map_err(|_| Error::other("preview unavailable"))?
