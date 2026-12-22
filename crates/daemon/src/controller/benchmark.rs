@@ -1,3 +1,4 @@
+mod ab;
 mod history;
 use super::{Controller, Paths, Record};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
@@ -329,7 +330,7 @@ impl Controller {
                 "changed_cpu_settings":changes.settings,"changed_epp_policies":changes.epp_policies,
                 "source":"ac","cooling":baseline.cooling,"graphics":display,"window":observation,
                 "scaling_bounds_khz":baseline.scaling_bounds_khz,"co_readback":null,
-                "started":false,"applied":false,"run_available":false,"restoration_verified":false}),
+                "started":false,"applied":false,"run_available":ab::candidate_write_gate().is_ok(),"restoration_verified":false}),
         )
     }
 
