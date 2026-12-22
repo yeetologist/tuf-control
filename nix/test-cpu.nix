@@ -54,6 +54,7 @@ in pkgs.testers.runNixOSTest {
         echo Mains >class/power_supply/ACAD/type
         mkdir -p class/power_supply/BAT9
         echo Battery >class/power_supply/BAT9/type
+        echo "Not charging" >class/power_supply/BAT9/status
         echo 1 >class/power_supply/BAT9/present
         echo 80 >class/power_supply/BAT9/charge_control_end_threshold
         echo balanced >firmware/acpi/platform_profile
@@ -136,6 +137,7 @@ in pkgs.testers.runNixOSTest {
     assert decision() == 'recovery'
     assert 'benchmark' in cpu('status')['error']
     assert 'benchmark' in machine.fail(op('bench sensors')+' 2>&1')
+    assert 'benchmark' in machine.fail(op('bench window')+' 2>&1')
     machine.fail(op('cpu workload balanced --apply'))
     machine.fail(op('cooling factory quiet --apply'))
     machine.fail("su -s /bin/sh operator -c 'tufctl run --preview-workload compile -- touch /tmp/ran'")
@@ -151,9 +153,18 @@ in pkgs.testers.runNixOSTest {
     assert sample['tctl_mc']==48250 and sample['fan_rpm']==[2700,2800],sample
     assert sample['package_meter_available'] and '123456789' not in json.dumps(sample)
     assert not sample['started'] and not sample['run_available'] and not sample['applied']
+    window = json.loads(machine.succeed(op('bench window')))
+    assert window['kind']=='cpu_benchmark_window' and window['samples']==5 and 1000<=window['elapsed_ms']<=2000,window
+    assert window['min_mc']==window['peak_mc']==48250 and window['min_rpm']==[2700,2800],window
+    assert window['battery_status']=='Not charging' and window['platform']=='balanced' and not window['boost'],window
+    assert window['package_meter_available'] and '123456789' not in json.dumps(window)
+    assert not any(window[k] for k in ['applied','started','run_available'])
+    machine.fail(op('bench window --apply'))
+    machine.fail('flock -n /run/tuf-control.lock '+op('bench window'))
     machine.fail(op('bench sensors --apply'))
     machine.fail('flock -n /run/tuf-control.lock '+op('bench sensors'))
     machine.succeed('cd /run/cpu/sys/class; echo core >powercap/intel-rapl:0/name; echo Tdie >hwmon/hwmon2/temp1_label')
+    machine.fail(op('bench window'))
     missing = sensors()
     assert missing['tctl_mc'] is None and not missing['package_meter_available'],missing
     machine.succeed(f'test ! -e {smu}/commands && test ! -e {journal} && flock -n /run/tuf-control.lock true')
@@ -173,6 +184,7 @@ in pkgs.testers.runNixOSTest {
     machine.succeed('systemd-run --unit=tuf-clean-shutdown --property=After=writer-gate.service --remain-after-exit --service-type=oneshot --no-block /run/current-system/sw/bin/true')
     waiting = 'systemctl list-jobs --no-legend | grep "tuf-clean-shutdown.service .*start .*waiting"'
     machine.wait_until_succeeds(waiting,timeout=5)
+    assert 'power service job pending' in machine.fail(op('bench window')+' 2>&1')
     assert 'power service job pending' in machine.fail(op('cpu workload balanced --apply')+' 2>&1')
     machine.succeed(waiting)
     machine.succeed('systemctl stop tuf-clean-shutdown writer-gate')
@@ -190,6 +202,7 @@ in pkgs.testers.runNixOSTest {
     assert result["stage"] == "applied" and result["co_readback"] is None, result
     machine.succeed(f"grep -qx '20 20 25 80' {smu}/limits && grep -qx balance_power {freq}/policy0/energy_performance_preference")
     machine.fail(op("cooling factory quiet --apply"))
+    assert 'active command, CPU or charging session' in machine.fail(op('bench window')+' 2>&1')
     assert decision() == "exclusive", decision()
     roles = json.loads(machine.succeed(op('capabilities')))["control_map"]
     assert roles["cpu_limits"]["state"]=="session" and roles["cooling"]["state"]=="blocked"

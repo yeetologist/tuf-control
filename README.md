@@ -132,6 +132,8 @@ Unlike a single simulation, [replay](docs/evidence/automation.md#offline-event-r
 
 With `managedCpu` enabled, use `tufctl bench sensors --json` or **CPU → Check benchmark sensors** for a [single observation](docs/evidence/benchmarks.md#cpu-sensor-snapshot). Reports supply, profile, boost, Tctl, fan speeds and whether the controller can read the CPU package energy meter. No CPU benchmark, SMU command or settings change. A readable meter does not establish accuracy or readiness to run.
 
+For a [short observation window](docs/evidence/benchmarks.md#cpu-starting-conditions), use `tufctl bench window --json` or **CPU → Check CPU conditions · 1 s**. This requires conventional AC and both fans turning. It checks five samples, including temperature range and minimum fan speeds, while excluding other controller transactions. A changed environment or an incomplete window gives no result. No settings change, load, automatic retry or permission to run a benchmark.
+
 ### Compare saved CPU benchmark results (offline)
 
 ```sh

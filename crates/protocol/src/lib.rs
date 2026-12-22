@@ -55,6 +55,7 @@ pub enum Request {
         sequence: u64,
     },
     BenchmarkSensors {},
+    BenchmarkWindow {},
     CpuStatus,
     CpuProbe,
     CpuApply {
@@ -199,6 +200,7 @@ fn submit(request: Request, timeout: Duration) -> Result<UnixStream> {
     let central_only = matches!(
         request,
         Request::BenchmarkSensors {}
+            | Request::BenchmarkWindow {}
             | Request::Explain {}
             | Request::CommandPreview { .. }
             | Request::ApplicationRules {}
@@ -272,6 +274,7 @@ fn reject_unknown() -> Result<()> {
     for s in [
         r#"{"version":2,"request":{"op":"safe"}}"#,
         r#"{"version":1,"request":{"op":"exec"}}"#,
+        r#"{"version":1,"request":{"op":"benchmark_window","duration":50}}"#,
         r#"{"version":1,"request":{"op":"benchmark_sensors","apply":true}}"#,
         r#"{"version":1,"request":{"op":"command_preview","workload":"gaming","argv":["exec"]}}"#,
         r#"{"version":1,"request":{"op":"explain","source":"ac"}}"#,

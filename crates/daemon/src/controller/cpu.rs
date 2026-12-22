@@ -227,7 +227,7 @@ impl Paths {
             sys: &self.sys,
         })
     }
-    fn cpu_environment(&self) -> Result<(State, PowerSource)> {
+    pub(super) fn cpu_environment(&self) -> Result<(State, PowerSource)> {
         self.ryzen()?.preflight()?;
         for file in ["interrupted", "undervolted"] {
             if self.legacy.join(file).try_exists()? {

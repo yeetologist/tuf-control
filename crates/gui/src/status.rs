@@ -153,7 +153,10 @@ impl Controller {
             && (info["journal"].is_null() || info["journal"]["stage"] == "restored")
     }
     pub(super) fn permits(&self, request: &Request) -> bool {
-        if matches!(request, Request::BenchmarkSensors {}) {
+        if matches!(
+            request,
+            Request::BenchmarkSensors {} | Request::BenchmarkWindow {}
+        ) {
             return matches!(self, Self::Central(s) if s.fresh() && s.data["mode"] == "managed" && s.data["supported"] == true && s.data["cpu"]["backend_enabled"] == true);
         }
         if matches!(request, Request::AutomationPreview { .. }) {
@@ -280,7 +283,10 @@ fn request(req: Request) -> Result<(String, Option<Value>), String> {
             | Request::CancelFull
     );
     let v = call(req).map_err(|e| e.to_string())?;
-    let mut message = if v["kind"] == "cpu_benchmark_sensors" {
+    let mut message = if matches!(
+        v["kind"].as_str(),
+        Some("cpu_benchmark_sensors" | "cpu_benchmark_window")
+    ) {
         tuf_protocol::benchmark::sensor_summary(&v)
     } else if accessory {
         super::accessories::receipt(&v)

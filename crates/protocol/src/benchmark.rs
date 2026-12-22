@@ -113,6 +113,19 @@ pub fn sensor_summary(data: &Value) -> String {
         Some(false) => "off",
         None => "unknown",
     };
+    if data["kind"] == "cpu_benchmark_window" {
+        return format!(
+            "{} samples / {} ms · AC · {} · {} · boost {boost} · Tctl {}–{} m°C · minimum fans {} / {} RPM · CPU package meter {meter} · No benchmark started",
+            number(&data["samples"]),
+            number(&data["elapsed_ms"]),
+            data["platform"].as_str().unwrap_or("unknown"),
+            data["battery_status"].as_str().unwrap_or("unknown"),
+            number(&data["min_mc"]),
+            number(&data["peak_mc"]),
+            number(&data["min_rpm"][0]),
+            number(&data["min_rpm"][1]),
+        );
+    }
     format!(
         "Sensor snapshot · {} · {} · boost {boost} · Tctl {} m°C · fans {} / {} RPM · CPU package meter {meter} · No benchmark started",
         data["source"].as_str().unwrap_or("unknown"),

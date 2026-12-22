@@ -28,6 +28,10 @@ impl State {
         state.session.observe(source(data), tuf_protocol::now_ms());
         state
     }
+    pub(super) fn command_active(&mut self) -> Result<bool> {
+        self.reap()?;
+        Ok(self.command.is_some())
+    }
     fn reap(&mut self) -> Result<()> {
         if let Some(scope) = &self.command {
             let mut watch = [PollFd::new(&scope.socket, PollFlags::empty())];

@@ -22,6 +22,18 @@ The legacy `tuf-bench.py::{environment,measure}` observes AC, platform, boost, t
 
 Read-only host metadata showed a `package-0` zone, `max_energy_range_uj=65532610987` and root-only `energy_uj`. The deployed `jjhifm2cpg71r9bpy4awn558icj0dwfm` package predates this request. No physical counter read or end-to-end Managed acceptance is claimed.
 
+## CPU starting conditions
+
+A snapshot cannot establish how temperatures or power conditions changed between readings. `tufctl bench window` and **CPU → Check CPU conditions · 1 s** use the same argument-free `BenchmarkWindow` request. The observation holds both the controller writer and the legacy process lock. Closing the client socket cancels the wait; a normal request half-close does not. The server releases both locks on success, failure or disconnect. No workload, SMU command, settings write or new recovery record. There is nothing to replay after a controller exit; existing markers are not cleared.
+
+`controller::benchmark` checks for a conflicting command preview, CPU or charge session, interruption and competing native writers before and after sampling. `Paths::cpu_environment` checks Managed FA507UI prerequisites, including the configured backend files without invoking RyzenAdj, conventional AC, fan rotation, platform and paired curves. Each sample requires the same cooling state, compatible policy details for all 16 CPUs (including boost and EPP), battery identity and a consistent Charging, Not charging or Full status. The controller checks the context again at the end. These are sampled checks, not exclusion of arbitrary writers or proof against transient changes between reads. A power event may wait for the short observation; one-time charging blocks admission.
+
+`core::benchmark::window::Window` requires five positive Tctl readings below 92 °C and both fans turning every time. Observation timestamps must advance by 250–500 ms on the suspend-inclusive boot clock. A gap outside the range, a span over 3 °C or any failed read of a required sensor invalidates the entire window. The 92 °C threshold matches `tuf-bench.py::measure`; unlike that tool's one-sided post-cooldown check, this uses the comparison engine's symmetric 3 °C span within the window too. Package meter readability must hold for all five samples to be reported true. No raw energy, power or efficiency is returned. This does not prove that the sensors updated between observations.
+
+Synthetic tests cover the temperature boundaries, missing fan, interior extrema, meter loss, interrupted reads and clock gaps. Socket tests use a half-closed client, a competing command, changed charging state and disconnect with independent lock checks. `nix/test-cpu.nix` exercises the installed client at 48,250 m°C and 2700/2800 RPM, missing Tctl, active CPU session, a waiting shutdown writer and an interrupted legacy benchmark. The fixture checks that the fake SMU command log and CPU recovery journal are absent before later manual transactions.
+
+This is not a score or a reusable authorization. There is no check of actual SMU limits, GPU mode, display, background load or the other conditions of a full comparison. Supervised workload execution must recheck its own conditions, cancellation, correctness and restoration independently.
+
 ## Ordered session reports
 
 The [version 2 example](../examples/benchmark-session.json) reports the **same** six measurements as the grouped example, plus one 15 s warm-up per configuration. Use the same `bench compare` and `--bench-compare` commands for either file. Version 1 cannot establish order or restoration; both clients label that limitation. The output version identifies the input format, not a new run or a replayable session.

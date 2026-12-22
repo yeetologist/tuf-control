@@ -1618,3 +1618,93 @@ fn benchmark_sensors_never_probe_or_export_the_counter() -> Result<()> {
     assert!(!f.0.join("cooling.json").exists());
     Ok(())
 }
+
+fn window_fixture(f: &Fixture) -> Result<Paths> {
+    let paths = cpu_fixture(f)?;
+    fs::write(paths.sys.join("class/power_supply/BAT9/status"), "Full")?;
+    let hw = paths.sys.join("class/hwmon/hwmon2");
+    fs::create_dir(&hw)?;
+    fs::write(hw.join("name"), "k10temp")?;
+    fs::write(hw.join("temp1_label"), "Tctl")?;
+    fs::write(hw.join("temp1_input"), "45000")?;
+    Ok(paths)
+}
+
+#[test]
+fn timed_conditions_are_read_only_and_never_authorize_a_run() -> Result<()> {
+    let f = Fixture::new("window")?;
+    let c = Controller::new(window_fixture(&f)?, "managed");
+    let window = || round_trip(&c, Request::BenchmarkWindow {});
+    let data = window()?;
+    let report = &data["result"];
+    assert_eq!(report["samples"], 5, "{data}");
+    assert_eq!(report["min_mc"], 45000);
+    assert_eq!(report["peak_mc"], 45000);
+    assert_eq!(report["min_rpm"], json!([2700, 2900]));
+    assert_eq!(report["battery_status"], "Full");
+    assert_eq!(report["package_meter_available"], false);
+    assert_eq!(report["run_available"], false);
+    let summary = tuf_protocol::benchmark::sensor_summary(report);
+    assert!(summary.contains("5 samples") && summary.contains("No benchmark started"));
+    let (client, server) = UnixStream::pair()?;
+    if !rustix::process::geteuid().is_root() {
+        c.command_preview("compile", &server)?;
+        assert!(
+            window()?["error"]
+                .as_str()
+                .unwrap()
+                .contains("active command")
+        );
+    }
+    drop(client);
+    fs::write(
+        f.paths().sys.join("class/hwmon/hwmon2/temp1_input"),
+        "92000",
+    )?;
+    assert!(window()?["error"].as_str().unwrap().contains("cutoff"));
+    fs::write(f.paths().sys.join("class/power_supply/ACAD/online"), "0")?;
+    assert!(
+        window()?["error"]
+            .as_str()
+            .unwrap()
+            .contains("conventional AC")
+    );
+    assert!(!f.0.join("cpu.json").exists());
+    assert!(!f.0.join("cooling.json").exists());
+    assert!(!f.paths().journal.exists());
+    Ok(())
+}
+
+#[test]
+fn cancelled_or_changed_conditions_release_the_transaction() -> Result<()> {
+    use std::time::{Duration, Instant};
+    let f = Fixture::new("window-cancel")?;
+    let c = Controller::new(window_fixture(&f)?, "managed");
+    let status = f.paths().sys.join("class/power_supply/BAT9/status");
+    for reason in ["cancelled", "environment changed"] {
+        let (client, server) = UnixStream::pair()?;
+        client.shutdown(Shutdown::Write)?;
+        thread::scope(|scope| -> Result<()> {
+            let handle = scope.spawn(|| c.benchmark_window(&server));
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while !f.paths().lock.exists() {
+                assert!(Instant::now() < deadline && !handle.is_finished());
+                thread::sleep(Duration::from_millis(5));
+            }
+            thread::sleep(Duration::from_millis(100));
+            assert!(c.handle(&Request::BenchmarkSensors {}).is_err());
+            assert!(fs::File::open(f.paths().lock)?.try_lock().is_err());
+            if reason == "cancelled" {
+                drop(client);
+            } else {
+                fs::write(&status, "Charging")?;
+            }
+            let err = handle.join().unwrap().unwrap_err();
+            assert!(err.to_string().contains(reason), "{err}");
+            Ok(())
+        })?;
+        c.handle(&Request::BenchmarkSensors {})?;
+        fs::remove_file(f.paths().lock)?;
+    }
+    Ok(())
+}

@@ -77,7 +77,7 @@ impl TryFrom<Session> for Experiment {
             run.validate(series.configuration.conditions.meter.is_some())?;
             low = low.min(run.start_mc);
             high = high.max(run.start_mc);
-            if high - low > 3000 {
+            if high - low > super::START_SPAN_MC {
                 return Err("session starting temperatures differ by more than 3 °C");
             }
             if !entry.warmup {

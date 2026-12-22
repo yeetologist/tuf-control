@@ -1,4 +1,6 @@
 mod session;
+pub mod window;
+
 use crate::{
     graphics::Mode,
     policy::{CpuSettings, Epp, PlatformProfile, PowerSource},
@@ -6,6 +8,9 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 pub use session::Session;
+
+const CUTOFF_MC: u32 = 92_000;
+const START_SPAN_MC: u32 = 3000;
 
 #[derive(Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -164,7 +169,7 @@ impl Run {
         if self.elapsed_ms == 0
             || self.start_mc == 0
             || self.peak_mc < self.start_mc
-            || self.peak_mc >= 92_000
+            || self.peak_mc >= CUTOFF_MC
             || self.package_mj == Some(0)
             || (self.package_mj.is_some() && !meter)
         {
@@ -227,7 +232,7 @@ impl Experiment {
         }
         let starts = Range::measured(a.runs.iter().chain(&b.runs).map(|r| r.start_mc).collect())
             .ok_or("missing temperatures")?;
-        if starts.max - starts.min > 3000 {
+        if starts.max - starts.min > START_SPAN_MC {
             return Err("starting temperatures differ by more than 3 °C");
         }
         Ok(Comparison {

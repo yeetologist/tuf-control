@@ -52,7 +52,7 @@ explain [--apps] | automation preview pause|resume|release|pin ID|select ID [MIN
 automation simulate|replay FILE [--policy STORE] (offline preview only)
 Legacy only: automation enable|disable|map BATTERY USB_C AC
 undervolt lock|allow-experimental|restore-experimental|reset
-bench sensors (Managed CPU observation only) | bench compare FILE (offline fixed-work comparison only)
+bench sensors | bench window (Managed CPU observations only) | bench compare FILE (offline fixed-work comparison only)
 recover safe|restore | benchmark [tuf-bench args]";
 fn main() -> ExitCode {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
@@ -144,8 +144,12 @@ fn run(a: &[&str], interactive: bool) -> Result<()> {
     if a.is_empty() || a == ["--help"] {
         return output(HELP);
     }
-    if a == ["bench", "sensors"] {
-        let data = call(Request::BenchmarkSensors {})?;
+    if let ["bench", kind @ ("sensors" | "window")] = a {
+        let data = call(if *kind == "window" {
+            Request::BenchmarkWindow {}
+        } else {
+            Request::BenchmarkSensors {}
+        })?;
         return if interactive {
             output(&tuf_protocol::benchmark::sensor_summary(&data))
         } else {
@@ -154,7 +158,9 @@ fn run(a: &[&str], interactive: bool) -> Result<()> {
     }
     if let ["bench", rest @ ..] = a {
         let ["compare", path] = rest else {
-            return Err(Error::other("bench sensors | bench compare FILE"));
+            return Err(Error::other(
+                "bench sensors | bench window | bench compare FILE",
+            ));
         };
         let report = tuf_protocol::benchmark::load(path.as_ref()).map_err(Error::other)?;
         return if interactive {
