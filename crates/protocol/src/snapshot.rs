@@ -9,11 +9,16 @@ use std::{
 };
 
 pub(crate) fn load(path: &Path) -> Option<Value> {
+    let UniqueValue(value) = serde_json::from_slice(&bytes(path)?).ok()?;
+    Some(value)
+}
+
+pub(crate) fn bytes(path: &Path) -> Option<Vec<u8>> {
     let prior = path.symlink_metadata().ok()?;
     if !prior.is_file() || prior.len() == 0 || prior.len() > super::MAX {
         return None;
     }
-    read_json(path, &prior)
+    read_bytes(path, &prior)
 }
 
 fn same_file(a: &Metadata, b: &Metadata) -> bool {
@@ -26,7 +31,7 @@ fn same_file(a: &Metadata, b: &Metadata) -> bool {
         && a.mtime_nsec() == b.mtime_nsec()
 }
 
-fn read_json(path: &Path, prior: &Metadata) -> Option<Value> {
+fn read_bytes(path: &Path, prior: &Metadata) -> Option<Vec<u8>> {
     let flags =
         OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC | OFlags::NOCTTY;
     let file = File::from(open(path, flags, Mode::empty()).ok()?);
@@ -39,8 +44,7 @@ fn read_json(path: &Path, prior: &Metadata) -> Option<Value> {
     if data.len() as u64 != prior.len() || !same_file(prior, &file.metadata().ok()?) {
         return None;
     }
-    let UniqueValue(value) = serde_json::from_slice(&data).ok()?;
-    Some(value)
+    Some(data)
 }
 
 #[test]
@@ -57,13 +61,13 @@ fn draft_open_rejects_replacement_after_metadata_check() -> std::io::Result<()> 
     }]}).to_string();
     fs::write(&path, &sample)?;
     let prior = path.symlink_metadata()?;
-    assert!(read_json(&path, &prior).is_some());
+    assert!(read_bytes(&path, &prior).is_some());
     fs::rename(&path, &saved)?;
     fs::write(&path, sample.replace("1980", "1985"))?;
     assert!(crate::curve::load(&path).is_some());
-    assert!(read_json(&path, &prior).is_none());
+    assert!(read_bytes(&path, &prior).is_none());
     fs::remove_file(&path)?;
     symlink(&saved, &path)?;
-    assert!(read_json(&path, &saved.metadata()?).is_none());
+    assert!(read_bytes(&path, &saved.metadata()?).is_none());
     fs::remove_dir_all(dir)
 }

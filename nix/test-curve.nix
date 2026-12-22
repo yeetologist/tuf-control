@@ -63,6 +63,26 @@ in pkgs.writeShellScript "test-offline-curve" ''
   window=$(timeout 12 xdotool search --sync --onlyvisible --name 'Offline graphics comparison')
   ${python}/bin/python3 ${close} "$window"
   wait "$comparison"
+  jq '.active_nvidia="0000:01:00.0"' /tmp/sample.json >/tmp/import.json
+  cat >/tmp/config.yaml <<'YAML'
+  gpus:
+    10DE:2860-1043:35A8-0000:01:00.0:
+      mem_clock_offsets: {0: 777}
+      nvidia_gpu_vf_curve:
+        7: {voltage: 865, clockspeed_offset: 50}
+  YAML
+  tufctl gpu import-lact /tmp/import.json /tmp/config.yaml >/tmp/imported.json
+  jq -e '.changes==[{"index":7,"delta_mhz":-10}] and .writable==false and .points[0].reported.offset_mhz==60' /tmp/imported.json
+  tuf-control --vf-import-lact /tmp/import.json /tmp/config.yaml &
+  imported=$!
+  window=$(timeout 12 xdotool search --sync --onlyvisible --name 'Offline V/F draft')
+  xdotool windowfocus "$window"
+  sleep .6
+  xdotool key ctrl+c
+  sleep .5
+  timeout 3 xclip -o -sel clipboard | jq -e --slurpfile expected /tmp/imported.json '. == $expected[0]'
+  ${python}/bin/python3 ${close} "$window"
+  wait "$imported"
   tuf-control --vf-draft /tmp/draft.json &
   editor=$!
   window=$(timeout 12 xdotool search --sync --onlyvisible --name 'Offline V/F draft')

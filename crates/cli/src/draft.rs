@@ -17,6 +17,17 @@ fn parse(args: &[&str]) -> Option<(u8, u8, Edit)> {
     Some((first.parse().ok()?, last.parse().ok()?, edit))
 }
 
+pub(super) fn import_lact(args: &[&str]) -> Result<Value> {
+    let [capture, config] = args else {
+        return Err(Error::other(
+            "expected gpu import-lact CAPTURE.json CONFIG.yaml",
+        ));
+    };
+    let draft = curve::lact::load(capture.as_ref(), config.as_ref())
+        .ok_or_else(|| Error::other(curve::lact::INVALID))?;
+    Ok(curve::export(&draft))
+}
+
 pub(super) fn run(args: &[&str]) -> Result<Value> {
     let usage = || {
         Error::other(

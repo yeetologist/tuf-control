@@ -34,6 +34,14 @@ fn preview(point: &Point, delta: i32) -> Option<Preview> {
     })
 }
 
+fn configured_delta(point: &Point, setting: &super::Setting) -> Option<i32> {
+    if point.index == u8::MAX || setting.voltage_mv != Some(point.voltage_mv) {
+        return None;
+    }
+    setting.offset_mhz.checked_mul(1000)?;
+    setting.offset_mhz.checked_sub(point.offset_mhz)
+}
+
 pub struct Draft {
     rows: Vec<Row>,
     evidence: Option<Evidence>,
@@ -136,6 +144,23 @@ impl Draft {
             .count()
     }
 
+    pub fn import_offsets(
+        &mut self,
+        settings: &std::collections::BTreeMap<u8, super::Setting>,
+    ) -> Option<bool> {
+        if settings.is_empty() {
+            return None;
+        }
+        let mut next = self.deltas.clone();
+        for (&index, setting) in settings {
+            let pos = self.position(index)?;
+            let point = self.rows[pos].reported.as_ref()?;
+            next[pos] = configured_delta(point, setting)?;
+            preview(point, next[pos])?;
+        }
+        Some(self.commit(next))
+    }
+
     pub fn edit(&mut self, first: u8, last: u8, action: Edit) -> Option<bool> {
         let start = self.position(first)?;
         let end = self.position(last)?;
@@ -158,12 +183,8 @@ impl Draft {
                     let Some(setting) = &r.configured else {
                         continue;
                     };
-                    if r.index == u8::MAX || setting.voltage_mv != Some(p.voltage_mv) {
-                        return None;
-                    }
-                    setting.offset_mhz.checked_mul(1000)?;
                     imported = true;
-                    setting.offset_mhz.checked_sub(p.offset_mhz)?
+                    configured_delta(p, setting)?
                 }
                 Edit::Flatten(anchor) if (first..=last).contains(&anchor) => {
                     i32::from(self.at(anchor)?.frequency_mhz) - i32::from(p.frequency_mhz)
@@ -175,8 +196,12 @@ impl Draft {
         if action == Edit::Configured && !imported {
             return None;
         }
+        Some(self.commit(next))
+    }
+
+    fn commit(&mut self, next: Vec<i32>) -> bool {
         if next == self.deltas {
-            return Some(false);
+            return false;
         }
         if self.undo.len() == HISTORY {
             self.undo.pop_front();
@@ -184,7 +209,7 @@ impl Draft {
         self.undo
             .push_back(std::mem::replace(&mut self.deltas, next));
         self.redo.clear();
-        Some(true)
+        true
     }
 
     pub fn undo(&mut self) -> bool {

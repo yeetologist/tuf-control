@@ -2,6 +2,10 @@
 
 Start with `git status`, [AGENTS.md](AGENTS.md), [control map](CONTROL_MAP.md) and [roadmap](docs/architecture/roadmap.md). See the [decision register](docs/architecture/decisions.md) for accepted Q1–282 and [glossary](GLOSSARY.md) for terminology. The register preserves design context; proposed interfaces and example measurements are not implementation claims.
 
+## LACT YAML import — offline only
+
+[Saved YAML plus capture](docs/evidence/graphics.md#offline-lact-yaml-import) now opens in GPUI with `--vf-import-lact` or exports with `tufctl gpu import-lact`. The configured-offset selection below remains available. Synthetic profile, invalid input and CLI/GPUI parity checks passed. Strict Clippy, format, source, 320 workspace / 45 guest-PCI tests, release, flake, all three packages, graphics and private LACT guests passed (`target/unified/yaml*`). Other guests skipped for this change. No personal settings used as fixtures or live changes. Generation 69 unchanged. Do not apply V/F or memory settings: independent per-point recovery evidence is missing. Next physical gate is an approved combined deployment and idle Boost trial before any load.
+
 ## Captured LACT V/F offsets — offline only
 
 [Use LACT offsets](docs/evidence/graphics.md#importing-configured-vf-offsets) imports configured offsets from an existing TUF curve JSON into the offline selection. CLI `gpu draft FILE FIRST LAST configured`, GPUI L. Not a raw YAML importer, +500 MHz memory change, GPU write or live readback. Source, format, strict workspace and guest Clippy, 318 workspace and 45 guest-PCI tests, release, flake, packages and graphics and LACT audit VMs passed. Other guests not rerun for this edit. Logs `target/unified/import*`. Generation 69 unchanged. Actual per-point independent readback and restoration are still missing; keep LACT isolated. Next live gate remains a separately approved deployment and idle Boost trial before any GPU load.

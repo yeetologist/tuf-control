@@ -503,6 +503,20 @@ fn main() {
             );
             return;
         }
+        Some(flag) if flag == "--vf-import-lact" => {
+            let draft = args
+                .next()
+                .zip(args.next())
+                .filter(|_| args.next().is_none())
+                .and_then(|(capture, config)| {
+                    tuf_protocol::curve::lact::load(capture.as_ref(), config.as_ref())
+                });
+            if draft.is_none() {
+                eprintln!("{}", tuf_protocol::curve::lact::INVALID);
+                std::process::exit(2);
+            }
+            draft
+        }
         Some(flag) if flag == "--vf-draft" => {
             let Some(draft) = args
                 .next()
@@ -516,7 +530,7 @@ fn main() {
         }
         Some(_) => {
             eprintln!(
-                "Usage: tuf-control [--bench-compare FILE [--policies BASELINE CANDIDATE] | --automation-simulate FILE [--policy STORE] | --automation-replay FILE [--policy STORE] | --vf-draft FILE | --gpu-compare BEFORE AFTER]"
+                "Usage: tuf-control [--bench-compare FILE [--policies BASELINE CANDIDATE] | --automation-simulate FILE [--policy STORE] | --automation-replay FILE [--policy STORE] | --vf-draft FILE | --vf-import-lact CAPTURE.json CONFIG.yaml | --gpu-compare BEFORE AFTER]"
             );
             std::process::exit(2);
         }

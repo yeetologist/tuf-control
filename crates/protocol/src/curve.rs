@@ -1,3 +1,4 @@
+pub mod lact;
 pub mod review;
 mod unique;
 use serde_json::{Value, json};
