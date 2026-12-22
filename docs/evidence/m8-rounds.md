@@ -733,3 +733,14 @@ the existing generation-66 return is selected for one boot. Cleanup must
 verify the private backup, loader hashes, all four roots, the two reviewed
 MUX records and the failed-live archive before removing only owned temporary
 entries, trial initrd and roots. Reconnect monitor evidence is complete.
+
+## Round 8 — final six-mask desktop armed
+
+Dedicated route and the original external DP-1 route are both connected and
+enabled after monitor reconnection. PCI, audio, framebuffer and firmware
+remain stable. The operator-approved final desktop selection passed the
+private backup, loader hash, four image/root, recovery archive and original
+six-mask entry checks. EFI readback: `tuf-m8-safe-66.conf` default,
+`tuf-return-66.conf` one-shot, Dedicated entry selected. No new hardware
+write, MUX request or service transition. The one-shot is the only pending
+boot action; cleanup waits until the desktop is independently compared.

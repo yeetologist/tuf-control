@@ -200,3 +200,8 @@ archive. One final boot remains after route verification.
 NVIDIA eDP-1 and DP-1 active, only expected DP hotplug delta. Prepare the
 final existing six-mask desktop boot. Keep SAFE until final selection,
 retain the failed live archive and both MUX review records through cleanup.
+
+**Current: [final six-mask desktop armed](docs/evidence/m8-rounds.md#round-8--final-six-mask-desktop-armed).**
+Original monitor route restored. One-shot `TUF RETURN 66 - six masks`, SAFE
+default. Reboot once, then resume at Round 9 for desktop comparison,
+brightness verification, cleanup and final local commit/push attempt.
