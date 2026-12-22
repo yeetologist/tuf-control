@@ -383,3 +383,37 @@ and separate authorization for the PCI-only leg. Revalidate via preview
 before issuing any one-use permit. Check both devices, power policies,
 endpoints, peers and panel after return. Stop on uncertainty; no automatic
 retry, firmware leg or global rescan.
+
+### Round 4A — physical PCI-only return verified
+
+Operator confirmed panel usability and authorized one PCI-only cycle. On the
+same isolated AMD boot, `preview-pair` matched independently sampled boot,
+bridge, bus, display, HDA and three request endpoint identities. With AC and
+SAFE confirmed, the packaged `trial-pair` consumed one private permit. Exit
+2: scoped scan, pair observed, peers unchanged, firmware cycle false, review
+required. No global rescan, MUX write, firmware disable, module unload, GPU
+reset, reboot or retry. The system remains Hybrid, not Eco.
+
+Independent kernel events (seconds since boot) showed NVIDIA HDA unbind and
+removal at 284.100, unbound display removal at 284.332, display then HDA
+addition at 286.724, and HDA bind. No other PCI events in the trace. Both
+PCI objects and the NVIDIA sound card had new inodes. Device IDs, assigned
+BAR/ROM ranges and IOMMU group matched boot observations. All other 43 PCI
+nodes, drivers and power policies, including the bridge and both AMD HDA
+peers and their sound nodes, matched. AMD eDP-1, fb0 and connector states
+matched before and after. Both firmware views remained MUX 1 / disable 0.
+
+The same `GPU sound probed, but not operational` warning as in the earlier
+HDA trial occurred once during teardown, before rediscovery. The kernel
+then recorded the audio D0 dependency and four new HDMI/DP inputs. Three
+privileged inspections matched baseline: unbound active display, suspended
+snd_hda_intel audio, playback 3/7/8/9, runtime link enabled, no observed
+clients. No playback, NVIDIA display binding or physical power-off claim.
+
+Checked the consumed claim against the preview and intent and the returned
+receipt against the new live identities. Keep `/var/lib/tuf-recover-pair`
+and `/run/tuf-recover-pair` intact. No review marker or further permit
+issued. Private evidence in `live/round4.*/4a-*`. SAFE default, no one-shot.
+Next: confirm the panel is still usable and obtain **separate** approval
+for the single same-boot firmware cycle. Revalidate peers and receipt before
+recording review. On any uncertainty stop without retrying or forcing the MUX.

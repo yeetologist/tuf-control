@@ -125,3 +125,9 @@ operation authorized yet. Verify the actual environment before proceeding.
 Hybrid 1/0, AMD eDP-1, NVIDIA display unbound, audio suspended. SAFE default,
 no one-shot. Await operator panel confirmation and PCI-only approval. No
 trial started. Keep AC connected and monitor disconnected.
+
+**Current: [Round 4A PCI-only return verified](docs/evidence/m8-rounds.md#round-4a--physical-pci-only-return-verified).**
+Both NVIDIA functions returned; retained HDA teardown warning. Stay on this
+AMD boot, AC connected, monitor disconnected. Preserve intent, observation
+and claim. No firmware authorization or permit yet. Confirm panel usability
+and obtain separate consent for Round 4B before any further trial.
