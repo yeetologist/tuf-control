@@ -107,6 +107,21 @@ impl Paths {
     }
 }
 
+const INVALID_ACK: &str = "invalid CPU baseline acknowledgement";
+
+fn require_quiet_peer(socket: &UnixStream) -> Result<()> {
+    use rustix::net::{RecvFlags, recv};
+    match recv(socket, &mut [0], RecvFlags::DONTWAIT | RecvFlags::PEEK) {
+        Err(rustix::io::Errno::AGAIN) => Ok(()),
+        Err(error) => Err(error.into()),
+        Ok((0, _)) => Err(Error::new(
+            std::io::ErrorKind::UnexpectedEof,
+            "CPU baseline client disconnected",
+        )),
+        Ok(_) => Err(Error::new(std::io::ErrorKind::InvalidData, INVALID_ACK)),
+    }
+}
+
 fn wait(socket: &UnixStream, ms: u64) -> Result<()> {
     let timeout = Timespec::try_from(std::time::Duration::from_millis(ms)).map_err(Error::other)?;
     let mut watch = [PollFd::new(socket, PollFlags::empty())];
@@ -246,6 +261,7 @@ impl Controller {
         let start = now_ms();
         let mut previous = start;
         for index in 1..=BASELINE_BATCHES {
+            require_quiet_peer(socket)?;
             let at = now_ms();
             check_time(start, previous, at)?;
             let mut permit = [0; 9];
@@ -255,10 +271,7 @@ impl Controller {
             let mut ack = [0];
             socket.read_exact(&mut ack)?;
             if ack != [index] {
-                return Err(Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    "invalid CPU baseline acknowledgement",
-                ));
+                return Err(Error::new(std::io::ErrorKind::InvalidData, INVALID_ACK));
             }
             check_time(start, at, now_ms())?;
             peak = peak.max(self.checked_temperature(baseline)?);
@@ -276,7 +289,7 @@ impl Controller {
         self.paths.check_display(display)?;
         peak = peak.max(self.checked_temperature(baseline)?);
         check_time(start, previous, now_ms())?;
-        wait(socket, 0)?;
+        require_quiet_peer(socket)?;
         Ok(
             json!({"kind":"cpu_benchmark_baseline", "fixture":BASELINE_FIXTURE,
             "threads":1,"batches":BASELINE_BATCHES,"source":"ac","platform":baseline.cooling.profile,

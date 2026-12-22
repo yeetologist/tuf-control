@@ -59,9 +59,7 @@ impl Supervision {
                 Stop::ClientDisconnected
             }
             ErrorKind::TimedOut | ErrorKind::WouldBlock => Stop::Deadline,
-            ErrorKind::InvalidData
-                if error.to_string() == "invalid CPU baseline acknowledgement" =>
-            {
+            ErrorKind::InvalidData if error.to_string() == super::INVALID_ACK => {
                 Stop::InvalidAcknowledgement
             }
             _ => Stop::ConditionsOrIo,

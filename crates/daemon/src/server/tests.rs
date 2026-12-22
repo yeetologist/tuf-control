@@ -2008,3 +2008,48 @@ fn history_is_read_only_bounded_and_rejects_corrupt_storage() -> Result<()> {
     assert!(!f.paths().lock.exists());
     Ok(())
 }
+
+#[test]
+fn baseline_rejects_acknowledgements_sent_before_their_permits() -> Result<()> {
+    use std::io::Read;
+    use tuf_core::benchmark::BASELINE_BATCHES;
+    if rustix::process::geteuid().is_root() {
+        return Ok(());
+    }
+    let f = Fixture::new("baseline-early-ack")?;
+    let c = Controller::new(window_fixture(&f)?, "managed");
+    for stop_at in [1, BASELINE_BATCHES] {
+        let (mut client, server) = UnixStream::pair()?;
+        client.write_all(br#"{"version":1,"request":{"op":"benchmark_baseline"}}"#)?;
+        client.write_all(&[0])?;
+        thread::scope(|scope| -> Result<()> {
+            let controller = &c;
+            let handle = scope.spawn(move || serve(server, controller));
+            for index in 1..=stop_at {
+                let mut permit = [0; 9];
+                client.read_exact(&mut permit)?;
+                assert_eq!(permit[0], index);
+                if index == stop_at {
+                    let end = if index == BASELINE_BATCHES {
+                        index + 1
+                    } else {
+                        BASELINE_BATCHES
+                    };
+                    client.write_all(&(index..=end).collect::<Vec<_>>())?;
+                } else {
+                    client.write_all(&[index])?;
+                }
+            }
+            let mut response = Vec::new();
+            let _ = client.read_to_end(&mut response);
+            assert!(response.is_empty() || response.first() == Some(&b'{'));
+            handle.join().unwrap()
+        })?;
+        let report = c.handle(&Request::BenchmarkHistory {})?;
+        let supervision = &report["entries"][0]["supervision"];
+        assert_eq!(supervision["state"], "stopped", "{supervision}");
+        assert_eq!(supervision["reason"], "invalid_acknowledgement");
+        assert_eq!(c.handle(&Request::Explain {})?["benchmark_active"], false);
+    }
+    Ok(())
+}

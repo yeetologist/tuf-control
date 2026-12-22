@@ -48,6 +48,12 @@ A disconnect, missing or invalid acknowledgement, sensor failure, missed deadlin
 
 Socket fixtures exercise stale and wrong permits, failed computation, cancellation, invalid framing, timeout, disconnect and a 92 °C observation between batches. The CPU guest uses the installed CLI as `operator`, the synthetic Managed conditions above and an initially interrupted legacy benchmark. It checks explicit confirmation, root refusal, competing lock, cutoff, completion, blocked manual-session overlap and absence of SMU commands and CPU journal changes. No laptop stress test.
 
+### Queued acknowledgements
+
+At `1754a81`, an unprivileged synthetic peer read permit one and sent all 32 acknowledgement bytes at once, without running a workload. Each byte matched the next expected index, so supervision ended with `rechecked` (46 ms in the regression). This was not a correctness receipt. Unlike `tuf-bench.py::measure`, the daemon does not run the computation itself. The client in `protocol::benchmark::baseline::execute` waits for each permit before doing work and sending a single acknowledgement.
+
+`controller::benchmark::require_quiet_peer` now checks the duplex socket without consuming data immediately before each permit and at the final receipt check. Queued input stops supervision as `invalid_acknowledgement`; a closed write side cannot continue the exchange. `baseline_rejects_acknowledgements_sent_before_their_permits` covers both the original queue and an extra byte after the last acknowledgement. Both stop without another permit or a successful result and release exclusivity. This detects bytes already queued at those checks, not a race-free proof of when a client sent them or whether it did any work.
+
 ## CPU baseline history
 
 [Q185–186](../architecture/decisions.md#q185--reliable-test-interruption-recovery) distinguish recovery from local evidence. `tuf-bench.py::main` logs current-settings measurements but uses `benchlog.py::BenchLog.begin` and its hardware interruption file for comparisons that change CO. The central baseline changes no settings. Its history is **not** a hardware recovery marker and cannot clear, replay or supersede one.
