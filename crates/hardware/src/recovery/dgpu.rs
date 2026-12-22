@@ -1,4 +1,10 @@
-use crate::{discovery, graphics};
+use crate::{
+    discovery,
+    graphics::{
+        self,
+        branch::{Branch, empty_branch},
+    },
+};
 use serde_json::{Value, json};
 use std::{
     fs::File,
@@ -6,7 +12,7 @@ use std::{
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
-use tuf_core::graphics::{AsusGraphics, recovery::DgpuReturn};
+use tuf_core::graphics::{AsusGraphics, Mode, recovery::DgpuReturn};
 
 const DGPU_DISABLE: &str = "devices/platform/asus-nb-wmi/dgpu_disable";
 
@@ -39,17 +45,18 @@ fn flag_identity(sys: &Path) -> Result<(u64, u64)> {
     Ok((opened.dev(), opened.ino()))
 }
 
-#[doc = include_str!("../../docs/recovery.md")]
+#[doc = include_str!("../../docs/dgpu-enable.md")]
 #[derive(Debug)]
 pub struct DgpuEnable {
     sys: PathBuf,
     cpuinfo: PathBuf,
+    branch: Branch,
     dev: u64,
     ino: u64,
 }
 
 impl DgpuEnable {
-    #[doc = include_str!("../../docs/recovery.md")]
+    #[doc = include_str!("../../docs/dgpu-enable.md")]
     pub fn prepare(sys: &Path, cpuinfo: &Path) -> Result<Self> {
         let (state, _) = observe_dgpu_return(sys, cpuinfo);
         if state != DgpuReturn::DisabledAbsent {
@@ -61,16 +68,22 @@ impl DgpuEnable {
         Ok(Self {
             sys: sys.to_path_buf(),
             cpuinfo: cpuinfo.to_path_buf(),
+            branch: empty_branch(sys)
+                .ok_or_else(|| Error::other("unverified or occupied NVIDIA PCI branch"))?,
             dev,
             ino,
         })
     }
 
-    #[doc = include_str!("../../docs/recovery.md")]
+    #[doc = include_str!("../../docs/dgpu-enable.md")]
     pub fn verify(&self) -> Result<()> {
         let (state, _) = observe_dgpu_return(&self.sys, &self.cpuinfo);
-        if state != DgpuReturn::DisabledAbsent {
-            return Err(Error::other("dgpu state changed before write"));
+        if state != DgpuReturn::DisabledAbsent
+            || empty_branch(&self.sys).as_ref() != Some(&self.branch)
+        {
+            return Err(Error::other(
+                "dgpu state or PCI branch changed before write",
+            ));
         }
         if flag_identity(&self.sys)? != (self.dev, self.ino) {
             return Err(Error::other("dgpu_disable identity changed before write"));
@@ -78,7 +91,7 @@ impl DgpuEnable {
         Ok(())
     }
 
-    #[doc = include_str!("../../docs/recovery.md")]
+    #[doc = include_str!("../../docs/dgpu-enable.md")]
     pub fn execute(self) -> Result<(Value, bool)> {
         self.verify()?;
         let path = self.sys.join(DGPU_DISABLE);
@@ -92,8 +105,15 @@ impl DgpuEnable {
             return Err(Error::other("dgpu_disable replaced during open"));
         }
         file.write_all(b"0")?;
+        Ok(self.readback())
+    }
+
+    fn readback(&self) -> (Value, bool) {
         let (after, firmware) = observe_dgpu_return(&self.sys, &self.cpuinfo);
-        let cleared = after == DgpuReturn::IncompletePciPair;
+        let cleared = after != DgpuReturn::FirmwareChanged
+            && firmware
+                .iter()
+                .all(|view| view.blocker(Mode::Hybrid).is_none());
         let report = json!({
             "outcome": "recovery_incomplete",
             "action": "enable_dgpu",
@@ -105,7 +125,7 @@ impl DgpuEnable {
             "pci_rescan_requested": false,
             "review_required": true
         });
-        Ok((report, cleared))
+        (report, cleared)
     }
 }
 
@@ -158,6 +178,23 @@ mod tests {
             );
             fs::create_dir_all(mirror.parent().unwrap())?;
             fs::hard_link(root.join(DGPU_DISABLE), mirror)?;
+            let bridge = root.join("devices/pci0000:00/0000:00:01.1");
+            let bus = bridge.join("pci_bus/0000:01");
+            fs::create_dir_all(&bus)?;
+            fs::create_dir_all(root.join("class/pci_bus"))?;
+            symlink(&bus, root.join("class/pci_bus/0000:01"))?;
+            symlink(&bridge, root.join("bus/pci/devices/0000:00:01.1"))?;
+            for (name, value) in [
+                ("class", "0x060400"),
+                ("vendor", "0x1022"),
+                ("device", "0x14ed"),
+                ("subsystem_vendor", "0x1043"),
+                ("subsystem_device", "0x1c23"),
+                ("secondary_bus_number", "1"),
+                ("subordinate_bus_number", "1"),
+            ] {
+                fs::write(bridge.join(name), value)?;
+            }
             let driver = root.join("bus/pci/drivers/amdgpu");
             fs::create_dir_all(&driver)?;
             symlink(&driver, root.join("bus/pci/devices/0000:66:00.0/driver"))?;
@@ -222,6 +259,50 @@ mod tests {
         assert!(!cleared);
         assert_eq!(report["after"], "firmware_conflict");
         assert_eq!(report["flag_cleared"], false);
+        Ok(())
+    }
+
+    #[test]
+    fn refuses_unexpected_members_and_replaced_bus() -> Result<()> {
+        let f = Fixture::new("membership")?;
+        let prepare = || DgpuEnable::prepare(&f.0, &f.0.join("cpuinfo"));
+        let action = prepare()?;
+        let other = f.0.join("bus/pci/devices/0000:01:00.2");
+        fs::create_dir(&other)?;
+        fs::write(other.join("class"), "0x0c0330")?;
+        assert!(prepare().is_err());
+        assert!(action.execute().is_err());
+        fs::remove_dir_all(other)?;
+        let action = prepare()?;
+        let bus = f.0.join("class/pci_bus/0000:01").canonicalize()?;
+        fs::rename(&bus, f.0.join("old-bus"))?;
+        fs::create_dir(bus)?;
+        assert!(action.execute().is_err());
+        assert_eq!(fs::read_to_string(f.0.join(DGPU_DISABLE))?.trim(), "1");
+        Ok(())
+    }
+
+    #[test]
+    fn spontaneous_pair_does_not_hide_a_clear_flag() -> Result<()> {
+        let f = Fixture::new("pair")?;
+        let action = DgpuEnable::prepare(&f.0, &f.0.join("cpuinfo"))?;
+        for (fnid, class, device, driver) in [
+            ("0", "030000", "2860", "nvidia"),
+            ("1", "040300", "22bd", "snd_hda_intel"),
+        ] {
+            let path = f.0.join(format!("bus/pci/devices/0000:01:00.{fnid}"));
+            fs::create_dir_all(path.join("power"))?;
+            for (attr, data) in [("class", class), ("vendor", "10de"), ("device", device)] {
+                fs::write(path.join(attr), format!("0x{data}\n"))?;
+            }
+            fs::write(path.join("power/runtime_status"), "active\n")?;
+            symlink(driver, path.join("driver"))?;
+        }
+        fs::write(f.0.join(DGPU_DISABLE), "0\n")?;
+        let (report, cleared) = action.readback();
+        assert!(cleared);
+        assert_eq!(report["after"], "hybrid_bindings_observed");
+        assert_eq!(report["outcome"], "recovery_incomplete");
         Ok(())
     }
 }

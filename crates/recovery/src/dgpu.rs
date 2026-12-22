@@ -1,66 +1,18 @@
-use crate::gate;
+use crate::{
+    gate,
+    permit::{claim, private_dir, require},
+};
 use serde_json::Value;
 use std::{
     fs::{self, File},
-    io::{Error, Read, Result, Write},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    io::{Result, Write},
+    os::unix::fs::OpenOptionsExt,
     path::Path,
 };
 use tuf_hardware::recovery::DgpuEnable;
 
 const SESSION: &str = "/run/tuf-recover-dgpu";
 const STATE: &str = "/var/lib/tuf-recover-dgpu";
-
-fn require(ok: bool, msg: &str) -> Result<()> {
-    if ok { Ok(()) } else { Err(Error::other(msg)) }
-}
-
-fn private_dir(dir: &Path, uid: u32) -> Result<()> {
-    let meta = dir.symlink_metadata()?;
-    require(
-        meta.is_dir() && meta.uid() == uid && meta.mode() & 0o777 == 0o700,
-        "invalid private recovery directory",
-    )
-}
-
-fn read_private(path: &Path, uid: u32) -> Result<(fs::Metadata, String)> {
-    let before = path.symlink_metadata()?;
-    require(
-        before.is_file()
-            && before.uid() == uid
-            && before.mode() & 0o777 == 0o600
-            && before.nlink() == 1,
-        "invalid recovery permit",
-    )?;
-    let file = File::open(path)?;
-    let meta = file.metadata()?;
-    require(
-        meta.ino() == before.ino() && meta.dev() == before.dev(),
-        "recovery permit changed during open",
-    )?;
-    let mut contents = String::new();
-    file.take(257).read_to_string(&mut contents)?;
-    require(contents.len() <= 256, "recovery permit too large")?;
-    Ok((meta, contents))
-}
-
-fn claim(session: &Path, expected: &str, uid: u32) -> Result<()> {
-    let path = session.join("permit");
-    let attempted = session.join("claimed");
-    let (meta, contents) = read_private(&path, uid)?;
-    require(contents == expected, "recovery permit mismatch")?;
-    fs::hard_link(&path, &attempted)?;
-    let claimed = attempted.symlink_metadata()?;
-    require(
-        claimed.ino() == meta.ino() && claimed.dev() == meta.dev() && claimed.nlink() == 2,
-        "failed to claim recovery permit",
-    )?;
-    fs::remove_file(path)?;
-    require(
-        attempted.symlink_metadata()?.nlink() == 1 && fs::read_to_string(attempted)? == expected,
-        "recovery permit claim verification failed",
-    )
-}
 
 fn boot_consent(boot_id_path: &Path) -> Result<String> {
     let raw = fs::read_to_string(boot_id_path)?;
@@ -170,6 +122,23 @@ mod tests {
                 sys.join("devices/platform/asus-nb-wmi/dgpu_disable"),
                 mirror,
             )?;
+            let bridge = sys.join("devices/pci0000:00/0000:00:01.1");
+            let bus = bridge.join("pci_bus/0000:01");
+            fs::create_dir_all(&bus)?;
+            fs::create_dir_all(sys.join("class/pci_bus"))?;
+            symlink(&bus, sys.join("class/pci_bus/0000:01"))?;
+            symlink(&bridge, sys.join("bus/pci/devices/0000:00:01.1"))?;
+            for (name, value) in [
+                ("class", "0x060400"),
+                ("vendor", "0x1022"),
+                ("device", "0x14ed"),
+                ("subsystem_vendor", "0x1043"),
+                ("subsystem_device", "0x1c23"),
+                ("secondary_bus_number", "1"),
+                ("subordinate_bus_number", "1"),
+            ] {
+                fs::write(bridge.join(name), value)?;
+            }
             let driver = sys.join("bus/pci/drivers/amdgpu");
             fs::create_dir_all(&driver)?;
             symlink(&driver, sys.join("bus/pci/devices/0000:66:00.0/driver"))?;

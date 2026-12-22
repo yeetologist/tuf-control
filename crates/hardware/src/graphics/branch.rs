@@ -10,7 +10,7 @@ const AUDIO: &str = "0000:01:00.1";
 type Node = (u64, u64);
 
 #[derive(Debug, PartialEq, Eq)]
-struct Branch {
+pub(crate) struct Branch {
     bridge: Node,
     bus: Node,
     display: Option<Node>,
@@ -92,6 +92,12 @@ fn observe(sys: &Path) -> Option<Branch> {
         }
     }
     Some(result)
+}
+
+pub(crate) fn empty_branch(sys: &Path) -> Option<Branch> {
+    let branch = observe(sys)?;
+    (branch.audio.is_none() && branch.display.is_none() && observe(sys).as_ref() == Some(&branch))
+        .then_some(branch)
 }
 
 fn runtime_link(sys: &Path) -> Option<(Node, bool)> {

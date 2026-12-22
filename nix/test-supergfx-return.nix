@@ -82,6 +82,11 @@
   rc,out=recover_enable()
   assert rc==1 and 'disabled_absent' in out and read(disabled)=='1',out
   machine.succeed(f'rm {disabled_mirror}; ln {disabled} {disabled_mirror}')
+  extra=pci+'0000:01:00.2'
+  machine.succeed(f'mkdir {extra}; echo 0x0c0330 >{extra}/class')
+  rc,out=recover_enable()
+  assert rc==1 and 'PCI branch' in out and read(disabled)=='1',out
+  machine.succeed(f'test -f {dgpu_run}/permit && test ! -e {dgpu_state}/unresolved && rm {extra}/class && rmdir {extra}')
   rc,out=recover_enable()
   rep=json.loads(out)
   assert rc==2 and rep['outcome']=='recovery_incomplete' and rep['flag_cleared'] is True and rep['after']=='incomplete_pci_pair' and rep['pci_rescan_requested'] is False,rep

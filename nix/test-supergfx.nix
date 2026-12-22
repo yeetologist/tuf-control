@@ -79,6 +79,17 @@ in pkgs.testers.runNixOSTest {
         fi
         if test "$(cat /var/lib/fake-disable)" = 1; then
           rm bus/pci/devices/0000:01:00.{0,1}
+          bridge=devices/pci0000:00/0000:00:01.1
+          mkdir -p "$bridge/pci_bus/0000:01" class/pci_bus
+          ln -s "../../../$bridge" bus/pci/devices/0000:00:01.1
+          ln -s "../../$bridge/pci_bus/0000:01" class/pci_bus/0000:01
+          echo 0x060400 >"$bridge/class"
+          echo 0x1022 >"$bridge/vendor"
+          echo 0x14ed >"$bridge/device"
+          echo 0x1043 >"$bridge/subsystem_vendor"
+          echo 0x1c23 >"$bridge/subsystem_device"
+          echo 1 >"$bridge/secondary_bus_number"
+          echo 1 >"$bridge/subordinate_bus_number"
         fi
         echo 'model name: AMD Ryzen 9 8945H' >/run/gfx/cpuinfo
         echo '{"mode":"'"$mode"'","vfio_enable":false,"vfio_save":false,"always_reboot":false,"no_logind":false,"logout_timeout_s":180,"hotplug_type":"None"}' >/run/gfx/config

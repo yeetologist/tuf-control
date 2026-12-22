@@ -1,5 +1,6 @@
 mod dgpu;
 mod gate;
+mod permit;
 use serde_json::{Value, json};
 use std::{
     io::{self, Error, Result, Write},
