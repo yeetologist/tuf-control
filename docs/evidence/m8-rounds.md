@@ -332,3 +332,25 @@ physical cable disconnection and operator confirmation that the laptop panel
 remains readable. Recheck external routes and AC before selecting AMD once.
 The ignored `live/round3.*/amd-next` selector has separate check and arm
 modes. No PCI, firmware or tuning operation authorized by journal review.
+
+### Round 3 — AMD console armed for Round 4
+
+The operator disconnected the external cable. Only NVIDIA DP-1 changed,
+from connected/disabled to disconnected/disabled. All ten external DP/HDMI
+connectors are disconnected and disabled. AC online, tty2, no graphical
+sessions, AMD eDP-2 connected/enabled and AMD fb0. Audio registrations and
+runtime dependency unchanged; NVIDIA display active, audio suspended.
+Both firmware views still 1/0. Hybrid backend idle, no service jobs.
+
+Published the prepared AMD entry and selected `tuf-m8-amd-66.conf` once.
+Independent readback confirmed the one-shot, SAFE default, current Hybrid
+selection, original loader checksums, backup, four entries, GC roots and
+kernel/initrd pairs. No new MUX attempt, PCI operation, dGPU disable, trial
+permit or automatic reboot. The next boot excludes NVIDIA display drivers;
+it is **not** Eco. Keep AC connected and the external cable unplugged.
+
+Round 4: use tty2 before login. Check selected and booted closure, one-shot
+consumption, SAFE default, isolation, firmware, AMD panel, PCI pair, peers,
+HDA endpoints, clients and runtime link. Obtain separate approval before
+any PCI removal or firmware trial. On unexpected boot or black screen, do
+not repeat AMD; use SAFE for observation without changing BIOS.

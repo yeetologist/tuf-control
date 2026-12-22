@@ -115,3 +115,8 @@ backend start and guarded journal review. Keep AC and monitor connected.
 Pinned backend active and idle, prior attempt archived via the controller.
 Await external cable disconnection on AC before arming AMD once. SAFE
 default, no one-shot yet. Keep hands-on PCI and firmware gates separate.
+
+**Current: [Round 3 complete, AMD one-shot armed](docs/evidence/m8-rounds.md#round-3--amd-console-armed-for-round-4).**
+Monitor disconnected. Next login on tty2, AC connected. SAFE default.
+Round 4 is isolated AMD display in Hybrid, not Eco. No PCI or firmware
+operation authorized yet. Verify the actual environment before proceeding.
