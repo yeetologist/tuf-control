@@ -60,6 +60,7 @@ impl BeforeImage {
     #[must_use]
     pub fn consistent(&self) -> bool {
         self.gpu_entry_present == self.raw_entry.is_some()
+            && self.raw_entry.as_ref().is_none_or(Value::is_object)
     }
 }
 
@@ -130,6 +131,7 @@ pub enum SessionError {
     InvalidState,
     InconsistentBeforeImage,
     EmptyAffectedDomains,
+    UnsupportedDomains,
     MissingRecoveryRoute,
     MissingIndependentObservation,
     OffsetOutOfRange,
@@ -139,6 +141,61 @@ pub enum SessionError {
 #[derive(Clone, Debug)]
 pub struct TuningSession {
     record: JournalRecord,
+}
+
+fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+fn p0_before(before: &BeforeImage) -> Option<i32> {
+    let offset = before
+        .independent_observations
+        .get(&Domain::GraphicsOffsets)?
+        .as_object()?;
+    if offset.len() != 1 {
+        return None;
+    }
+    let mhz = i32::try_from(offset.get("0")?.as_i64()?).ok()?;
+    if let Some(configured) = before
+        .raw_entry
+        .as_ref()
+        .and_then(|entry| entry.get("gpu_clock_offsets"))
+    {
+        let configured = configured.as_object()?;
+        if !configured.is_empty() && configured != offset {
+            return None;
+        }
+    }
+    (mhz != 0 && mhz.checked_mul(1000).is_some()).then_some(mhz)
+}
+
+fn validate_capture(
+    binding: &Binding,
+    before: &BeforeImage,
+    domains: &BTreeSet<Domain>,
+    offsets: &BTreeMap<u8, i32>,
+) -> Result<i32, SessionError> {
+    if !before.consistent() || before.config_revision != binding.profile_revision {
+        return Err(SessionError::InconsistentBeforeImage);
+    }
+    if domains.is_empty() {
+        return Err(SessionError::EmptyAffectedDomains);
+    }
+    if !domains.is_subset(&before.recoverable_domains) {
+        return Err(SessionError::MissingRecoveryRoute);
+    }
+    if domains.len() != 1
+        || !domains.contains(&Domain::GraphicsOffsets)
+        || offsets.len() != 1
+        || !offsets.contains_key(&0)
+    {
+        return Err(SessionError::UnsupportedDomains);
+    }
+    p0_before(before).ok_or(SessionError::MissingIndependentObservation)
 }
 
 impl TuningSession {
@@ -152,7 +209,7 @@ impl TuningSession {
         if unresolved_exists {
             return Err(SessionError::UnresolvedAttemptExists);
         }
-        if session_id.is_empty() || session_id.contains(char::is_whitespace) {
+        if !valid_id(&session_id) {
             return Err(SessionError::InvalidSessionId);
         }
         if !binding.valid(now_ms) {
@@ -199,21 +256,9 @@ impl TuningSession {
             return Err(SessionError::InvalidState);
         }
         self.verify_active(binding, now_ms)?;
-        if !before.consistent() {
-            return Err(SessionError::InconsistentBeforeImage);
-        }
-        if affected_domains.is_empty() {
-            return Err(SessionError::EmptyAffectedDomains);
-        }
-        for domain in &affected_domains {
-            if !before.recoverable_domains.contains(domain) {
-                return Err(SessionError::MissingRecoveryRoute);
-            }
-            if !before.independent_observations.contains_key(domain) {
-                return Err(SessionError::MissingIndependentObservation);
-            }
-        }
+        let original = validate_capture(binding, &before, &affected_domains, &proposed_offsets)?;
         if !limits.valid()
+            || !(limits.min_mhz..=limits.max_mhz).contains(&original)
             || proposed_offsets
                 .values()
                 .any(|&mhz| !(limits.min_mhz..=limits.max_mhz).contains(&mhz))
@@ -278,6 +323,9 @@ impl TuningSession {
         if boot_id != self.record.binding.boot_id || adapter_id != self.record.binding.adapter_id {
             return Err(SessionError::BindingMismatch);
         }
+        if !matches!(self.record.state, SessionState::Unresolved { .. }) {
+            return Err(SessionError::InvalidState);
+        }
         let Some(before) = &self.record.before else {
             return Err(SessionError::InvalidState);
         };
@@ -318,17 +366,27 @@ impl TuningSession {
 
     #[must_use]
     pub fn on_restart(record: &JournalRecord, current_boot_id: &str) -> RestartOutcome {
-        match record.state {
+        let terminal = matches!(
+            record.state,
             SessionState::Confirmed | SessionState::RolledBackVerified
-                if record.binding.boot_id == current_boot_id =>
-            {
-                RestartOutcome::Clean
-            }
-            SessionState::Confirmed | SessionState::RolledBackVerified => RestartOutcome::Clean,
-            SessionState::Reserved
-            | SessionState::Prepared
-            | SessionState::AppliedPendingConfirm
-            | SessionState::Unresolved { .. } => RestartOutcome::BlockedRequiresReview,
+        );
+        if !current_boot_id.is_empty()
+            && valid_id(&record.session_id)
+            && record.binding.valid(0)
+            && terminal
+            && record.before.as_ref().is_some_and(|before| {
+                validate_capture(
+                    &record.binding,
+                    before,
+                    &record.affected_domains,
+                    &record.proposed_offsets,
+                )
+                .is_ok()
+            })
+        {
+            RestartOutcome::Clean
+        } else {
+            RestartOutcome::BlockedRequiresReview
         }
     }
 }
@@ -490,6 +548,59 @@ mod tests {
         assert_eq!(
             TuningSession::on_restart(s.record(), "boot-2"),
             RestartOutcome::Clean
+        );
+    }
+
+    #[test]
+    fn rejects_unrelated_domains_empty_offsets_and_unverifiable_capture() {
+        let b = binding();
+        let mut session = TuningSession::reserve("scoped".into(), b.clone(), 100, false).unwrap();
+        let mut check = |snapshot, domain, proposal| {
+            assert!(
+                session
+                    .prepare(
+                        &b,
+                        200,
+                        snapshot,
+                        BTreeSet::from([domain]),
+                        proposal,
+                        Limits {
+                            min_mhz: -10,
+                            max_mhz: 65
+                        }
+                    )
+                    .is_err()
+            );
+        };
+        let proposed = || BTreeMap::from([(0, 30)]);
+        let mut fans = before(false);
+        fans.recoverable_domains = BTreeSet::from([Domain::Fans]);
+        fans.independent_observations = BTreeMap::from([(Domain::Fans, Value::Null)]);
+        check(fans, Domain::Fans, proposed());
+        let domain = Domain::GraphicsOffsets;
+        let mut stale = before(false);
+        stale.config_revision += 1;
+        check(stale, domain, proposed());
+        check(before(false), domain, BTreeMap::new());
+        check(before(false), domain, BTreeMap::from([(1, 30)]));
+        for reading in [
+            Value::Null,
+            json!({}),
+            json!({"1":10}),
+            json!({"0":null}),
+            json!({"0":0}),
+            json!({"0":"10"}),
+            json!({"0":66}),
+        ] {
+            let mut snapshot = before(false);
+            snapshot.independent_observations.insert(domain, reading);
+            check(snapshot, domain, proposed());
+        }
+        let mut forged = session.record().clone();
+        forged.state = SessionState::RolledBackVerified;
+        assert_eq!(
+            TuningSession::on_restart(&forged, "boot-2"),
+            RestartOutcome::BlockedRequiresReview
         );
     }
 }

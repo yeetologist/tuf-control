@@ -1374,3 +1374,16 @@ Wired `crates/daemon/src/controller/lact/journal.rs` into private LACT audits (`
 - `JournalStore` reads `/var/lib/tuf-control-central/vf-tuning-session.json` (bounded non-symlink regular file, fail-closed on corrupt/unreadable journals) and evaluates `TuningSession::on_restart` against `/proc/sys/kernel/random/boot_id`.
 - `write_readiness` reports `eligible: false`, `unresolved_session`, and explicit blockers (unresolved V/F session, LACT auto-switch, profile hooks, competing GPU services, unrecoverable/untracked GPU settings, missing P0 bounds, and LACT 0.10.1 lacking an exclusive write lease and scoped confirmation).
 - Verified offline with unit tests (atomic save/load, restart blocking, corrupt fail-closed, terminal-only archive), `nix flake check`, and the packaged `test-lact-audit` VM (confirming clean readiness and fail-closed `unresolved_session: true` detection when a corrupt/unresolved journal is present). No live V/F write endpoint is enabled.
+
+### V/F session review boundary
+
+`vf::session::validate_capture` limits this offline model to a single P0
+proposal, a matching revision and a nonzero independent offset in the
+verified range. The regression supplies a fan-only null observation for a
+P0 proposal, then checks stale revisions, malformed readings, zero and
+out-of-range recovery. They cannot enter a prepared transaction. Restart
+validation also rejects terminal labels without valid capture evidence.
+`controller/lact/journal.rs` checks the private file, inode and unambiguous
+JSON before exposing its read-only readiness verdict. Save and archive are
+**test-only**. There is no production journal writer, backend lease or
+permission to apply V/F changes. A safe audit cannot grant that permission.

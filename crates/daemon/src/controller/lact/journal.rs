@@ -33,17 +33,27 @@ impl JournalStore {
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e),
         };
-        if !meta.is_file() || meta.nlink() != 1 || meta.len() > MAX_BYTES {
+        if !meta.is_file()
+            || meta.nlink() != 1
+            || meta.len() > MAX_BYTES
+            || meta.uid() != rustix::process::geteuid().as_raw()
+            || meta.mode() & 0o7777 != 0o600
+        {
             return Err(Error::other("invalid V/F tuning session journal"));
         }
         let mut raw = String::new();
-        File::open(&path)?
-            .take(MAX_BYTES + 1)
-            .read_to_string(&mut raw)?;
+        let file = File::open(&path)?;
+        let opened = file.metadata()?;
+        if opened.ino() != meta.ino() || opened.dev() != meta.dev() {
+            return Err(Error::other("V/F journal changed"));
+        }
+        file.take(MAX_BYTES + 1).read_to_string(&mut raw)?;
         if raw.len() as u64 > MAX_BYTES {
             return Err(Error::other("V/F tuning session journal too large"));
         }
-        let record: JournalRecord = serde_json::from_str(&raw)
+        let tuf_protocol::curve::UniqueValue(value) = serde_json::from_str(&raw)
+            .map_err(|_| Error::other("ambiguous V/F tuning session journal"))?;
+        let record: JournalRecord = serde_json::from_value(value)
             .map_err(|_| Error::other("corrupt V/F tuning session journal"))?;
         Ok(Some(record))
     }
@@ -69,8 +79,7 @@ impl JournalStore {
         let tmp = self.dir.join(format!("{FILE}.tmp"));
         let mut file = File::options()
             .write(true)
-            .create(true)
-            .truncate(true)
+            .create_new(true)
             .mode(0o600)
             .open(&tmp)?;
         file.write_all(&payload)?;
@@ -85,7 +94,8 @@ impl JournalStore {
         let record = self
             .load()?
             .ok_or_else(|| Error::other("no V/F tuning session journal to archive"))?;
-        if record.session_id != expected_session_id {
+        if record.session_id != expected_session_id || self.has_unresolved(&record.binding.boot_id)
+        {
             return Err(Error::other("V/F session ID mismatch during review"));
         }
         if !matches!(
@@ -97,7 +107,8 @@ impl JournalStore {
         let dest = self
             .dir
             .join(format!("vf-tuning-session.{expected_session_id}.reviewed"));
-        fs::rename(self.path(), dest)?;
+        fs::hard_link(self.path(), dest)?;
+        fs::remove_file(self.path())?;
         File::open(&self.dir)?.sync_all()
     }
 }
@@ -220,6 +231,11 @@ mod tests {
             )
             .unwrap();
         assert!(receipt.verified);
+        let mut invalid = session.record().clone();
+        invalid.affected_domains = BTreeSet::from([Domain::Fans]);
+        store.save(&invalid)?;
+        assert!(store.has_unresolved("boot-2"));
+        assert!(store.archive_reviewed("sess-1").is_err());
         store.save(session.record())?;
         assert!(!store.has_unresolved("boot-2"));
         assert!(store.archive_reviewed("wrong-id").is_err());
