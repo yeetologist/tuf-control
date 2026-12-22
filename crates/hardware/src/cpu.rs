@@ -81,6 +81,23 @@ pub fn frequency(sys: &Path) -> Result<Frequency> {
 }
 
 #[doc = include_str!("../docs/cpu.md")]
+pub fn scaling_bounds_khz(sys: &Path) -> Result<[[u32; 2]; 16]> {
+    let mut bounds = [[0; 2]; 16];
+    for (id, pair) in bounds.iter_mut().enumerate() {
+        let policy = sys.join(ROOT).join(format!("policy{id}"));
+        let limit =
+            |name: &str| -> Result<u32> { read(&policy.join(name))?.parse().map_err(Error::other) };
+        let min = limit("scaling_min_freq")?;
+        let max = limit("scaling_max_freq")?;
+        if min == 0 || min > max || read(&policy.join("affected_cpus"))? != id.to_string() {
+            return Err(Error::other("invalid CPU scaling bounds or policy mapping"));
+        }
+        *pair = [min, max];
+    }
+    Ok(bounds)
+}
+
+#[doc = include_str!("../docs/cpu.md")]
 pub fn boost(sys: &Path, on: bool) -> Result<()> {
     let path = sys.join(ROOT).join("boost");
     write(&path, if on { "1" } else { "0" })?;

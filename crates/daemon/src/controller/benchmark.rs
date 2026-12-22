@@ -71,6 +71,7 @@ impl Drop for Active<'_> {
 struct Conditions {
     cooling: State,
     frequency: Frequency,
+    scaling_bounds_khz: [[u32; 2]; 16],
     battery: (u64, u64),
     status: String,
 }
@@ -99,6 +100,7 @@ impl Paths {
         Ok(Conditions {
             cooling,
             frequency,
+            scaling_bounds_khz: cpu::scaling_bounds_khz(&self.sys)?,
             battery: battery
                 .identity()
                 .ok_or_else(|| Error::other("unknown battery identity"))?,
@@ -232,6 +234,7 @@ impl Controller {
         report["platform"] = json!(baseline.cooling.profile);
         report["graphics"] = json!(display);
         report["boost"] = json!(baseline.frequency.boost);
+        report["scaling_bounds_khz"] = json!(baseline.scaling_bounds_khz);
         report["started"] = json!(false);
         report["run_available"] = json!(false);
         report["applied"] = json!(false);
@@ -313,6 +316,7 @@ impl Controller {
             json!({"kind":"cpu_benchmark_baseline", "fixture":BASELINE_FIXTURE,
             "threads":1,"batches":BASELINE_BATCHES,"source":"ac","platform":baseline.cooling.profile,
             "battery_status":baseline.status,"frequency":baseline.frequency,"cooling":baseline.cooling,
+            "scaling_bounds_khz":baseline.scaling_bounds_khz,
             "window":window,"graphics":display,"elapsed_ms":end-start,"start_mc":start_mc,"peak_mc":peak,
             "package_mj":package_mj,"meter":package_mj.map(|_|"cpu_package_counter"),"applied":false,"environment_rechecked":true}),
         )

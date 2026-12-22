@@ -1622,6 +1622,13 @@ fn benchmark_sensors_never_probe_or_export_the_counter() -> Result<()> {
 
 fn window_fixture(f: &Fixture) -> Result<Paths> {
     let paths = cpu_fixture(f)?;
+    for id in 0..16 {
+        let policy = paths
+            .sys
+            .join(format!("devices/system/cpu/cpufreq/policy{id}"));
+        fs::write(policy.join("scaling_min_freq"), "400000")?;
+        fs::write(policy.join("scaling_max_freq"), "5000000")?;
+    }
     fs::write(paths.sys.join("class/power_supply/BAT9/status"), "Full")?;
     let hw = paths.sys.join("class/hwmon/hwmon2");
     fs::create_dir(&hw)?;
@@ -1629,6 +1636,28 @@ fn window_fixture(f: &Fixture) -> Result<Paths> {
     fs::write(hw.join("temp1_label"), "Tctl")?;
     fs::write(hw.join("temp1_input"), "45000")?;
     Ok(paths)
+}
+
+#[test]
+fn window_requires_valid_scaling_bounds_for_each_policy() -> Result<()> {
+    let f = Fixture::new("window-bounds")?;
+    let paths = window_fixture(&f)?;
+    let min = paths
+        .sys
+        .join("devices/system/cpu/cpufreq/policy9/scaling_min_freq");
+    let c = Controller::new(paths, "managed");
+    for value in ["0", "5000001", "invalid", "4294967296"] {
+        fs::write(&min, value)?;
+        assert!(round_trip(&c, Request::BenchmarkWindow {})?["error"].is_string());
+    }
+    fs::remove_file(&min)?;
+    assert!(round_trip(&c, Request::BenchmarkWindow {})?["error"].is_string());
+    fs::write(min, "5000000")?;
+    let report = round_trip(&c, Request::BenchmarkWindow {})?;
+    let bounds = &report["result"]["scaling_bounds_khz"];
+    assert_eq!(bounds[9], json!([5_000_000, 5_000_000]));
+    assert_eq!(bounds[10], json!([400_000, 5_000_000]));
+    Ok(())
 }
 
 #[test]
@@ -2058,4 +2087,51 @@ fn baseline_rejects_acknowledgements_sent_before_their_permits() -> Result<()> {
         assert_eq!(c.handle(&Request::Explain {})?["benchmark_active"], false);
     }
     Ok(())
+}
+
+#[test]
+fn changed_scaling_cap_invalidates_the_final_baseline_batch() -> Result<()> {
+    use std::io::Read;
+    use tuf_core::benchmark::BASELINE_BATCHES;
+    let f = Fixture::new("baseline-cap")?;
+    let paths = window_fixture(&f)?;
+    let cap = paths
+        .sys
+        .join("devices/system/cpu/cpufreq/policy15/scaling_max_freq");
+    let c = Controller::new(paths, "managed");
+    let (mut client, server) = UnixStream::pair()?;
+    client.write_all(br#"{"version":1,"request":{"op":"benchmark_baseline"}}"#)?;
+    client.write_all(&[0])?;
+    thread::scope(|scope| -> Result<()> {
+        let handle = scope.spawn(|| serve(server, &c));
+        if !rustix::process::geteuid().is_root() {
+            for index in 1..=BASELINE_BATCHES {
+                let mut permit = [0; 9];
+                client.read_exact(&mut permit)?;
+                assert_eq!(permit[0], index);
+                if index == BASELINE_BATCHES {
+                    fs::write(&cap, "3000000")?;
+                }
+                client.write_all(&[index])?;
+            }
+        }
+        let reply: Value = serde_json::from_reader(client)?;
+        assert!(
+            reply.get("result").is_none(),
+            "unexpected recheck: {}",
+            reply["result"]["environment_rechecked"]
+        );
+        if !rustix::process::geteuid().is_root() {
+            assert!(
+                reply["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("environment changed")
+            );
+            assert_eq!(fs::read_to_string(cap)?, "3000000");
+            let history = c.handle(&Request::BenchmarkHistory {})?;
+            assert_eq!(history["entries"][0]["supervision"]["state"], "stopped");
+        }
+        handle.join().unwrap()
+    })
 }

@@ -133,6 +133,8 @@ in pkgs.testers.runNixOSTest {
           p=$cpu/cpufreq/policy$i
           mkdir -p $p
           echo "$i" >$p/affected_cpus
+          echo 400000 >$p/scaling_min_freq
+          echo 5000000 >$p/scaling_max_freq
           echo amd-pstate-epp >$p/scaling_driver
           echo powersave >$p/scaling_governor
           echo 'power balance_power balance_performance performance' >$p/energy_performance_available_preferences
@@ -198,6 +200,10 @@ in pkgs.testers.runNixOSTest {
     assert not sample['started'] and not sample['run_available'] and not sample['applied']
     window = json.loads(machine.succeed(op('bench window')))
     assert window['graphics']['routing']=='AsusMuxDgpu',window
+    assert window['scaling_bounds_khz']==[[400000,5000000]]*16,window
+    machine.succeed(f'echo 0 >{freq}/policy15/scaling_max_freq')
+    assert 'scaling bounds' in machine.fail(op('bench window')+' 2>&1')
+    machine.succeed(f'echo 5000000 >{freq}/policy15/scaling_max_freq')
     assert window['kind']=='cpu_benchmark_window' and window['samples']==5 and 1000<=window['elapsed_ms']<=2000,window
     assert window['min_mc']==window['peak_mc']==48250 and window['min_rpm']==[2700,2800],window
     assert window['battery_status']=='Not charging' and window['platform']=='balanced' and not window['boost'],window
@@ -233,6 +239,7 @@ in pkgs.testers.runNixOSTest {
         machine.succeed(f'test ! -e {smu}/commands && test ! -e {journal} && flock -n /run/tuf-control.lock true')
     run = json.loads(machine.succeed(op(baseline)))
     assert run['graphics']==window['graphics'] and 'amd' not in run['graphics']['devices'][1],run
+    assert run['scaling_bounds_khz']==window['scaling_bounds_khz'],run
     assert run['kind']=='cpu_benchmark_baseline' and run['outcome']=='correct',run
     assert run['fixture']=='pbkdf2-sha256-10k-ring-v1' and run['threads']==1 and run['batches']==32,run
     assert 0<run['elapsed_ms']<=10000 and 0<run['work_us']<=(run['elapsed_ms']+1)*1000,run

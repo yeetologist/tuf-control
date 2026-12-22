@@ -42,6 +42,14 @@ Synthetic tests cover the temperature boundaries, missing fan, interior extrema,
 
 This is not a score or a reusable authorization. The [graphics observation](#display-changes-during-cpu-measurements) checks routing, not compositor settings. Actual SMU limits, background load and other conditions of a full comparison remain unchecked. Supervised workload execution must recheck its own conditions, cancellation, correctness and restoration independently.
 
+## CPU scaling bounds
+
+`tuf-bench.py::environment` checks AC, platform and boost. The central controller also checked governor, EPP and policy topology, but at `5560858` the socket fixture still returned `environment_rechecked: true` after changing only policy 15's maximum from 5,000,000 to 3,000,000 kHz during the last permit. Linux 7.3.5 `drivers/cpufreq/cpufreq.c` exposes `policy->min` and `policy->max` as `scaling_min_freq` and `scaling_max_freq`; `amd-pstate.c` uses those limits independently of the EPP preference. See the [M6 verification baseline](cpu.md#reference-and-behavioral-comparison). No kernel code copied.
+
+`hardware::cpu::scaling_bounds_khz` reads ordered positive `[minimum, maximum]` pairs for policies 0–15. `Paths::benchmark_conditions` compares all pairs during the starting window, between batches and at final recheck. Missing, malformed, reversed or changed bounds prevent a result. A fixed frequency policy with equal bounds is not a reversed range. The synthetic last-batch change now stops the attempt and leaves the external cap untouched. The CPU guest checks the 16 pairs in both receipts and refuses a zero maximum.
+
+`scaling_bounds_khz` in the window and baseline JSON describes configured policy limits, **not** measured clock speeds, SMU power limits or a tuning request. The extra reads contribute to supervision time, not client work time. No change to the passive dashboard, ordinary sensor snapshot, CPU tuning journal or restore contract. Changes between observations may still be missed.
+
 ## Supervised CPU baseline
 
 [Q163–165](../architecture/decisions.md#q164--benchmark-privilege-separation) require exclusive control and unprivileged, deterministic computation. This is the **current-settings baseline only**. It never enters `tuf-bench.py::main`'s compare or reset branch. No CPU settings are changed, so there is no snapshot to replay or new hardware recovery marker. Existing interruptions still block admission. Losing the result does not justify another run. This baseline is not an ordered comparison or evidence of stability.
