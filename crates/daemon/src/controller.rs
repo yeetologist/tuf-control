@@ -8,6 +8,7 @@ mod graphics;
 mod lact;
 mod policy;
 mod powerd;
+mod recovery;
 mod thermal;
 use crate::{
     charge::{self, Record},
@@ -122,6 +123,9 @@ impl Paths {
                 ));
             }
         }
+        if self.transaction_blocks_automation()? {
+            return Err(Error::other("multi-domain transaction recovery unresolved"));
+        }
         Ok(())
     }
     fn benchmark_clear(&self) -> Result<()> {
@@ -219,6 +223,9 @@ impl Paths {
         v["cpu"] = self.cpu_status(mode == "managed");
         v["cooling"] = self.thermal_status(mode == "managed");
         v["battery"] = self.battery(mode == "managed", v["supported"] == true);
+        if let Some(multi) = self.multi_recovery_status() {
+            v["multi_recovery"] = multi;
+        }
         v
     }
 }
