@@ -146,6 +146,70 @@ fn wake_invalidates_the_pre_sleep_selection_even_on_matching_ac() -> Result<()> 
         },
     })?;
     assert_eq!(report["source_confirmed"], false);
+    assert_eq!(
+        report["coverage"]["activation_blocker"],
+        "Wait for a confirming power sample"
+    );
     assert!(manual_activation(&report).is_none());
+    Ok(())
+}
+
+#[test]
+fn manual_preview_explains_ineligible_selections_without_applying() -> Result<()> {
+    let f = Fixture::new("activation-reasons")?;
+    let c = Controller::new(cooling_fixture(&f)?, "managed");
+    save(&c)?;
+    let stale = select(&c)?;
+    for (change, reason) in [
+        (
+            Action::Pin {
+                workload: "desk".into(),
+            },
+            "Pinned",
+        ),
+        (
+            Action::Timed {
+                workload: "desk".into(),
+                minutes: 10,
+            },
+            "Timed",
+        ),
+        (
+            Action::Select {
+                workload: "balanced".into(),
+            },
+            "CPU",
+        ),
+    ] {
+        let report = c.handle(&Request::AutomationPreview { change })?;
+        let blocker = &report["coverage"]["activation_blocker"];
+        assert!(
+            blocker.as_str().is_some_and(|s| s.contains(reason)),
+            "{blocker}"
+        );
+        let denied = round_trip(&c, stale.clone())?;
+        let expected = if reason == "CPU" {
+            "not selected"
+        } else {
+            reason
+        };
+        assert!(
+            denied["error"]
+                .as_str()
+                .is_some_and(|s| s.contains(expected)),
+            "{denied}"
+        );
+        assert!(report["lines"].to_string().contains(reason));
+        assert!(manual_activation(&report).is_none());
+        assert_eq!(report["coverage"]["activation_available"], false);
+        assert_eq!(
+            report["coverage"],
+            c.handle(&Request::Explain {})?["coverage"]
+        );
+    }
+    select(&c)?;
+    assert!(c.handle(&Request::Explain {})?["coverage"]["activation_blocker"].is_null());
+    assert!(!f.0.join("cooling.json").exists());
+    assert!(!f.0.join("cpu.json").exists());
     Ok(())
 }

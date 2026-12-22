@@ -34,6 +34,26 @@ impl State {
         self.reap()?;
         Ok(self.command.is_some())
     }
+    fn eligibility(
+        &self,
+        confirmed: bool,
+        persisted: bool,
+        apps: Option<&Applications>,
+    ) -> std::result::Result<(), &'static str> {
+        if !confirmed {
+            return Err("Wait for a confirming power sample");
+        }
+        if !persisted {
+            return Err("Save a policy before activating a workload");
+        }
+        if self.command.is_some() {
+            return Err("A command preview is active");
+        }
+        if apps.is_some() {
+            return Err("Window samples are preview only");
+        }
+        Ok(())
+    }
     fn commit(
         &mut self,
         action: Option<Change<'_>>,
@@ -244,14 +264,19 @@ impl Controller {
             .transpose()?;
         current.commit(action, &session, &decision.decision, store.revision)?;
         let confirmed = session.confirmed(source);
-        let may_activate = confirmed && persisted && current.command.is_none() && apps.is_none();
+        let eligibility = current.eligibility(confirmed, persisted, apps);
         drop(current);
         let mut report = json!(decision);
         report["source_confirmed"] = json!(confirmed);
         report["coverage"] = json!(coverage);
-        if may_activate && let Some(expected) = activation(data, &decision) {
-            report["manual_activation"] = json!(expected);
-            report["coverage"]["activation_available"] = json!(true);
+        if report["coverage"].is_object() {
+            match eligibility.and_then(|()| activation(data, &decision)) {
+                Ok(expected) => {
+                    report["manual_activation"] = json!(expected);
+                    report["coverage"]["activation_available"] = json!(true);
+                }
+                Err(reason) => report["coverage"]["activation_blocker"] = json!(reason),
+            }
         }
         report["benchmark_active"] = json!(active);
         if let Some(error) = blocker {
@@ -322,24 +347,34 @@ fn restorable_cpu_sessions_block_even_without_an_error() {
     assert!(!expired.recovery && !expired.exclusive);
 }
 
-fn activation(data: &Value, decision: &Simulation) -> Option<Activation> {
-    let cooling = &data["cooling"];
-    let battery = &data["battery"];
-    if data["mode"] != "managed"
-        || data["supported"] != true
-        || battery["writable"] != true
-        || !battery["full_once"].is_null()
-        || cooling["owner"] != "tuf-control"
-        || cooling["writable"] != true
-    {
-        return None;
+fn activation(
+    data: &Value,
+    decision: &Simulation,
+) -> std::result::Result<Activation, &'static str> {
+    if data["mode"] != "managed" || data["supported"] != true {
+        return Err("Activation requires Managed mode on supported hardware");
     }
-    let expected =
-        decision.activation(serde_json::from_value(cooling["observed"].clone()).ok()?)?;
-    (cooling["source"] == expected.source.as_str()
-        && cooling["revision"] == expected.revision
-        && cooling["workloads"][&expected.workload] == json!(expected.target))
-    .then_some(expected)
+    let battery = &data["battery"];
+    if !battery["full_once"].is_null() {
+        return Err("One-time full charge is active");
+    }
+    if battery["writable"] != true {
+        return Err("Charge control is not writable");
+    }
+    let cooling = &data["cooling"];
+    if cooling["owner"] != "tuf-control" || cooling["writable"] != true {
+        return Err("TUF Control must own writable platform and cooling controls");
+    }
+    let before = serde_json::from_value(cooling["observed"].clone())
+        .map_err(|_| "Cooling observations are unavailable")?;
+    let expected = decision.activation(before)?;
+    if cooling["source"] != expected.source.as_str()
+        || cooling["revision"] != expected.revision
+        || cooling["workloads"][&expected.workload] != json!(expected.target)
+    {
+        return Err("Cooling preview no longer matches the workload, revision or power source");
+    }
+    Ok(expected)
 }
 
 impl Controller {
@@ -348,9 +383,15 @@ impl Controller {
         self.paths.legacy_clear()?;
         self.refresh()?;
         let current = self.explain(&self.status()?, None, None)?;
-        if tuf_protocol::automation::manual_activation(&current).as_ref() != Some(expected) {
+        let proposal = tuf_protocol::automation::selected_activation(
+            &current,
+            &expected.workload,
+            expected.revision,
+        )
+        .map_err(Error::other)?;
+        if &proposal != expected {
             return Err(Error::other(
-                "stale or blocked manual workload; review the current selection",
+                "platform or cooling observations or target changed; review the current proposal",
             ));
         }
         let request = tuf_protocol::Request::CoolingApply {

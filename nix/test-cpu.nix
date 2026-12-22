@@ -301,15 +301,19 @@ in pkgs.testers.runNixOSTest {
     activate = f'workload activate desk {revision}'
     apply = activate+' --apply'
     machine.fail(op(apply))
-    for selection in ['pin desk','select desk 5','select balanced']:
-        machine.succeed(op('automation preview '+selection))
-        machine.fail(op(apply))
+    for selection,reason in [('pin desk','Pinned'),('select desk 5','Timed'),('select balanced','CPU')]:
+        blocked=json.loads(machine.succeed(op('automation preview '+selection)))
+        message=blocked['coverage']['activation_blocker']
+        assert reason in message and 'Manual activation blocked: '+message in blocked['lines'],blocked
+        assert not blocked['coverage']['activation_available'] and 'manual_activation' not in blocked,blocked
+        refusal=machine.fail(op(apply)+' 2>&1')
+        assert ('not selected' if reason=='CPU' else message) in refusal,refusal
     selection = json.loads(machine.succeed(op('automation preview select desk')))
     assert selection['coverage']['activation_available'] and not selection['applied'],selection
     proposal = json.loads(machine.succeed(op(activate)))
     assert proposal['preview']==selection['manual_activation'] and not proposal['applied'],proposal
     assert proposal['preview']['target']==dict(profile='quiet',curves=None),proposal
-    machine.fail(op(f'workload activate desk {revision+1} --apply'))
+    assert 'revision changed' in machine.fail(op(f'workload activate desk {revision+1} --apply')+' 2>&1')
     machine.fail(op(f'workload activate balanced {revision} --apply'))
     machine.fail('flock -n /run/tuf-control.lock '+op(apply))
     profile = '/run/cpu/sys/firmware/acpi/platform_profile'

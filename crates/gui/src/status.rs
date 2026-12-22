@@ -635,6 +635,9 @@ mod tests {
         data["automation"] = json!({"manual_activation":selection,"mode":"managed","persisted":true,"preview_only":true,
             "decision":{"reason":"manual","workload":"desk"},"source":"ac","revision":2,"age_ms":1});
         assert!(central(data.clone()).permits(&req));
+        let mut blocked = data.clone();
+        blocked["automation"]["coverage"] = json!({"activation_blocker":"Timed selection"});
+        assert!(!central(blocked).permits(&req));
         for (path, new) in [
             ("/mode", json!("observe")),
             ("/age_ms", json!(15_000)),

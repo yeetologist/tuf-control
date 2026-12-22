@@ -16,36 +16,58 @@ pub struct Activation {
 }
 
 impl Simulation {
-    #[must_use]
-    pub fn activation(&self, before: State) -> Option<Activation> {
-        let Decision::Manual { workload } = &self.decision else {
-            return None;
+    #[doc = include_str!("../../docs/activation.md")]
+    pub fn activation(&self, before: State) -> Result<Activation, &'static str> {
+        let workload = match &self.decision {
+            Decision::Manual { workload } => workload,
+            Decision::Pinned { .. } => {
+                return Err("Pinned selections are preview only; choose Until source change");
+            }
+            _ => return Err("Select a workload manually until the power source changes"),
         };
-        let work = self.snapshot.as_ref()?;
-        if self.source != PowerSource::Ac
-            || !matches!(
-                self.manual_lifetime,
-                Some(Lifetime::UntilSourceChange(PowerSource::Ac))
-            )
-            || self.manual_expired
+        if self.source != PowerSource::Ac {
+            return Err("Manual activation requires conventional AC power");
+        }
+        if matches!(self.manual_lifetime, Some(Lifetime::UntilMs(_))) {
+            return Err("Timed selections are preview only; choose Until source change");
+        }
+        let work = self.snapshot.as_ref().ok_or("No resolved workload")?;
+        if !matches!(
+            self.manual_lifetime,
+            Some(Lifetime::UntilSourceChange(PowerSource::Ac))
+        ) || self.manual_expired
             || &work.workload_id != workload
             || work.source != self.source
             || work.store_revision == 0
-            || work.dynamic_boost_trial
-            || !matches!(work.platform, Resolved::Set(_))
-            || !matches!(work.cpu, Resolved::Unmanaged)
-            || !matches!(work.gpu, Resolved::Unmanaged)
-            || !matches!(work.display_hz, Resolved::Unmanaged)
-            || work
-                .required
-                .iter()
-                .any(|domain| !matches!(domain, Domain::Platform | Domain::Cooling))
         {
-            return None;
+            return Err("Select the current saved AC workload again");
         }
-        let target = Target::from_workload(work, before.profile)?;
-        target.resolve(before)?;
-        Some(Activation {
+        if work.dynamic_boost_trial {
+            return Err("Dynamic Boost trials cannot run as part of a workload");
+        }
+        if !matches!(work.platform, Resolved::Set(_)) {
+            return Err("The workload must set a platform profile");
+        }
+        if !matches!(work.cpu, Resolved::Unmanaged) {
+            return Err("Manual activation requires unmanaged CPU settings");
+        }
+        if !matches!(work.gpu, Resolved::Unmanaged) {
+            return Err("Manual activation requires unmanaged GPU settings");
+        }
+        if !matches!(work.display_hz, Resolved::Unmanaged) {
+            return Err("Manual activation requires unmanaged display settings");
+        }
+        if work
+            .required
+            .iter()
+            .any(|domain| !matches!(domain, Domain::Platform | Domain::Cooling))
+        {
+            return Err("Only platform and cooling may be required");
+        }
+        let target = Target::from_workload(work, before.profile)
+            .ok_or("The workload must set factory or custom cooling")?;
+        target.resolve(before).ok_or("Invalid cooling target")?;
+        Ok(Activation {
             workload: workload.clone(),
             revision: work.store_revision,
             source: work.source,

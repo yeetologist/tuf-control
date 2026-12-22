@@ -145,6 +145,8 @@ pub fn central_lines(result: &Simulation, report: &Value) -> Vec<String> {
                     "factory fans"
                 }
             ));
+        } else if let Some(reason) = report["coverage"]["activation_blocker"].as_str() {
+            rows.push(format!("Manual activation blocked: {reason}"));
         } else {
             rows.push("Cached checks only · Whole-workload activation unavailable".into());
         }
@@ -282,7 +284,8 @@ impl Timeline {
 pub fn manual_activation(report: &Value) -> Option<tuf_core::automation::Activation> {
     let expected: tuf_core::automation::Activation =
         serde_json::from_value(report.get("manual_activation")?.clone()).ok()?;
-    (report["mode"] == "managed"
+    (report["coverage"]["activation_blocker"].is_null()
+        && report["mode"] == "managed"
         && report["preview_only"] == true
         && report["persisted"] == true
         && report["revision"] == expected.revision
@@ -292,4 +295,24 @@ pub fn manual_activation(report: &Value) -> Option<tuf_core::automation::Activat
         && report["decision"]["workload"] == expected.workload
         && matches!(report["age_ms"].as_u64(), Some(0..15_000)))
     .then_some(expected)
+}
+
+#[doc = include_str!("../docs/activation.md")]
+pub fn selected_activation(
+    report: &Value,
+    workload: &str,
+    revision: u64,
+) -> Result<tuf_core::automation::Activation, String> {
+    if report["revision"] != revision {
+        return Err("policy revision changed; check tufctl explain".into());
+    }
+    if report["decision"]["workload"] != workload {
+        return Err("requested workload is not selected; check tufctl explain".into());
+    }
+    manual_activation(report).ok_or_else(|| {
+        let reason = report["coverage"]["activation_blocker"]
+            .as_str()
+            .unwrap_or("no current manual AC platform and cooling proposal");
+        format!("{reason}; check tufctl explain")
+    })
 }

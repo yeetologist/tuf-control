@@ -367,7 +367,7 @@ fn manual_activation_never_skips_other_domains_or_the_ac_variant() {
         workload: "gaming".into(),
         lifetime: Lifetime::UntilSourceChange(PowerSource::Ac),
     });
-    assert!(s.simulate(&store).unwrap().activation(before).is_none());
+    assert!(s.simulate(&store).unwrap().activation(before).is_err());
     let w = store.workloads.get_mut("gaming").unwrap();
     w.base.cpu = CpuPolicy::Unmanaged;
     w.base.gpu = GpuPolicy::Unmanaged;
@@ -397,7 +397,7 @@ fn manual_activation_never_skips_other_domains_or_the_ac_variant() {
             .unwrap()
             .variants
             .insert(PowerSource::Ac, serde_json::from_value(variant).unwrap());
-        assert!(s.simulate(&candidate).unwrap().activation(before).is_none());
+        assert!(s.simulate(&candidate).unwrap().activation(before).is_err());
     }
     store
         .workloads
@@ -405,7 +405,7 @@ fn manual_activation_never_skips_other_domains_or_the_ac_variant() {
         .unwrap()
         .required
         .push(Domain::Cpu);
-    assert!(s.simulate(&store).unwrap().activation(before).is_none());
+    assert!(s.simulate(&store).unwrap().activation(before).is_err());
 }
 
 #[test]

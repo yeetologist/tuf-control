@@ -160,3 +160,31 @@ Example entry for the `workloads` object of a v2 store, not a full policy file:
 The dashboard binds confirmation to the full proposal. The CLI requires the workload ID and saved revision and obtains a fresh matching proposal from `Explain` on each invocation. Both use the trusted central socket. Under the writer and process locks `Controller::activate` checks legacy interruption and undervolt markers, refreshes observations, recomputes the current decision and compares the complete expected proposal, including source, revision, observed fan tables and target. `Paths::thermal_locked` checks the policy again and uses the [existing thermal transaction](cooling.md) for writer and source checks, journal, paired readback and bounded failure recovery. No second writer or replay on power events, resume, shutdown or restart. A matching target returns `changed: false`. The transaction receipt is not ongoing ownership, fan motion or a guarantee that settings will persist. The preview and its lifetime do not own a restoration job.
 
 Tests: `server/tests/activation.rs` uses an AC variant overriding Balanced to Quiet. It covers wrong mode, forged target, competing lock, stale revision and fan context, interruption, manual release, pin, timer, AC loss and return, successful receipt and no-op readback. `nix/test-cpu.nix` checks the installed unprivileged CLI with a synthetic Desk entry, refusal without selection, ID and revision mismatches, no writes on preview, Balanced → Quiet, unchanged repeat, release without restore and explicit return to factory Balanced. The guest checks that no SMU call or CPU journal appears. GUI coverage checks proposal matching and permissions, not physical clicks. No laptop workload activation, automatic switching or cross-domain restoration verified.
+
+
+## Manual activation explanations
+
+`coverage.blockers` describes the cached domain plan, not permission to start
+a transaction. In the Managed guest a pinned Desk preview had an empty list
+but no proposal. Neither client said why. `coverage.activation_blocker` now
+reports the first unmet manual requirement for a selected workload. It is
+absent when a proposal is available. If nothing is selected `coverage` stays
+null; use the decision reason instead.
+
+`State::eligibility` checks confirmation, persistence, command and window
+preview context. `controller::automation::activation` checks Managed ownership
+and the cached thermal target. `Simulation::activation` checks the selection
+and **resolved** variant. For example, pinned or timed Desk is preview only;
+source-scoped Balanced requests CPU control and cannot be partially applied.
+No extra probes, policy writes or new eligible domains were added.
+
+Quick Settings and `tufctl explain` use `central_lines`. Both the CLI and
+the daemon use `selected_activation` to distinguish a changed policy revision,
+a different selection and an unavailable proposal. The daemon still refreshes
+and compares the entire proposal under the transaction lock. A changed target
+or observation requires review, not an automatic retry.
+
+`server/tests/activation.rs` exercises stale requests and wake confirmation.
+`nix/test-cpu.nix` checks explanations and CLI refusals before applying the
+eligible Desk variant. GUI permission tests reject a contradictory proposal;
+the guest does not physically operate Quick Settings or the laptop.

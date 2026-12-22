@@ -289,13 +289,8 @@ fn activation(args: &[&str]) -> Result<Value> {
     }
     let revision: u64 = revision.parse().map_err(Error::other)?;
     let report = call(Request::Explain {})?;
-    let expected = tuf_protocol::automation::manual_activation(&report)
-        .filter(|e| e.workload == *id && e.revision == revision)
-        .ok_or_else(|| {
-            Error::other(
-                "select a saved AC platform and cooling workload first; check tufctl explain",
-            )
-        })?;
+    let expected = tuf_protocol::automation::selected_activation(&report, id, revision)
+        .map_err(Error::other)?;
     if flags.is_empty() {
         return Ok(json!({"preview":expected,"applied":false,"automatic_restore":false}));
     }
