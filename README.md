@@ -144,6 +144,12 @@ With `managedCpu` enabled, use `tufctl bench sensors --json` or **CPU → Check 
 
 For a [short observation window](docs/evidence/benchmarks.md#cpu-starting-conditions), use `tufctl bench window --json` or **CPU → Check CPU conditions · 1 s**. This requires conventional AC and both fans turning. It checks five samples, including temperature range and minimum fan speeds, while excluding other controller transactions. The window and supervised baseline check [all 16 CPU scaling limits](docs/evidence/benchmarks.md#cpu-scaling-bounds) throughout sampling and compare [GPU and display observations](docs/evidence/benchmarks.md#display-changes-during-cpu-measurements) at their boundaries. A detected change, [observed system wake](docs/evidence/benchmarks.md#wake-during-supervision) or incomplete window gives no result. Unconfirmed routing is not evidence of a matching graphics configuration. No settings change, load, automatic retry or permission to run a benchmark.
 
+### Compare a saved CPU target with current limits
+
+In Managed with `managedCpu`, use `tufctl bench candidate ID REVISION --probe --json` with a saved workload ID and its current store revision. In the CPU dashboard choose **Preview** for that workload, then **Compare CPU target · Probe SMU only**. This is separate from **Confirm CPU settings**, which writes hardware.
+
+The [candidate check](docs/evidence/benchmarks.md#cpu-candidate-preflight) requires conventional AC, matching cooling, confirmed GPU routing and a zero-CO target. It actively reads SMU limits twice and reports `observed` separately from `requested`. It does not start a load, apply settings, verify rollback or grant permission to run a comparison. Current CO is unknown.
+
 ### Supervised CPU baseline (Managed, explicit CPU load)
 
 With `managedCpu` enabled, **CPU → CPU baseline… → Confirm CPU stress** or `tufctl bench baseline --confirm-stress --json` starts a [single-thread CPU baseline](docs/evidence/benchmarks.md#supervised-cpu-baseline). This runs real work, unlike `bench window`. Save work, stay on conventional AC, keep vents clear and supervise. Never use sudo. Cancel in the dashboard or interrupt the CLI with Ctrl+C. An interrupted run has no result; do not automatically retry.

@@ -211,7 +211,7 @@ impl Paths {
         }
         Ok(())
     }
-    fn ryzen(&self) -> Result<Ryzen<'_>> {
+    pub(super) fn ryzen(&self) -> Result<Ryzen<'_>> {
         let program = self
             .ryzen
             .as_deref()

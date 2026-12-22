@@ -243,6 +243,7 @@ fn is_central_only(req: &Request) -> bool {
             | Request::BenchmarkHistory {}
             | Request::BenchmarkSensors {}
             | Request::BenchmarkWindow {}
+            | Request::BenchmarkCandidate { .. }
             | Request::BenchmarkBaseline {}
             | Request::CpuStatus
             | Request::CpuProbe

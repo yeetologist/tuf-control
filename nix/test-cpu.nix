@@ -29,6 +29,10 @@ let
     case "$*" in
       --info)
         read -r stapm slow fast temp < limits
+        if test -s drift-next; then
+          echo '64 70 80 93' > limits
+          : > drift-next
+        fi
         printf '| STAPM LIMIT | %s.000 | stapm-limit |\n' "$stapm"
         printf '| PPT LIMIT FAST | %s.000 | fast-limit |\n' "$fast"
         printf '| PPT LIMIT SLOW | %s.000 | slow-limit |\n' "$slow"
@@ -333,11 +337,34 @@ in pkgs.testers.runNixOSTest {
     machine.succeed(f"test ! -e {smu}/commands && test ! -e {journal}")
     machine.succeed("echo 2700 > /run/cpu/sys/class/hwmon/hwmon4/fan1_input; tuf-controld power-event")
     machine.wait_until_succeeds(op("cpu workload balanced"), timeout=10)
+    machine.succeed('echo Tctl >/run/cpu/sys/class/hwmon/hwmon2/temp1_label')
+    candidate = f'bench candidate balanced {revision} --probe'
+    machine.fail(op(f'bench candidate balanced {revision}'))
+    machine.fail(op(candidate+' --apply'))
+    machine.fail(op(f'bench candidate balanced {revision+1} --probe'))
+    machine.fail(op(f'bench candidate gaming {revision} --probe'))
+    machine.fail('flock -n /run/tuf-control.lock '+op(candidate))
+    machine.succeed(f'test ! -e {smu}/commands && test ! -e {journal}')
+    check = json.loads(machine.succeed(op(candidate)))
+    assert check['kind']=='cpu_benchmark_candidate' and check['revision']==revision,check
+    assert check['window']['samples']==5 and check['graphics']['routing']=='AsusMuxDgpu',check
+    assert check['observed']['limits']==dict(stapm_w=65,slow_ppt_w=70,fast_ppt_w=80,tctl_c=93),check
+    assert check['requested']['limits']==dict(stapm_w=20,slow_ppt_w=20,fast_ppt_w=25,tctl_c=80),check
+    assert check['observed']['frequency']==run['frequency'],check
+    assert all(p['epp']=='balance_power' for p in check['requested']['frequency']['policies'])
+    assert check['co_readback'] is None and not any(check[k] for k in ['applied','run_available','started','restoration_verified'])
+    assert machine.succeed(f'cat {smu}/commands').splitlines()==['--info']*2
+    machine.succeed(f'echo 1 >{smu}/drift-next')
+    assert 'limits or policy changed' in machine.fail(op(candidate)+' 2>&1')
+    assert machine.succeed(f'cat {smu}/commands').splitlines()==['--info']*4
+    machine.succeed(f"test ! -e {journal} && grep -qx '64 70 80 93' {smu}/limits && echo '65 70 80 93' >{smu}/limits")
+    assert history()==report
     assert cpu("probe")["observed_limits"]["fast_ppt_w"] == 80
     result = cpu("workload balanced --apply")
     assert result["stage"] == "applied" and result["co_readback"] is None, result
     machine.succeed(f"grep -qx '20 20 25 80' {smu}/limits && grep -qx balance_power {freq}/policy0/energy_performance_preference")
     machine.fail(op("cooling factory quiet --apply"))
+    assert 'active command, CPU or charging session' in machine.fail(op(candidate)+' 2>&1')
     assert 'active command, CPU or charging session' in machine.fail(op('bench window')+' 2>&1')
     assert 'active command, CPU or charging session' in machine.fail(op(baseline)+' 2>&1')
     assert decision() == "exclusive", decision()

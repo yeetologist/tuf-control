@@ -54,6 +54,7 @@ automation simulate|replay FILE [--policy STORE] (offline preview only)
 Legacy only: automation enable|disable|map BATTERY USB_C AC
 undervolt lock|allow-experimental|restore-experimental|reset
 bench history | bench sensors | bench window (Managed CPU observations only) | bench compare FILE [--policies BASELINE CANDIDATE] (offline fixed-work comparison only)
+bench candidate ID REVISION --probe (active SMU readback only; no settings or load)
 bench baseline --confirm-stress (Managed, 32 single-thread CPU batches at current settings, no sudo)
 recover safe|restore | benchmark [tuf-bench args]";
 fn main() -> ExitCode {
@@ -148,6 +149,12 @@ fn bench(args: &[&str], interactive: bool) -> Result<()> {
         ["history"] => call(Request::BenchmarkHistory {})?,
         ["sensors"] => call(Request::BenchmarkSensors {})?,
         ["window"] => call(Request::BenchmarkWindow {})?,
+        ["candidate", id, revision, "--probe"] if tuf_core::valid_id(id) => {
+            call(Request::BenchmarkCandidate {
+                workload: (*id).to_owned(),
+                revision: revision.parse().map_err(Error::other)?,
+            })?
+        }
         ["baseline", "--confirm-stress"] => {
             benchmark::run(&std::sync::atomic::AtomicBool::new(false))?
         }
@@ -170,7 +177,7 @@ fn bench(args: &[&str], interactive: bool) -> Result<()> {
         }
         _ => {
             return Err(Error::other(
-                "bench history | bench sensors | bench window | bench baseline --confirm-stress | bench compare FILE [--policies BASELINE CANDIDATE]",
+                "bench history | bench sensors | bench window | bench candidate ID REVISION --probe | bench baseline --confirm-stress | bench compare FILE [--policies BASELINE CANDIDATE]",
             ));
         }
     };

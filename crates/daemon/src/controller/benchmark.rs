@@ -133,6 +133,13 @@ fn wait(socket: &UnixStream, ms: u64) -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+enum Observation<'a> {
+    Window,
+    Baseline,
+    Candidate { workload: &'a str, revision: u64 },
+}
+
 impl Controller {
     fn check_wake(&self, generation: u64) -> Result<()> {
         if self.wake_generation.load(Ordering::Acquire) != generation {
@@ -160,17 +167,29 @@ impl Controller {
     }
 
     pub(crate) fn benchmark_window(&self, socket: &UnixStream) -> Result<Value> {
-        self.observe(socket, false)
+        self.observe(socket, Observation::Window)
     }
 
     pub(crate) fn benchmark_baseline(&self, socket: &UnixStream) -> Result<Value> {
         if rustix::net::sockopt::socket_peercred(socket)?.uid.is_root() {
             return Err(Error::other("CPU baseline requires an unprivileged client"));
         }
-        self.observe(socket, true)
+        self.observe(socket, Observation::Baseline)
     }
 
-    fn observe(&self, socket: &UnixStream, run: bool) -> Result<Value> {
+    pub(crate) fn benchmark_candidate(
+        &self,
+        socket: &UnixStream,
+        workload: &str,
+        revision: u64,
+    ) -> Result<Value> {
+        if !tuf_core::valid_id(workload) || revision == 0 {
+            return Err(Error::other("expected saved workload and revision"));
+        }
+        self.observe(socket, Observation::Candidate { workload, revision })
+    }
+
+    fn observe(&self, socket: &UnixStream, request: Observation<'_>) -> Result<Value> {
         if self.mode != "managed" || self.paths.ryzen.is_none() || !self.paths.cooling {
             return Err(Error::other("requires Managed with CPU control enabled"));
         }
@@ -215,7 +234,21 @@ impl Controller {
         check()?;
         wait(socket, 0)?;
         self.check_wake(generation)?;
-        if run {
+        if let Observation::Candidate { workload, revision } = request {
+            let display = display
+                .as_ref()
+                .filter(|d| d.routing().is_some())
+                .ok_or_else(|| Error::other("unconfirmed GPU routing"))?;
+            return self.probe_candidate(
+                socket,
+                (workload, revision),
+                &baseline,
+                &observation,
+                display,
+                generation,
+            );
+        }
+        if matches!(request, Observation::Baseline) {
             let history =
                 history::History::begin(&self.paths, &baseline, &observation, display.as_ref())?;
             let result = self.collect_baseline(
@@ -243,6 +276,56 @@ impl Controller {
 }
 
 impl Controller {
+    fn probe_candidate(
+        &self,
+        socket: &UnixStream,
+        (workload, revision): (&str, u64),
+        baseline: &Conditions,
+        observation: &Window,
+        display: &tuf_core::benchmark::DisplayContext,
+        generation: u64,
+    ) -> Result<Value> {
+        let (store, _) = self.paths.load_policy()?;
+        let target = tuf_core::benchmark::candidate(
+            &store,
+            workload,
+            revision,
+            baseline.cooling,
+            &baseline.frequency,
+        )
+        .map_err(Error::other)?;
+        let ryzen = self.paths.ryzen()?;
+        let observed = ryzen.limits()?;
+        if !observed.restorable() {
+            return Err(Error::other("observed CPU limits outside snapshot bounds"));
+        }
+        self.window_guard()?;
+        self.check_wake(generation)?;
+        observation
+            .check_start(self.checked_temperature(baseline)?)
+            .map_err(Error::other)?;
+        wait(socket, 0)?;
+        if ryzen.limits()? != observed || self.paths.load_policy()?.0 != store {
+            return Err(Error::other(
+                "CPU limits or policy changed during preflight",
+            ));
+        }
+        self.paths.check_display(Some(display))?;
+        self.window_guard()?;
+        observation
+            .check_start(self.checked_temperature(baseline)?)
+            .map_err(Error::other)?;
+        wait(socket, 0)?;
+        self.check_wake(generation)?;
+        Ok(
+            json!({"kind":"cpu_benchmark_candidate","workload":workload,"revision":revision,
+                "observed":{"frequency":baseline.frequency,"limits":observed},"requested":target,
+                "source":"ac","cooling":baseline.cooling,"graphics":display,"window":observation,
+                "scaling_bounds_khz":baseline.scaling_bounds_khz,"co_readback":null,
+                "started":false,"applied":false,"run_available":false,"restoration_verified":false}),
+        )
+    }
+
     fn checked_temperature(&self, expected: &Conditions) -> Result<u32> {
         if self.paths.benchmark_conditions()? != *expected {
             return Err(Error::other("CPU environment changed during baseline"));

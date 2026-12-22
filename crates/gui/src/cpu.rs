@@ -253,6 +253,22 @@ impl Panel {
         if let Some(p) = &self.cpu_preview
             && cpu_preview(info, &p.id).is_ok_and(|fresh| fresh == *p)
         {
+            let request = Request::BenchmarkCandidate {
+                workload: p.id.clone(),
+                revision: p.revision,
+            };
+            if self.controller.permits(&request) {
+                view = view.child(button(
+                    "bench-candidate",
+                    "Compare CPU target · Probe SMU only",
+                    false,
+                    cx,
+                    move |s, c| {
+                        s.cpu_preview = None;
+                        s.send(request.clone(), c);
+                    },
+                ));
+            }
             let preview = p.clone();
             let negative = p.settings.curve_optimizer_steps < 0;
             let confirm = button(

@@ -162,6 +162,10 @@ impl Controller {
         ) {
             return matches!(self, Self::Central(s) if s.fresh() && s.data["mode"] == "managed" && s.data["supported"] == true && s.data["cpu"]["backend_enabled"] == true);
         }
+        if let Request::BenchmarkCandidate { workload, revision } = request {
+            return matches!(self, Self::Central(s) if s.permits_cpu(&Request::CpuProbe) && *revision > 0 &&
+                tuf_protocol::cpu_preview(&s.data["cpu"], workload).is_ok_and(|p| p.revision == *revision && p.settings.curve_optimizer_steps == 0));
+        }
         if let Request::WorkloadActivate { expected } = request {
             return matches!(self, Self::Central(s) if s.managed()
                 && tuf_protocol::automation::manual_activation(&s.data["automation"]).as_ref() == Some(expected));
@@ -292,7 +296,12 @@ fn request(req: Request) -> Result<(String, Option<Value>), String> {
     let v = call(req).map_err(|e| e.to_string())?;
     let mut message = if matches!(
         v["kind"].as_str(),
-        Some("cpu_benchmark_history" | "cpu_benchmark_sensors" | "cpu_benchmark_window")
+        Some(
+            "cpu_benchmark_history"
+                | "cpu_benchmark_sensors"
+                | "cpu_benchmark_window"
+                | "cpu_benchmark_candidate"
+        )
     ) {
         tuf_protocol::benchmark::sensor_summary(&v)
     } else if accessory {
@@ -586,6 +595,31 @@ mod tests {
             data,
             requested: BootInstant::now(),
         })
+    }
+
+    #[test]
+    fn candidate_needs_a_fresh_saved_cpu_preview_and_explicit_probe_access() {
+        let mut data = managed();
+        let fan = json!({"enabled":false,"temp_c":vec![0;8],"pwm":vec![0;8]});
+        data["cpu"] = json!({"backend_enabled":true,"can_probe":true,"source":"ac","revision":2,
+            "frequency":{"boost":false,"policies":[]},"cooling":{"profile":"balanced","cpu":fan,"gpu":fan},
+            "previews":{"desk":tuf_core::policy::CpuSettings::default()}});
+        let request = Request::BenchmarkCandidate {
+            workload: "desk".into(),
+            revision: 2,
+        };
+        assert!(central(data.clone()).permits(&request));
+        for (path, value) in [
+            ("/mode", json!("observe")),
+            ("/age_ms", json!(15_000)),
+            ("/cpu/can_probe", json!(false)),
+            ("/cpu/revision", json!(3)),
+            ("/cpu/previews/desk/curve_optimizer_steps", json!(-5)),
+        ] {
+            let mut changed = data.clone();
+            *changed.pointer_mut(path).unwrap() = value;
+            assert!(!central(changed).permits(&request));
+        }
     }
 
     #[test]

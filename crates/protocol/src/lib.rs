@@ -57,6 +57,10 @@ pub enum Request {
     BenchmarkHistory {},
     BenchmarkSensors {},
     BenchmarkWindow {},
+    BenchmarkCandidate {
+        workload: String,
+        revision: u64,
+    },
     BenchmarkBaseline {},
     CpuStatus,
     CpuProbe,
@@ -210,6 +214,7 @@ fn submit(request: Request, timeout: Duration) -> Result<UnixStream> {
         Request::BenchmarkHistory {}
             | Request::BenchmarkSensors {}
             | Request::BenchmarkWindow {}
+            | Request::BenchmarkCandidate { .. }
             | Request::BenchmarkBaseline {}
             | Request::Explain {}
             | Request::CommandPreview { .. }
@@ -293,6 +298,7 @@ fn reject_unknown() -> Result<()> {
         r#"{"version":1,"request":{"op":"benchmark_baseline","batches":1}}"#,
         r#"{"version":1,"request":{"op":"benchmark_history","clear":true}}"#,
         r#"{"version":1,"request":{"op":"benchmark_window","duration":50}}"#,
+        r#"{"version":1,"request":{"op":"benchmark_candidate","workload":"balanced","revision":1,"apply":true}}"#,
         r#"{"version":1,"request":{"op":"benchmark_sensors","apply":true}}"#,
         r#"{"version":1,"request":{"op":"command_preview","workload":"gaming","argv":["exec"]}}"#,
         r#"{"version":1,"request":{"op":"workload_activate","workload":"gaming","apply":true}}"#,

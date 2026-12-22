@@ -152,8 +152,35 @@ fn history_summary(data: &Value) -> String {
     lines.join("\n")
 }
 
+fn cpu_state(data: &Value) -> String {
+    let limits = &data["limits"];
+    let frequency = &data["frequency"];
+    let mut epps = std::collections::BTreeSet::new();
+    for policy in frequency["policies"].as_array().into_iter().flatten() {
+        epps.insert(policy["epp"].as_str().unwrap_or("?"));
+    }
+    format!(
+        "{}/{}/{} W, {} °C, boost {}, EPP {}",
+        limits["stapm_w"],
+        limits["slow_ppt_w"],
+        limits["fast_ppt_w"],
+        limits["tctl_c"],
+        frequency["boost"],
+        epps.into_iter().collect::<Vec<_>>().join("/")
+    )
+}
+
 #[must_use]
 pub fn sensor_summary(data: &Value) -> String {
+    if data["kind"] == "cpu_benchmark_candidate" {
+        return format!(
+            "CPU only · {} revision {} · Observed {} → requested {} · CO unknown · No run, apply or verified restore",
+            data["workload"],
+            data["revision"],
+            cpu_state(&data["observed"]),
+            cpu_state(&data["requested"])
+        );
+    }
     if data["kind"] == "cpu_benchmark_history" {
         return history_summary(data);
     }
@@ -210,6 +237,20 @@ pub fn sensor_summary(data: &Value) -> String {
         number(&data["fan_rpm"][0]),
         number(&data["fan_rpm"][1])
     )
+}
+
+#[test]
+fn candidate_summary_separates_observed_and_requested_limits() {
+    let observed = json!({"limits":{"stapm_w":65,"slow_ppt_w":70,"fast_ppt_w":80,"tctl_c":93},
+        "frequency":{"boost":false,"policies":[{"epp":"power"},{"epp":"balance_power"}]}});
+    let mut requested = observed.clone();
+    requested["limits"]["stapm_w"] = json!(20);
+    let text = sensor_summary(
+        &json!({"kind":"cpu_benchmark_candidate","workload":"balanced","revision":2,
+        "observed":observed,"requested":requested}),
+    );
+    assert!(text.contains("Observed 65/70/80 W") && text.contains("requested 20/70/80 W"));
+    assert!(text.contains("balance_power/power") && text.contains("CO unknown"));
 }
 
 #[test]

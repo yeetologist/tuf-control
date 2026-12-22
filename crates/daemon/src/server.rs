@@ -49,6 +49,9 @@ fn serve(mut socket: UnixStream, controller: &Controller) -> Result<()> {
     let reply = match receive(&mut socket).and_then(|req| match req {
         Request::BenchmarkBaseline {} => controller.benchmark_baseline(&socket),
         Request::BenchmarkWindow {} => controller.benchmark_window(&socket),
+        Request::BenchmarkCandidate { workload, revision } => {
+            controller.benchmark_candidate(&socket, &workload, revision)
+        }
         Request::CommandPreview { workload } => controller.command_preview(&workload, &socket),
         _ => controller.handle(&req),
     }) {

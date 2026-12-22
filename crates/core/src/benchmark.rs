@@ -5,6 +5,8 @@ mod session;
 pub mod window;
 
 use crate::{
+    cooling::State,
+    cpu::{Frequency, Preview, Snapshot},
     graphics::Mode,
     policy::{
         CpuSettings, Epp, PlatformProfile, PolicyStore, PowerSource, Resolved, ResolvedCooling,
@@ -19,6 +21,35 @@ pub const BASELINE_BATCHES: u8 = 32;
 pub const BASELINE_FIXTURE: &str = "pbkdf2-sha256-10k-ring-v1";
 pub const MAX_BATCH_MS: u64 = 500;
 pub const MAX_RUN_MS: u64 = 10_000;
+
+#[doc=include_str!("../docs/benchmark.md")]
+pub fn candidate(
+    store: &PolicyStore,
+    id: &str,
+    revision: u64,
+    cooling: State,
+    frequency: &Frequency,
+) -> Result<Snapshot, &'static str> {
+    if revision == 0 || revision != store.revision || !store.valid() {
+        return Err("expected the current saved policy revision");
+    }
+    let work = store.workloads.get(id).ok_or("unknown workload")?;
+    let resolved = store
+        .resolve_workload(id, work, PowerSource::Ac, false)
+        .map_err(|_| "invalid AC workload")?;
+    let preview = Preview::resolve(&resolved, cooling, frequency)
+        .ok_or("incompatible CPU target, cooling or authorization")?;
+    if preview.settings.curve_optimizer_steps != 0 || resolved.dynamic_boost_trial {
+        return Err("benchmark candidates exclude CO tuning and Dynamic Boost trials");
+    }
+    let target = frequency
+        .target(preview.settings)
+        .ok_or("unsupported CPU settings")?;
+    Ok(Snapshot {
+        frequency: target,
+        limits: preview.settings.into(),
+    })
+}
 
 const CUTOFF_MC: u32 = 92_000;
 const START_SPAN_MC: u32 = 3000;
@@ -376,6 +407,59 @@ mod tests {
         other = store.clone();
         other.presets.cpu.insert("build".into(), settings);
         assert!(result.check_policies(&store, &other).is_err());
+    }
+
+    #[test]
+    fn candidate_never_substitutes_a_clamped_offset_or_changes_cooling() {
+        use crate::policy::{CpuPolicy, Layer};
+        let fan = json!({"enabled":false,"temp_c":vec![0;8],"pwm":vec![0;8]});
+        let cooling =
+            serde_json::from_value(json!({"profile":"balanced","cpu":fan,"gpu":fan})).unwrap();
+        let frequency = serde_json::from_value(json!({"boost":false,"policies":[{
+            "boost":false,"driver":"amd-pstate-epp","governor":"powersave","epp":"power","available":["power","balance_power"]
+        }]})).unwrap();
+        let mut store = PolicyStore {
+            revision: 4,
+            ..PolicyStore::default()
+        };
+        let target =
+            |store: &PolicyStore, id, revision| candidate(store, id, revision, cooling, &frequency);
+        let balanced = target(&store, "balanced", 4).unwrap();
+        assert_eq!(balanced.limits.stapm_w, 20);
+        assert_eq!(balanced.frequency.policies[0].epp, "balance_power");
+        for (id, revision) in [
+            ("balanced", 0),
+            ("balanced", 3),
+            ("missing", 4),
+            ("gaming", 4),
+        ] {
+            assert!(target(&store, id, revision).is_err());
+        }
+        let mut ac = Layer {
+            cpu: CpuPolicy::Inline(CpuSettings {
+                curve_optimizer_steps: -5,
+                ..CpuSettings::default()
+            }),
+            ..Layer::default()
+        };
+        store
+            .workloads
+            .get_mut("balanced")
+            .unwrap()
+            .variants
+            .insert(PowerSource::Ac, ac.clone());
+        assert!(target(&store, "balanced", 4).is_err());
+        store.permissions.allow_undervolt = true;
+        assert!(target(&store, "balanced", 4).is_err());
+        ac.cpu = CpuPolicy::Inherit;
+        ac.dynamic_boost_trial = Some(true);
+        store
+            .workloads
+            .get_mut("balanced")
+            .unwrap()
+            .variants
+            .insert(PowerSource::Ac, ac);
+        assert!(target(&store, "balanced", 4).is_err());
     }
 
     #[test]
