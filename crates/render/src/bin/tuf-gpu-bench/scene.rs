@@ -228,7 +228,7 @@ mod tests {
             scene.verify(n)?;
             assert!(scene.verify(n + 1).is_err());
         }
-        let report = crate::measure(|| Ok(()), &scene)?;
+        let report = crate::measure(|| Ok(None), &scene, crate::gpu::Mode::Quick)?;
         assert!(
             report["duration_us"]
                 .as_u64()

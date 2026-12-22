@@ -28,7 +28,7 @@ fn receive(socket: &mut UnixStream) -> Result<Request> {
             let request = decode(&bytes[..])?;
             if matches!(
                 request,
-                Request::BenchmarkBaseline {} | Request::BenchmarkGpu {}
+                Request::BenchmarkBaseline {} | Request::BenchmarkGpu { .. }
             ) {
                 return Err(Error::other("baseline requires an open stream"));
             }
@@ -43,7 +43,7 @@ fn receive(socket: &mut UnixStream) -> Result<Request> {
             let request = decode(&bytes[..])?;
             if !matches!(
                 request,
-                Request::BenchmarkBaseline {} | Request::BenchmarkGpu {}
+                Request::BenchmarkBaseline {} | Request::BenchmarkGpu { .. }
             ) {
                 return Err(Error::other("unexpected duplex request"));
             }
@@ -54,7 +54,7 @@ fn receive(socket: &mut UnixStream) -> Result<Request> {
 fn serve(mut socket: UnixStream, controller: &Controller) -> Result<()> {
     let reply = match receive(&mut socket).and_then(|req| match req {
         Request::BenchmarkBaseline {} => controller.benchmark_baseline(&socket),
-        Request::BenchmarkGpu {} => controller.benchmark_gpu(&socket),
+        Request::BenchmarkGpu { mode } => controller.benchmark_gpu(&socket, mode),
         Request::BenchmarkWindow {} => controller.benchmark_window(&socket),
         Request::BenchmarkCandidate { workload, revision } => {
             controller.benchmark_candidate(&socket, &workload, revision)
@@ -168,11 +168,21 @@ fn wait_for_sample(controller: &Controller, events: &UnixDatagram) -> Result<()>
     Ok(())
 }
 
-fn sample(controller: &Controller, events: &UnixDatagram) {
-    loop {
-        if let Err(e) = controller.sample() {
-            eprintln!("sampling failed: {e}");
+fn sample(controller: &Arc<Controller>, events: &UnixDatagram) {
+    let (tx, rx) = mpsc::sync_channel(1);
+    let sampler = Arc::clone(controller);
+    thread::spawn(move || {
+        while rx.recv().is_ok() {
+            if let Err(e) = sampler.sample() {
+                eprintln!("sampling failed: {e}");
+            }
         }
+    });
+    loop {
+        if let Err(mpsc::TrySendError::Disconnected(())) = tx.try_send(()) {
+            return;
+        }
+
         if let Err(e) = wait_for_sample(controller, events) {
             eprintln!("power notifications unavailable: {e}");
             thread::sleep(Duration::from_secs(5));

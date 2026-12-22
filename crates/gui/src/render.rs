@@ -4,7 +4,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
-use tuf_core::powerd::Preview;
+use tuf_core::{benchmark::gpu::Mode, powerd::Preview};
 use tuf_protocol::BootInstant;
 
 #[derive(Default)]
@@ -12,8 +12,9 @@ pub(super) struct Trial {
     pub preview: Option<(BootInstant, Preview)>,
     pub cancel: Option<Arc<AtomicBool>>,
     result: String,
-    native: bool,
-    pub(super) confirm: Option<BootInstant>,
+    native: Option<Mode>,
+    live: Arc<std::sync::Mutex<String>>,
+    pub(super) confirm: Option<(BootInstant, Mode)>,
 }
 impl Drop for Trial {
     fn drop(&mut self) {
@@ -87,17 +88,24 @@ impl Panel {
             .cancel
             .as_ref()
             .is_some_and(|t| t.load(Ordering::Acquire));
-        let native = self.render.native;
+        let native = self.render.native.is_some();
         card()
             .child(title(if native {
                 "NATIVE GPU BENCHMARK"
             } else {
                 "GPU VERIFICATION   /   DYNAMIC BOOST"
             }))
-            .child(if native {
-                "Checking sensors and rendering offscreen for 5 seconds. Stay on AC."
+            .child(if let Some(mode) = self.render.native {
+                let live = self
+                    .render
+                    .live
+                    .lock()
+                    .map(|v| v.clone())
+                    .unwrap_or_default();
+                format!("{} · Stay on AC · {live}", mode.label())
             } else {
                 "Checking safety, rendering for 5 seconds and verifying restoration. Stay on AC."
+                    .to_owned()
             })
             .child(
                 gpui::div()
@@ -180,50 +188,70 @@ impl Panel {
         if !s.fresh() || self.busy {
             return view;
         }
-        if self
-            .render
-            .confirm
-            .is_some_and(|t| t.elapsed().as_secs() < 15)
+        if let Some((time, mode)) = self.render.confirm
+            && time.elapsed().as_secs() < 15
+            && tuf_render::native::available(&s.data, mode)
         {
-            view.child("Save work, stay on AC, clear the vents and supervise. This is not a stability test.").child(button("native-run","Confirm GPU stress",true,cx,Self::native_run))
+            view.child("Save work, stay on AC, clear the vents and supervise. One run cannot prove stability.")
+                .child(button("native-run",format!("Confirm GPU load: {}",mode.label()),true,cx,move |p,c|p.native_run(mode,c)))
+                .child(button("native-back","Change test",false,cx,|p,_|p.render.confirm=None))
         } else {
-            view.child(button(
-                "native-arm",
-                "GPU benchmark…",
-                false,
-                cx,
-                |p, c| {
-                    p.render.confirm = Some(BootInstant::now());
-                    c.notify();
-                },
-            ))
+            let mut choices = super::row().flex_wrap();
+            for mode in Mode::ALL {
+                if tuf_render::native::available(&s.data, mode) {
+                    choices = choices.child(button(
+                        mode.label(),
+                        mode.label(),
+                        false,
+                        cx,
+                        move |p, _| p.render.confirm = Some((BootInstant::now(), mode)),
+                    ));
+                }
+            }
+            view.child("Choose a test to review before starting")
+                .child(choices)
         }
     }
-    fn native_run(&mut self, cx: &mut Context<Self>) {
+    fn native_run(&mut self, mode: Mode, cx: &mut Context<Self>) {
         if self.busy
             || self
                 .render
                 .confirm
                 .take()
-                .is_none_or(|t| t.elapsed().as_secs() >= 15)
-            || !self.controller.permits(&Request::BenchmarkGpu {})
+                .is_none_or(|(t, selected)| selected != mode || t.elapsed().as_secs() >= 15)
+            || !self.controller.permits(&Request::BenchmarkGpu { mode })
         {
             return;
         }
         let token = Arc::new(AtomicBool::new(false));
-        self.render.native = true;
+        self.render.native = Some(mode);
+        self.render.live = Arc::new(std::sync::Mutex::new(
+            "Checking sensors and preparing Vulkan…".to_owned(),
+        ));
+        let live = Arc::clone(&self.render.live);
         self.render.cancel = Some(Arc::clone(&token));
         self.busy = true;
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { tuf_render::native::run(&token) })
+                .spawn(async move {
+                    tuf_render::native::run(mode, &token, |line| {
+                        if let Ok(mut text) = live.lock() {
+                            *text = line;
+                        }
+                    })
+                })
                 .await;
             let _ = this.update(cx, |panel, cx| {
                 panel.busy = false;
-                panel.render.cancel = None;
-                panel.render.native = false;
+                let cancelled = panel
+                    .render
+                    .cancel
+                    .take()
+                    .is_some_and(|c| c.load(Ordering::Acquire));
+                panel.render.native = None;
                 panel.render.result = match result {
+                    _ if cancelled => "GPU test cancelled".to_owned(),
                     Ok(data) => tuf_render::native::summary(&data),
                     Err(e) => format!("Stopped: {e}"),
                 };

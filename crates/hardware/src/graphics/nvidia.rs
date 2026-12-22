@@ -134,6 +134,7 @@ fn collect(address: &str, target: Option<&str>) -> Result<Value> {
         "unrecognized_throttle_mask":unknown_bits,
         "throttle_query_error":throttle_error,
         "throttle_reasons":throttle.map(|v|format!("{v:?}")),
+        "software_power_cap":throttle.map(|flags|flags.contains(ThrottleReasons::SW_POWER_CAP)),
         "hardware_or_thermal_slowdown":throttle.map(|flags|flags.intersects(ThrottleReasons::HW_SLOWDOWN | ThrottleReasons::SW_THERMAL_SLOWDOWN | ThrottleReasons::HW_THERMAL_SLOWDOWN | ThrottleReasons::HW_POWER_BRAKE_SLOWDOWN)),
         "draw_mw":d.power_usage().ok(),
         "driver_limit_mw":d.power_management_limit().ok(),

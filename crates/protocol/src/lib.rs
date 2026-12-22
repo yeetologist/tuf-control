@@ -70,7 +70,10 @@ pub enum Request {
         revision: u64,
     },
     BenchmarkBaseline {},
-    BenchmarkGpu {},
+    BenchmarkGpu {
+        #[serde(default)]
+        mode: tuf_core::benchmark::gpu::Mode,
+    },
     CpuStatus,
     CpuProbe,
     CpuApply {
@@ -212,7 +215,9 @@ pub fn render_journal() -> Result<Value> {
 fn exchange(request: Request, timeout: Duration) -> Result<Value> {
     if matches!(
         request,
-        Request::CommandPreview { .. } | Request::BenchmarkBaseline {} | Request::BenchmarkGpu {}
+        Request::CommandPreview { .. }
+            | Request::BenchmarkBaseline {}
+            | Request::BenchmarkGpu { .. }
     ) {
         return Err(Error::other("request requires an open scope"));
     }
@@ -228,7 +233,7 @@ fn submit(request: Request, timeout: Duration) -> Result<UnixStream> {
             | Request::BenchmarkWindow {}
             | Request::BenchmarkCandidate { .. }
             | Request::BenchmarkBaseline {}
-            | Request::BenchmarkGpu {}
+            | Request::BenchmarkGpu { .. }
             | Request::Explain {}
             | Request::CommandPreview { .. }
             | Request::ApplicationRules {}
@@ -257,7 +262,7 @@ fn submit(request: Request, timeout: Duration) -> Result<UnixStream> {
     s.set_write_timeout(Some(timeout.min(Duration::from_secs(3))))?;
     let duplex = matches!(
         request,
-        Request::BenchmarkBaseline {} | Request::BenchmarkGpu {}
+        Request::BenchmarkBaseline {} | Request::BenchmarkGpu { .. }
     );
     s.write_all(&serde_json::to_vec(&Message {
         version: 1,

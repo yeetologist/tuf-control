@@ -59,7 +59,7 @@ Legacy only: automation enable|disable|map BATTERY USB_C AC
 undervolt lock|allow-experimental|restore-experimental|reset
 bench history | bench sensors | bench window (Managed CPU observations only) | bench compare FILE [--policies BASELINE CANDIDATE] (offline fixed-work comparison only)
 bench candidate ID REVISION --probe (active SMU readback only; no settings or load)
-bench gpu [--confirm-stress] (preview or 5 s native Vulkan GPU benchmark at current settings)
+bench gpu [quick|standard|stress 5|15|30|60] [--confirm-stress] (5 s, 60 s or stress minutes; preview by default)
 bench baseline --confirm-stress (Managed, 32 single-thread CPU batches at current settings, no sudo)
 recover safe|restore | benchmark [tuf-bench args]";
 fn main() -> ExitCode {
@@ -148,19 +148,42 @@ fn offline_automation(kind: &str, rest: &[&str], interactive: bool) -> Result<()
         show(&report)
     }
 }
+fn bench_gpu(args: &[&str], interactive: bool) -> Result<()> {
+    use tuf_core::benchmark::gpu::Mode;
+    let confirmed = args.strip_suffix(&["--confirm-stress"]);
+    let mode = match confirmed.unwrap_or(args) {
+        [] | ["quick"] => Mode::Quick,
+        ["standard"] => Mode::Standard,
+        ["stress", "5"] => Mode::Stress5,
+        ["stress", "15"] => Mode::Stress15,
+        ["stress", "30"] => Mode::Stress30,
+        ["stress", "60"] => Mode::Stress60,
+        _ => {
+            return Err(Error::other(
+                "expected bench gpu [quick|standard|stress MINUTES] [--confirm-stress]; minutes: 5, 15, 30, 60",
+            ));
+        }
+    };
+    if confirmed.is_none() {
+        return show(&tuf_render::native::preview(mode)?);
+    }
+    let value =
+        tuf_render::native::run(mode, &std::sync::atomic::AtomicBool::new(false), |line| {
+            if interactive {
+                eprintln!("{line}");
+            }
+        })?;
+    if interactive {
+        output(&tuf_render::native::summary(&value))
+    } else {
+        show(&value)
+    }
+}
+
 fn bench(args: &[&str], interactive: bool) -> Result<()> {
     use tuf_protocol::benchmark;
     let data = match args {
-        ["gpu"] => return show(&tuf_render::native::preview()?),
-        ["gpu", "--confirm-stress"] => {
-            let value = tuf_render::native::run(&std::sync::atomic::AtomicBool::new(false))?;
-            return if interactive {
-                output(&tuf_render::native::summary(&value))
-            } else {
-                show(&value)
-            };
-        }
-        ["gpu", ..] => return Err(Error::other("expected bench gpu [--confirm-stress]")),
+        ["gpu", rest @ ..] => return bench_gpu(rest, interactive),
         ["history"] => call(Request::BenchmarkHistory {})?,
         ["sensors"] => call(Request::BenchmarkSensors {})?,
         ["window"] => call(Request::BenchmarkWindow {})?,

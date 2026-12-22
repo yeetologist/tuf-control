@@ -144,7 +144,7 @@ enum Observation<'a> {
 impl Controller {
     fn check_wake(&self, generation: u64) -> Result<()> {
         if self.wake_generation.load(Ordering::Acquire) != generation {
-            return Err(Error::other("system wake during CPU observation"));
+            return Err(Error::other("system wake during benchmark observation"));
         }
         Ok(())
     }

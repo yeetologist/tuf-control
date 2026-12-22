@@ -1,5 +1,5 @@
 mod gpu;
-pub use gpu::GpuLease;
+pub use gpu::{GpuLease, send_gpu_permit};
 mod baseline;
 pub use baseline::run;
 use serde_json::{Value, json};

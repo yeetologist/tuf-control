@@ -162,8 +162,8 @@ impl Controller {
         ) {
             return matches!(self, Self::Central(s) if s.fresh() && s.data["mode"] == "managed" && s.data["supported"] == true && s.data["cpu"]["backend_enabled"] == true);
         }
-        if matches!(request, Request::BenchmarkGpu {}) {
-            return matches!(self,Self::Central(s) if s.fresh() && s.data["native_gpu_benchmark"]==true && s.data["mode"]=="managed");
+        if let Request::BenchmarkGpu { mode } = request {
+            return matches!(self,Self::Central(s) if s.fresh() && tuf_render::native::available(&s.data,*mode) && s.data["mode"]=="managed");
         }
         if let Request::BenchmarkCandidate { workload, revision } = request {
             return matches!(self, Self::Central(s) if s.permits_cpu(&Request::CpuProbe) && *revision > 0 &&
@@ -382,6 +382,7 @@ impl Panel {
         cx.spawn(async move |this, cx| {
             loop {
                 let Ok(delay) = this.update(cx, |s, _| match &s.controller {
+                    _ if s.render.cancel.is_some() => 1,
                     Controller::Central(s)
                         if s.data["display"]["pending"].is_object()
                             || s.data["powerd"]["journal"]["stage"] == "running" =>

@@ -144,9 +144,17 @@ Unlike a single simulation, [replay](docs/evidence/automation.md#offline-event-r
 
 ### Native GPU benchmark (Managed, no tuning)
 
-Open **GPU benchmark… → Confirm GPU stress** or use `tufctl bench gpu` for a no-load preview. Only when ready to supervise a real GPU load, run `tufctl bench gpu --confirm-stress --json`. Save work, connect the barrel adapter, clear the vents and stay present. Use **Cancel GPU benchmark** or Ctrl-C to stop. Never use sudo.
+Choose a preset under **GPU BENCHMARK / NATIVE**, review the duration and confirm. CLI commands below only preview; append `--confirm-stress` to start the selected load. Save work, connect the barrel adapter, clear the vents and supervise. Cancel in the GUI or use Ctrl-C. Never use sudo.
 
-[Filaments v1](docs/evidence/benchmarks.md#native-gpu-baseline) runs an original Vulkan fragment shader offscreen at 1280×720 for five seconds. No X11 window, FurMark, Dynamic Boost service, profile change or MUX transition. Compare **this workload** across matched conditions, not its FPS against games or FurMark. The report includes average FPS, median and p99 frame times, sampled GPU peak temperature and draw, and whether high utilization was observed. One pass is not a stability certification.
+| Purpose | Preview | Duration |
+|---|---|---|
+| Quick verification | `tufctl bench gpu` | 5 seconds |
+| Standard FPS | `tufctl bench gpu standard` | 60 seconds |
+| Sustained GPU load | `tufctl bench gpu stress 15` | 5, 15, 30 or 60 **minutes** |
+
+[Filaments v1](docs/evidence/benchmarks.md#native-gpu-baseline) renders offscreen at 1280×720. Compare only matched runs of the same preset. Standard and Stress show live FPS, clocks, temperatures, draw, utilization and fan speeds. Compare the first and last five seconds for performance loss. The result counts high-load and power-limited samples; neither a single hot sample nor a completed run proves sustained load or stability. `--json` or redirected stdout produces a single final report, not progress lines.
+
+Quick stops at GPU 76 °C or CPU Tctl 86 °C. Standard and Stress allow the GPU to reach its observed 87 °C target, stopping at GPU 88 °C or Tctl 93 °C. All modes count ordinary NVIDIA software power capping, but stop for explicit thermal slowdown, hardware slowdown, power brake, missing supervision or AC loss. See [test boundaries](docs/evidence/benchmarks.md#sustained-gpu-tests).
 
 Install the matching GUI, CLI, worker and daemon together. Requires Managed `managedCpu`, `nativeCooling` and `nvmlProbe` without `dynamicBoostTrial`, confirmed Dedicated routing to the active FA507UI RTX 4070 Laptop, stock 55 W enforcement, both fans spinning, thermal headroom and no competing transaction. Older deployments do not support this request. The existing `gpu render` is a **different** trial that temporarily starts Dynamic Boost.
 

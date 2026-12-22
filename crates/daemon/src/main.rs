@@ -245,7 +245,7 @@ fn is_central_only(req: &Request) -> bool {
             | Request::BenchmarkWindow {}
             | Request::BenchmarkCandidate { .. }
             | Request::BenchmarkBaseline {}
-            | Request::BenchmarkGpu {}
+            | Request::BenchmarkGpu { .. }
             | Request::CpuStatus
             | Request::CpuProbe
             | Request::CpuApply { .. }

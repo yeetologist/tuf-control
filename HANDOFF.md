@@ -2,6 +2,12 @@
 
 Start with `git status`, [AGENTS.md](AGENTS.md), [control map](CONTROL_MAP.md) and [roadmap](docs/architecture/roadmap.md). See the [decision register](docs/architecture/decisions.md) for accepted Q1–282 and [glossary](GLOSSARY.md) for terminology. The register preserves design context; proposed interfaces and example measurements are not implementation claims.
 
+## M10 — Sustained GPU testing
+
+[Quick, Standard and Stress](docs/evidence/benchmarks.md#sustained-gpu-tests) are now distinct presets in both clients. Preview `tufctl bench gpu standard` or `tufctl bench gpu stress 15`; no load without confirmation. Long sessions use bounded telemetry and retain resume invalidation while the writer is busy. Ordinary software power limiting is counted. Explicit NVIDIA thermal alerts remain stops because they can also indicate memory overheating without available VRAM temperature readback.
+
+Source, formatting, strict workspace and guest Clippy, 314 workspace and 45 guest-PCI tests, release, flake and packages passed. Packaged Quick and separate Standard software Vulkan checks passed. `test-cpu`, `test-controller` and `test-render` passed; other VMs not rerun. Logs under ignored `target/gpu-stress/`. Generation 68 remains unchanged. No deployment, physical stress, tuning or reboot. Verify the matching package and daemon together before separately authorized physical acceptance; do not infer laptop stability from VM evidence.
+
 ## M10 — Native GPU baseline
 
 [Filaments v1](docs/evidence/benchmarks.md#native-gpu-baseline) adds `tufctl bench gpu` (no-load preview), `--confirm-stress` and the matching Managed GPUI action. Five seconds of synchronized 720p Vulkan rendering at existing settings, with independent telemetry and no powerd service or tuning. Separate from `gpu render`; retain the existing Dynamic Boost reference until physical validation. Generation 68 was unchanged during development and lacks the new worker and daemon request. No parallel review branch was merged.

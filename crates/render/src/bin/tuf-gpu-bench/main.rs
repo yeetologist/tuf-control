@@ -2,7 +2,7 @@ mod scene;
 use rustix::process::{geteuid, getuid};
 use serde_json::{Value, json};
 use std::{
-    io::{Error, Read, Result},
+    io::{Error, Read, Result, Write},
     sync::mpsc,
     thread,
     time::{Duration, Instant},
@@ -10,24 +10,43 @@ use std::{
 use tuf_core::benchmark::gpu;
 use tuf_protocol::benchmark::GpuLease;
 
-fn stats(times: &mut [Duration]) -> Result<Value> {
+fn stats(times: &mut [Duration], mode: gpu::Mode) -> Result<Value> {
     let frames = u32::try_from(times.len()).map_err(Error::other)?;
     let duration: Duration = times.iter().sum();
     if frames == 0
-        || duration < Duration::from_millis(gpu::DURATION_MS)
-        || duration > Duration::from_millis(gpu::DURATION_MS + 1000)
+        || duration < Duration::from_millis(mode.seconds() * 1000)
+        || duration > Duration::from_millis(mode.seconds() * 1000 + 1000)
     {
         return Err(Error::other("incomplete GPU timing"));
     }
+    let window = |samples: &[Duration]| {
+        let mut elapsed = Duration::ZERO;
+        let mut count = 0_u32;
+        for value in samples {
+            elapsed += *value;
+            count += 1;
+            if elapsed >= Duration::from_secs(5) {
+                break;
+            }
+        }
+        f64::from(count) / elapsed.as_secs_f64()
+    };
+    let first_fps = window(times);
+    times.reverse();
+    let last_fps = window(times);
     times.sort_unstable();
     let percentile = |n: usize| times[(times.len() * n).div_ceil(100) - 1].as_secs_f64() * 1000.0;
     Ok(
         json!({"frames":frames,"duration_us":duration.as_micros(),"fps_avg":f64::from(frames)/duration.as_secs_f64(),
-        "p50_ms":percentile(50),"p99_ms":percentile(99),"width":1280,"height":720,"offscreen":true}),
+        "first_window_fps":first_fps,"last_window_fps":last_fps,"p50_ms":percentile(50),"p99_ms":percentile(99),"width":1280,"height":720,"offscreen":true}),
     )
 }
 
-fn measure(mut check: impl FnMut() -> Result<()>, scene: &scene::Scene) -> Result<Value> {
+fn measure(
+    mut check: impl FnMut() -> Result<Option<gpu::Observation>>,
+    scene: &scene::Scene,
+    mode: gpu::Mode,
+) -> Result<Value> {
     check()?;
     scene.frame(0)?;
     scene.verify(0)?;
@@ -36,17 +55,40 @@ fn measure(mut check: impl FnMut() -> Result<()>, scene: &scene::Scene) -> Resul
     let mut frame = 0_u32;
     let start = Instant::now();
     let mut last = start;
-    while last.duration_since(start) < Duration::from_millis(gpu::DURATION_MS) {
-        check()?;
+    let mut progress = start;
+    let mut count = 0;
+    let mut verified = start;
+    while last.duration_since(start) < Duration::from_millis(mode.seconds() * 1000) {
+        let reading = check()?;
+        if frame >= 4_000_000 {
+            return Err(Error::other("GPU frame budget exceeded"));
+        }
         frame += 1;
         scene.frame(frame)?;
         let now = Instant::now();
         times.push(now.duration_since(last));
         last = now;
+        if mode != gpu::Mode::Quick && now.duration_since(progress) >= Duration::from_secs(1) {
+            if let Some(observation) = reading {
+                let fps = f64::from(frame - count) / now.duration_since(progress).as_secs_f64();
+                let status = json!({"seconds":now.duration_since(start).as_secs(),"fps":fps,"reading":observation});
+                writeln!(std::io::stdout().lock(), "{status}")?;
+            }
+            progress = now;
+            count = frame;
+        }
+        if mode != gpu::Mode::Quick
+            && now.duration_since(verified) >= Duration::from_secs(5)
+            && now.duration_since(start) < Duration::from_secs(mode.seconds())
+        {
+            check()?;
+            scene.verify(frame)?;
+            verified = now;
+        }
     }
     check()?;
     scene.verify(frame)?;
-    let mut report = stats(&mut times)?;
+    let mut report = stats(&mut times, mode)?;
     report["adapter"] = json!(scene.info.name);
     report["driver"] = json!(scene.info.driver_info);
     report["pci"] = json!(scene.info.device_pci_bus_id);
@@ -54,9 +96,17 @@ fn measure(mut check: impl FnMut() -> Result<()>, scene: &scene::Scene) -> Resul
 }
 
 fn run() -> Result<Value> {
-    if geteuid().is_root()
+    let mut args = std::env::args().skip(1);
+    let flag = args.next();
+    let seconds = args.next().and_then(|s| s.parse::<u64>().ok());
+    let mode = gpu::Mode::ALL
+        .into_iter()
+        .find(|m| Some(m.seconds()) == seconds)
+        .ok_or_else(|| Error::other("invalid GPU duration"))?;
+    if flag.as_deref() != Some("--confirm-stress")
+        || geteuid().is_root()
         || geteuid() != getuid()
-        || !std::env::args_os().skip(1).eq(["--confirm-stress"])
+        || args.next().is_some()
     {
         return Err(Error::other("use tufctl bench gpu as a normal user"));
     }
@@ -71,7 +121,7 @@ fn run() -> Result<Value> {
     let mut last = rx
         .recv_timeout(Duration::from_secs(1))
         .map_err(|_| Error::other("missing benchmark client"))?;
-    let mut lease = GpuLease::start()?;
+    let mut lease = GpuLease::start(mode)?;
     let scene = scene::Scene::open()?;
     let report = measure(
         || {
@@ -87,9 +137,11 @@ fn run() -> Result<Value> {
             if last.elapsed() >= Duration::from_secs(1) {
                 return Err(Error::other("benchmark client timeout"));
             }
-            lease.check()
+            lease.check()?;
+            Ok(lease.reading())
         },
         &scene,
+        mode,
     )?;
     let mut receipt = lease.finish()?;
     receipt["report"] = report;
@@ -113,10 +165,21 @@ fn main() -> std::process::ExitCode {
 fn fps_from_total_elapsed_time_not_mean_of_rates() -> Result<()> {
     let mut times = [Duration::from_millis(10); 500];
     times[0] = Duration::from_millis(100);
-    let result = stats(&mut times)?;
+    let result = stats(&mut times, gpu::Mode::Quick)?;
     assert_eq!(result["duration_us"], 5_090_000);
     assert_eq!(result["p99_ms"], 10.0);
     assert!((result["fps_avg"].as_f64().unwrap() - 500.0 / 5.09).abs() < 0.0001);
-    assert!(stats(&mut times[..3]).is_err());
+    assert!(stats(&mut times[..3], gpu::Mode::Quick).is_err());
+    Ok(())
+}
+
+#[test]
+fn stress_windows_expose_decay_without_averaging_rates() -> Result<()> {
+    let mut times = vec![Duration::from_millis(10); 500];
+    times.resize(3250, Duration::from_millis(20));
+    assert!(stats(&mut times.clone(), gpu::Mode::Stress5).is_err());
+    let report = stats(&mut times, gpu::Mode::Standard)?;
+    assert_eq!(report["first_window_fps"], 100.0);
+    assert_eq!(report["last_window_fps"], 50.0);
     Ok(())
 }
