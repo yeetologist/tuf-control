@@ -335,11 +335,22 @@ pub(super) fn run(operation: PairLeg, apply: bool) -> Result<(Value, u8)> {
         )?;
     }
     record(&Path::new(STATE).join(format!("{leg}.intent")), &expected)?;
-    let report = trial.execute(checkpoint).map_err(|err| {
-        Error::other(format!(
-            "{leg} attempt incomplete; do not retry; inspect firmware and devices: {err}"
-        ))
-    })?;
+    let report = match trial.execute(checkpoint) {
+        Ok(report) => report,
+        Err(err) => {
+            let message = format!(
+                "{leg} attempt incomplete; do not retry; inspect firmware and devices: {err}"
+            );
+            if operation != PairLeg::FirmwareCycle {
+                return Err(Error::other(message));
+            }
+            let mut report = crate::inspect();
+            report["outcome"] = json!("recovery_incomplete");
+            report["error"] = json!(message);
+            report["review_required"] = json!(true);
+            return Ok((report, 1));
+        }
+    };
     if operation == PairLeg::EcoHold {
         require(
             checkpoint()? == AmdConsole::EmptyFlagSet,

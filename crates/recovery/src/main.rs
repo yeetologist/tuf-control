@@ -11,8 +11,23 @@ use std::{
 use tuf_core::graphics::recovery::{AmdConsole, DgpuReturn};
 use tuf_hardware::{battery, discovery, graphics, recovery::PairLeg};
 
+fn recovery_advice(console: AmdConsole) -> Value {
+    if console != AmdConsole::EmptyFlagClear {
+        return Value::Null;
+    }
+    json!({
+        "state": "flag_clear_pair_absent",
+        "retry_allowed": false,
+        "review_required": true,
+        "fallback": "supervised_safe_reboot",
+        "message": "Both disable flags are clear but NVIDIA display and audio are absent. If a return failed, preserve the journal and do not retry or rescan. Verify the SAFE boot path and obtain approval before reboot."
+    })
+}
+
 fn inspect() -> Value {
-    observation().0
+    let (mut report, console) = observation();
+    report["dgpu_recovery"] = recovery_advice(console);
+    report
 }
 fn observation() -> (Value, AmdConsole) {
     let sys = Path::new("/sys");
@@ -81,4 +96,26 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     ExitCode::from(code)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clear_flag_without_devices_requires_review_not_live_retry() {
+        let advice = recovery_advice(AmdConsole::EmptyFlagClear);
+        assert_eq!(advice["state"], "flag_clear_pair_absent");
+        assert_eq!(advice["retry_allowed"], false);
+        assert_eq!(advice["review_required"], true);
+        assert_eq!(advice["fallback"], "supervised_safe_reboot");
+        for other in [
+            AmdConsole::Unconfirmed,
+            AmdConsole::PairObserved,
+            AmdConsole::DisplayOnly,
+            AmdConsole::EmptyFlagSet,
+        ] {
+            assert!(recovery_advice(other).is_null());
+        }
+    }
 }

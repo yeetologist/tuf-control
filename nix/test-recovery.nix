@@ -197,6 +197,12 @@ pkgs.testers.runNixOSTest {
     def checkpoint(expected):
         sample=json.loads(machine.succeed(fixture('inspect')))
         assert sample['amd_console']==expected,sample
+        advice=sample['dgpu_recovery']
+        if expected=='empty_flag_clear':
+            assert advice['state']=='flag_clear_pair_absent' and not advice['retry_allowed'] and advice['review_required'],sample
+            assert advice['fallback']=='supervised_safe_reboot' and 'do not retry' in advice['message'],sample
+        else:
+            assert advice is None,sample
         machine.succeed(f'test "$(cat {branch}/rescan)" = untouched')
     checkpoint('unconfirmed')
     machine.succeed(f'mv {card}/pcmC7D0c /run/capture')

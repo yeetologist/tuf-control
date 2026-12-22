@@ -25,12 +25,15 @@ let
         wait(flag,'1')
         assert scan.read_text()=='0'
         sys.exit(0)
-    if expected=='firmware':
+    if expected in ['firmware','no-return']:
         wait(flag,'1')
         assert scan.read_text()=='0'
         wait(flag,'0')
     wait(scan,'1')
     assert flag.read_text().strip()=='0'
+    if expected=='no-return':
+        Path('/run/scan-observed').touch()
+        sys.exit(0)
     for n in [0,1]:
         name='0000:01:00.'+str(n)
         (root/name/'remove').unlink()
@@ -222,6 +225,37 @@ in pkgs.testers.runNixOSTest {
         link(p+'/'+name,d)
     observed_pair()
     machine.succeed(f'mv {state} {state}.reviewed; mv {run} {run}.previous; install -d -m700 {state} {run} {run}/pair; printf 0 >{bus}/rescan')
+    cycle('pair')
+    machine.succeed(f'cp {state}/pair.observed {run}/reviewed; install -d -m700 {run}/firmware; printf 0 >{bus}/rescan')
+    proposal=call('preview-firmware')
+    machine.succeed('umask 077; printf %s '+shlex.quote(proposal['consent'])+' >'+run+'/firmware/permit')
+    machine.succeed('${pkgs.python3}/bin/python ${simulate} no-return >/run/model.log 2>&1 </dev/null &')
+    failed=call('trial-firmware',1)
+    assert failed['outcome']=='recovery_incomplete' and failed['review_required'] and 'do not retry' in failed['error'],failed
+    assert failed['dgpu_return']=='incomplete_pci_pair' and failed['dgpu_branch']=='empty_observed' and failed['amd_console']=='empty_flag_clear',failed
+    assert failed['asus_graphics']==failed['armoury_graphics']==dict(mux_optimus=True,dgpu_disabled=False),failed
+    advice=failed['dgpu_recovery']
+    assert advice['state']=='flag_clear_pair_absent' and not advice['retry_allowed'] and advice['fallback']=='supervised_safe_reboot',failed
+    machine.succeed(f'test -f /run/scan-observed && test $(cat {bus}/rescan) = 1 && cmp {run}/firmware/claimed {state}/firmware.intent && test ! -e {state}/firmware.observed')
+    machine.succeed(f'sha256sum {state}/* >/var/lib/failed-intent; printf 0 >{bus}/rescan')
+    assert call('inspect')['dgpu_recovery']==advice
+    call('trial-firmware',1)
+    call('enable-dgpu',1)
+    machine.succeed(f'test $(cat {bus}/rescan) = 0 && test $(cat {w}/dgpu_disable) = 0 && sha256sum -c /var/lib/failed-intent && cp -a /run/pair /var/lib/no-return')
+    machine.reboot()
+    machine.wait_for_unit('multi-user.target')
+    machine.wait_for_unit('user@1000.service')
+    machine.wait_until_succeeds('systemctl --user --machine=operator@.host is-active sockets.target',timeout=15)
+    machine.succeed(f'test ! -e {run} && cp -a /var/lib/no-return /run/pair')
+    for d in [g,h]:
+        name=d.split('/')[-1]
+        machine.succeed(f'mv {s}/{name} {d}; printf 0 >{d}/remove')
+        link(p+'/'+name,d)
+    link(g+'/driver',s+'/bus/pci/drivers/nvidia')
+    returned=call('inspect')
+    assert returned['dgpu_return']=='hybrid_bindings_observed' and returned['dgpu_branch']=='pair_observed' and returned['dgpu_recovery'] is None,returned
+    machine.succeed(f'sha256sum -c /var/lib/failed-intent && test ! -e {state}/firmware.observed && test $(cat {bus}/rescan) = 0')
+    machine.succeed(f'rm {g}/driver; mv {state} {state}.failed; install -d -m700 {state} {run} {run}/pair')
     proposal=call('preview-pair')
     machine.succeed('umask 077; printf %s '+shlex.quote(proposal['consent'])+' >'+run+'/pair/permit')
     machine.succeed(f"unshare -m --propagation private sh -ec 'mount --bind /run/pair/cpuinfo /proc/cpuinfo; mount --bind {s} /sys; exec tuf-recover trial-pair' >/run/interrupted 2>&1 </dev/null & echo $! >/run/trial-pid")

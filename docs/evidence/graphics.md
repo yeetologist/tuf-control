@@ -1046,6 +1046,34 @@ The packaged recovery VM (`nix/test-recovery.nix`) uses synthetic sysfs in one g
 
 The same packaged reader run unprivileged on the masked generation 66 desktop reported `unconfirmed`, `dedicated_mux`, both firmware views 0/0, the expected pair and enabled runtime link. NVIDIA display stayed active and audio suspended with a visible client. No boot or hardware changes. Inspections are not atomic; they cannot prove unchanged peers, service isolation, bridge continuity across a transaction, or a safe recovery path.
 
+### Clear disable flag with no NVIDIA pair
+
+In [Round 4B](m8-rounds.md#round-4b--live-disable-observed-pci-return-failed-safe-recovery-next)
+the disable flag went 0 → 1 → 0. The bridge remained present, but the
+kernel reported link down and neither function returned. Standalone
+`tuf-recover inspect` reported `empty_flag_clear`, `empty_observed` and
+`incomplete_pci_pair`. The [supervised SAFE reboot](m8-rounds.md#round-5--reboot-restored-the-nvidia-pair-live-cycle-still-failed)
+restored both functions and bindings. It did not make the live cycle a
+success. No playback or general recovery guarantee follows.
+
+`inspect` now adds `dgpu_recovery.state = flag_clear_pair_absent` only for
+`AmdConsole::EmptyFlagClear`. This snapshot can also occur **before** disable.
+It does not establish which action ran, PCIe link state, or electrical power.
+Other checkpoints return `dgpu_recovery: null`, not permission to retry.
+The advice uses existing observations, not private records or another probe.
+After a failed return, keep the journal and do not repeat enable or rescan.
+Verify a known SAFE boot path and obtain separate authorization before a
+supervised restart. The original temporary boot entries are no longer installed.
+
+After durable firmware intent, an error from `PairTrial::execute` now returns
+`recovery_incomplete` with the error and one fresh inspection, still exit 1.
+It cannot write `firmware.observed`. Admission failures remain rejections.
+`nix/test-pair.nix` withholds both synthetic functions after one scoped scan,
+checks refusal of replay and models the pair and drivers returning only after
+a guest reboot. The intent hashes and missing receipt must survive.
+`nix/test-recovery.nix` checks the advisory against partial, conflicting,
+disabled and returned states. No physical operation or new automatic recovery.
+
 ### One six-stage session boundary
 
 **Planning only. No live authorization.** Add one iGPU-only boot to the
