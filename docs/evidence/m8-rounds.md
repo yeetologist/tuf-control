@@ -417,3 +417,40 @@ issued. Private evidence in `live/round4.*/4a-*`. SAFE default, no one-shot.
 Next: confirm the panel is still usable and obtain **separate** approval
 for the single same-boot firmware cycle. Revalidate peers and receipt before
 recording review. On any uncertainty stop without retrying or forcing the MUX.
+
+### Round 4B — live disable observed, PCI return failed; SAFE recovery next
+
+Operator confirmed the panel and authorized **one** live cycle, not an Eco
+hold. All PCI and sound nodes matched the 4A return. Recorded the reviewed
+4A receipt and validated the packaged firmware preview against this boot,
+bridge, bus, functions and request endpoints. One `trial-firmware` consumed
+one distinct permit and persisted its intent. Exit 1 after about 96 seconds:
+`firmware attempt incomplete; do not retry; inspect firmware and devices:
+AMD console or PCI checkpoint changed`. No successful return receipt. No
+retry, extra rescan, emergency enable, journal clearance, MUX change, boot
+configuration change or persistent Eco trial.
+
+Independent sysfs notification observer (monotonic seconds): initial 490.636
+both disable views 0, pair present; at 494.389 both 1, pair absent; at
+515.025 both 0, pair still absent. Bridge present and AMD panel enabled at
+all three observations. Kernel events: HDA removed 491.570, display removed
+491.783, no PCI additions during capture. HDA teardown warning recurred.
+Bridge reported Link Down and repeated Card present / No link. Two ACPI
+`AE_NOT_FOUND` sequences named PEGP.EDP1 and BRTN during the disabled
+interval. Cause not established. The normal scoped return path did not
+restore the pair. A cleared flag is not proof of power or PCI return.
+
+Post-check: both firmware interfaces 1/0, `tuf-recover inspect` reported
+`empty_flag_clear`, `empty_observed`, `incomplete_pci_pair`. AMD eDP-1 and
+fb0 active on AC. Both NVIDIA functions and their audio endpoints missing;
+all 43 other PCI nodes and AMD audio nodes unchanged. Firmware claim matches
+intent and preview, no `firmware.observed`. Keep `/var/lib/tuf-recover-pair`
+intact. Private evidence under the ignored `live/round4.*/4b-*`.
+
+**Stop the trial sequence.** SAFE is the effective next boot: original
+hashes, SAFE kernel/initrd, GC root, 16 writer masks, EFI default and no
+one-shot verified. Use a normal supervised restart into SAFE, not AMD again.
+Remain on AC, external monitor disconnected, no BIOS edits. On tty2 verify
+boot succession, flags, bridge, both functions, drivers, PCM, link and
+panel independently before deciding any recovery. Do not issue another
+enable when the flag is clear. No force to Dedicated or automated replay.

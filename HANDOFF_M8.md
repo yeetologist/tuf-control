@@ -131,3 +131,10 @@ Both NVIDIA functions returned; retained HDA teardown warning. Stay on this
 AMD boot, AC connected, monitor disconnected. Preserve intent, observation
 and claim. No firmware authorization or permit yet. Confirm panel usability
 and obtain separate consent for Round 4B before any further trial.
+
+**STOP — [Round 4B incomplete, SAFE recovery next](docs/evidence/m8-rounds.md#round-4b--live-disable-observed-pci-return-failed-safe-recovery-next).**
+Firmware disable 0 → 1 → 0, MUX Hybrid. Both NVIDIA PCI functions absent,
+bridge present but no link. AMD panel usable. Intent retained, no receipt.
+No retry or Eco hold. Round 5 is SAFE recovery observation, not persistence.
+No one-shot. Keep AC connected and the external monitor disconnected.
+Use tty2, no BIOS edits.
