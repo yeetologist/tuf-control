@@ -132,6 +132,7 @@ in {
         machine.succeed('test ! -e /run/fixture/active && flock -n /run/tuf-control.lock true')
         return j
     machine.fail('systemctl start nvidia-powerd')
+    machine.fail(op('powerd session --apply'))
     machine.succeed('systemctl start supergfxd')
     machine.fail(op('powerd trial --apply'))
     machine.succeed('echo active >/run/fixture/sys/bus/pci/devices/0000:02:00.0/power/runtime_status')
@@ -390,6 +391,30 @@ in {
             result=run('powerd status')['journal']
             assert result['restoration_verified'] and result['render']['client_completed']==(case=='load'),result
             machine.succeed('test ! -e /run/fixture/active && flock -n /run/tuf-control.lock true')
+    with subtest('Watchdog-backed session survives trial expiry and stops on lost supervision'):
+        assert run('powerd status')['session_enabled']
+        assert run('powerd session')['seconds']==3600
+        session=run('powerd session --apply')
+        assert session['session'] and session['remaining_seconds']>3500,session
+        unit='tuf-powerd-session@'+session['id']+'.service'
+        machine.succeed('sleep 18; systemctl is-active '+unit)
+        blocked()
+        machine.fail(op('powerd session --apply'))
+        assert run('powerd revert '+session['id'])['restoration_verified']
+        session=run('powerd session --apply')
+        machine.succeed('systemctl kill --kill-whom=main --signal=STOP tuf-controld.service')
+        machine.wait_until_succeeds('test ! -e /run/fixture/active',timeout=14)
+        machine.succeed('systemctl kill --kill-whom=main --signal=CONT tuf-controld.service')
+        machine.wait_until_succeeds('grep -q restored '+journal,timeout=10)
+        assert run('powerd status')['journal']['restoration_verified']
+        session=run('powerd session --apply')
+        machine.succeed('echo 0 >/run/fixture/sys/class/power_supply/ACAD/online; tuf-controld power-event')
+        machine.wait_until_succeeds('grep -q restored '+journal,timeout=10)
+        assert run('powerd status')['journal']['restoration_verified']
+        machine.succeed('echo 1 >/run/fixture/sys/class/power_supply/ACAD/online; tuf-controld power-event')
+        machine.wait_until_succeeds(op('powerd session'),timeout=12)
+        assert run('powerd status')['journal']['id']==session['id']
+        machine.succeed('test ! -e /run/fixture/active')
     started=run('powerd trial --apply')
     unit='tuf-powerd@'+started['id']+'.service'
     machine.succeed('systemctl restart '+unit)

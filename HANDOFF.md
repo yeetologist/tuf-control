@@ -2,6 +2,12 @@
 
 Start with `git status`, [AGENTS.md](AGENTS.md), [control map](CONTROL_MAP.md) and [roadmap](docs/architecture/roadmap.md). See the [decision register](docs/architecture/decisions.md) for accepted Q1–282 and [glossary](GLOSSARY.md) for terminology. The register preserves design context; proposed interfaces and example measurements are not implementation claims.
 
+## Supervised Boost session — not deployed
+
+[Opt-in session](docs/evidence/graphics.md#supervised-dynamic-boost-session) for external applications, up to one hour across client exit, no reapply. `dynamicBoostSession` requires the combined configuration and no manual sequence restriction. A guest verified survival past 15 s, revert, loss of controller supervision (systemd watchdog stopped the driver), AC removal and no automatic rearm. No full-hour or physical test. Generation 69 unchanged. Keep alternative boots. Next: separately approve deployment and idle start/revert with independent 55 W and CPU readbacks before any load.
+
+Strict Clippy, source and format checks, 316 workspace and 45 guest-PCI tests, release, flake, packages, `test-powerd-replacement`, `test-powerd`, `test-render` and `test-cpu` passed. Other VMs skipped. Logs `target/unified/watchdog*.log`. No privileged host actions, tuning, reboot or physical stress.
+
 ## Boosted Quick — software only
 
 [Boosted Quick](docs/evidence/benchmarks.md#boosted-quick) adds an explicitly confirmed five-second native run under the existing temporary Dynamic Boost lease. It neither enables persistent Boost nor raises a cap manually. The combined guest caught missing AMD display metadata and AC adapter type in the synthetic fixture; both were corrected without weakening production checks. Simulated disconnect and completion both restored 55 W. Source, fmt, strict Clippy, 315 workspace / 45 guest-PCI tests, release, flake, packages and CPU, powerd, render and replacement VMs passed (`target/unified/boost*`); other VMs skipped. Generation 69 unchanged. No physical load, deployment or tuning. Verify the idle trial first, then request separate physical acceptance for the boosted workload. Keep isolated recovery boots.

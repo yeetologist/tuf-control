@@ -60,6 +60,7 @@ impl Fixture {
             renderer: None,
             powerd: None,
             manual_sequence: None,
+            boost_access: crate::controller::BoostAccess::Trials,
             accessories: false,
             ryzen: None,
             legacy: self.0.join("legacy"),

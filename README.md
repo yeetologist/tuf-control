@@ -350,6 +350,19 @@ A workload can set `dynamic_boost_trial: true` in its base or AC variant. An omi
 
 **After reboot:** rediscover the actual running controller, socket, boot masks and service state. A legacy socket or shutdown hook is a competing owner, even if automatic restore is disabled. Do not activate Managed while a legacy request, interruption or undervolt marker remains unresolved. [Legacy handoff rehearsal](docs/evidence/graphics.md#legacy-boot-and-render-handoff) explains the additional checks and rollback limits.
 
+### Supervised Dynamic Boost session
+
+`services.tuf-control.dynamicBoostSession = true;` additionally requires `managedCpu`, `dynamicBoostTrial` and no `dynamicBoostManualSequence`. Default off. This exposes a manual **Preview 1 h session** action alongside the unchanged 15-second trial. The [session](docs/evidence/graphics.md#supervised-dynamic-boost-session) is for an external application, not a benchmark or an automatic power profile. Start at idle on confirmed barrel AC, Dedicated, Balanced, CPU boost enabled and factory cooling. No CPU tuning session may be active.
+
+```text
+tufctl gpu powerd session                  # preview only
+tufctl gpu powerd session --apply          # starts NVIDIA's service for up to one hour
+tufctl gpu powerd status --json            # inspect session, id and sampled ceiling
+tufctl gpu powerd revert SESSION_ID        # stop early and verify restoration
+```
+
+The session continues if the client closes. Stop it with **Revert now** or the matching ID. It can end early on AC loss, sleep, failed telemetry, a changed context, a safety stop or controller interruption. Reconnection, wake and restart do not reapply it. Verify `restoration_verified` before another transaction. This is not a permanent change to the 55 W default or a guarantee of any particular allocation. Native benchmarks require the session to end first; boosted Quick owns its own shorter transaction.
+
 ### Supervised GPU verification (experimental, completion unverified)
 
 **[Integrated load test](docs/evidence/graphics.md#integrated-load-and-telemetry-abort--2026-12-20):** the GPU reached 100% busy at a variable 90.075–95 W ceiling. A telemetry safety check aborted the run. The 55 W baseline and original deployment were independently verified, but there is no valid FPS report. The client now rechecks a matching cleanup in progress and distinguishes unavailable clock-event readings from reported slowdown. Do not retry automatically.

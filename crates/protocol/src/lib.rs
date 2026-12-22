@@ -50,6 +50,10 @@ pub enum Request {
     RenderFinish {
         id: String,
     },
+    PowerdSessionPreview {},
+    PowerdSessionStart {
+        expected: Box<tuf_core::powerd::Preview>,
+    },
     PowerdStart {
         expected: Box<tuf_core::powerd::Preview>,
     },
@@ -246,6 +250,8 @@ fn submit(request: Request, timeout: Duration) -> Result<UnixStream> {
             | Request::RenderStart { .. }
             | Request::RenderPulse { .. }
             | Request::RenderFinish { .. }
+            | Request::PowerdSessionPreview {}
+            | Request::PowerdSessionStart { .. }
             | Request::PowerdStatus {}
             | Request::PowerdRevert { .. }
     );

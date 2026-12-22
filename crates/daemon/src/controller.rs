@@ -7,7 +7,7 @@ mod cpu;
 mod graphics;
 mod lact;
 mod policy;
-mod powerd;
+pub(crate) mod powerd;
 mod thermal;
 use crate::{
     charge::{self, Record},
@@ -30,6 +30,12 @@ pub(super) enum LactAccess {
     Private,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum BoostAccess {
+    Trials,
+    Sessions,
+}
+
 pub(super) struct Paths {
     pub now: fn() -> u64,
     pub policy: fn(&str) -> Writers,
@@ -41,6 +47,7 @@ pub(super) struct Paths {
     pub nvml: Option<PathBuf>,
     pub renderer: Option<PathBuf>,
     pub powerd: Option<PathBuf>,
+    pub boost_access: BoostAccess,
     pub manual_sequence: Option<u64>,
     pub accessories: bool,
     pub ryzen: Option<PathBuf>,
@@ -74,6 +81,11 @@ impl Default for Paths {
                 .map(PathBuf::from)
                 .filter(|p| p.starts_with("/nix/store")),
             powerd: trials.then(|| PathBuf::from("/var/lib/tuf-control-central/powerd.json")),
+            boost_access: if std::env::var("TUF_POWERD_SESSION").as_deref() == Ok("1") {
+                BoostAccess::Sessions
+            } else {
+                BoostAccess::Trials
+            },
             manual_sequence: (trial.as_deref() == Ok("manual") || sequence.is_some()).then(|| {
                 sequence
                     .as_deref()
@@ -411,6 +423,8 @@ impl Controller {
             | Request::RenderStart { .. }
             | Request::RenderPulse { .. }
             | Request::RenderFinish { .. }
+            | Request::PowerdSessionPreview {}
+            | Request::PowerdSessionStart { .. }
             | Request::PowerdStart { .. }
             | Request::PowerdRevert { .. } => self.powerd_action(request),
             Request::GpuStatus {}

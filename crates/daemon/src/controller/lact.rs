@@ -212,7 +212,7 @@ fn evidence(config: &Value, table: &Value, profiles: &Value, services: &Value) -
         let exposure = match key.as_str() {
             "nvidia-powerd.service" => Exposure::NvidiaPowerd,
             "asusd.service" | "asus-shutdown.service" => Exposure::AsusServices,
-            key if key.starts_with("tuf-powerd@") => Exposure::TrialService,
+            key if tuf_core::powerd::managed_unit(key) => Exposure::TrialService,
             _ => continue,
         };
         exposures.insert(exposure);

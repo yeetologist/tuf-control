@@ -6,6 +6,45 @@ let
   render = managed && cfg.renderTrial;
   launcher = import ./render.nix { inherit pkgs; };
   trial = managed && cfg.dynamicBoostTrial;
+  driver = "${lib.getBin config.hardware.nvidia.package}/bin/nvidia-powerd";
+  sessionLauncher = pkgs.writeShellScript "tuf-boost-session" ''
+    test "$WATCHDOG_USEC" = 8000000 || exit 1
+    ${cfg.package}/bin/tuf-controld boost-guard "$1" &
+    unset WATCHDOG_USEC WATCHDOG_PID NOTIFY_SOCKET
+    exec ${driver}
+  '';
+  powerService = session: {
+      description = if session then "Supervised TUF NVIDIA Dynamic Boost session" else "Bounded TUF NVIDIA Dynamic Boost trial";
+      path = [ pkgs.util-linux ];
+      restartIfChanged = false;
+      unitConfig = {
+        StopPropagatedFrom = "tuf-controld.service";
+        CollectMode = "inactive-or-failed";
+        JobTimeoutSec = 5;
+      };
+      after = [ "tuf-controld.service" ];
+      conflicts = [ "sleep.target" ];
+      before = [ "sleep.target" ];
+      serviceConfig = {
+        Type = "dbus";
+        BusName = "nvidia.powerd.server";
+        ExecStart = if session then "${sessionLauncher} %i" else driver;
+        Restart = "no";
+        TimeoutStartSec = 4;
+        TimeoutStopSec = 4;
+        RuntimeMaxSec = if session then 3601 else 16;
+        NoNewPrivileges = true;
+        ProtectHome = true;
+        PrivateTmp = true;
+      } // lib.optionalAttrs session {
+        RuntimeDirectory = "tuf-boost-%i";
+        RuntimeDirectoryMode = "0700";
+        UMask = "0077";
+        NotifyAccess = "all";
+        WatchdogSec = 8;
+        WatchdogSignal = "SIGTERM";
+      };
+    };
   supervised = cfg.dynamicBoostManualSequence != null;
   graphicsSwitch = managed && cfg.graphicsSwitch;
   muxBackend = pkgs.callPackage ./supergfxctl {};
@@ -23,6 +62,10 @@ in {
     boot.kernelModules = lib.optional cpu "ryzen_smu";
     environment.etc."tuf-control/render" = lib.mkIf render { source = launcher; };
     assertions = [
+      {
+        assertion = !cfg.dynamicBoostSession || (trial && cpu && !supervised);
+        message = "Dynamic Boost sessions require managedCpu, dynamicBoostTrial and no manual sequence restriction.";
+      }
       {
         assertion = !graphicsSwitch || !config.services.supergfxd.enable;
         message = "TUF graphics switching requires the pinned FA507UI backend, not stock supergfxd.";
@@ -97,31 +140,8 @@ in {
         RestrictAddressFamilies = [ "AF_UNIX" ];
       };
     };
-    systemd.services."tuf-powerd@" = lib.mkIf trial {
-      description = "Bounded TUF NVIDIA Dynamic Boost trial";
-      path = [ pkgs.util-linux ];
-      restartIfChanged = false;
-      unitConfig = {
-        StopPropagatedFrom = "tuf-controld.service";
-        CollectMode = "inactive-or-failed";
-        JobTimeoutSec = 5;
-      };
-      after = [ "tuf-controld.service" ];
-      conflicts = [ "sleep.target" ];
-      before = [ "sleep.target" ];
-      serviceConfig = {
-        Type = "dbus";
-        BusName = "nvidia.powerd.server";
-        ExecStart = "${lib.getBin config.hardware.nvidia.package}/bin/nvidia-powerd";
-        Restart = "no";
-        TimeoutStartSec = 4;
-        TimeoutStopSec = 4;
-        RuntimeMaxSec = 16;
-        NoNewPrivileges = true;
-        ProtectHome = true;
-        PrivateTmp = true;
-      };
-    };
+    systemd.services."tuf-powerd@" = lib.mkIf trial (powerService false);
+    systemd.services."tuf-powerd-session@" = lib.mkIf cfg.dynamicBoostSession (powerService true);
     systemd.units = lib.mkIf thermal
       ((lib.genAttrs writers (_: { enable = lib.mkForce false; }))
         // (lib.genAttrs (legacyUnits ++ lib.optional trial "nvidia-powerd.service") (_: { enable = lib.mkForce false; })));
@@ -199,6 +219,7 @@ in {
       environment = lib.optionalAttrs config.services.upower.enable { TUF_UPOWER_EXPECTED = "1"; }
         // lib.optionalAttrs render { TUF_RENDER = "${launcher}"; }
         // lib.optionalAttrs trial { TUF_POWERD_TRIAL = if supervised then "manual" else "1"; }
+        // lib.optionalAttrs cfg.dynamicBoostSession { TUF_POWERD_SESSION = "1"; }
         // lib.optionalAttrs supervised { TUF_POWERD_MANUAL_SEQUENCE = toString cfg.dynamicBoostManualSequence; }
         // lib.optionalAttrs private {
           TUF_LACT_PRIVATE = "1";

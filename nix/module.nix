@@ -27,6 +27,7 @@ in {
     enable = lib.mkEnableOption "FA507UI TUF Control";
     renderTrial = lib.mkEnableOption "supervised user-mode FurMark Vulkan verification with Managed Dynamic Boost";
     dynamicBoostTrial = lib.mkEnableOption "isolated 15-second NVIDIA Dynamic Boost trials on Managed AC";
+    dynamicBoostSession = lib.mkEnableOption "manual watchdog-supervised NVIDIA Dynamic Boost sessions on Managed AC";
     dynamicBoostManualSequence = lib.mkOption {
       type = lib.types.nullOr lib.types.ints.positive;
       default = null;

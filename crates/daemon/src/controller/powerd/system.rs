@@ -56,8 +56,9 @@ fn owner(c: &Connection) -> Result<Option<u32>> {
     ))
 }
 pub(super) fn unit(id: &str) -> Result<String> {
-    if id.len() != 36
-        || !id.bytes().enumerate().all(|(i, b)| {
+    let uuid = id.strip_prefix("session-").unwrap_or(id);
+    if uuid.len() != 36
+        || !uuid.bytes().enumerate().all(|(i, b)| {
             if matches!(i, 8 | 13 | 18 | 23) {
                 b == b'-'
             } else {
@@ -67,7 +68,12 @@ pub(super) fn unit(id: &str) -> Result<String> {
     {
         return Err(Error::other("invalid powerd trial ID"));
     }
-    Ok(format!("tuf-powerd@{id}.service"))
+    let name = if id.starts_with("session-") {
+        "tuf-powerd-session"
+    } else {
+        "tuf-powerd"
+    };
+    Ok(format!("{name}@{id}.service"))
 }
 fn state(c: &Connection, id: &str) -> Result<Option<graphics::UnitState>> {
     let name = unit(id)?;
@@ -104,6 +110,39 @@ pub(super) fn invocation(c: &Connection, id: &str) -> Result<Vec<u8>> {
     }
     Ok(bytes)
 }
+fn watchdog_enabled(c: &Connection) -> Result<()> {
+    if manager(c)?
+        .get_property::<bool>("ServiceWatchdogs")
+        .map_err(Error::other)?
+    {
+        Ok(())
+    } else {
+        Err(Error::other("systemd service watchdogs disabled"))
+    }
+}
+
+pub(super) fn check_watchdog(c: &Connection, id: &str) -> Result<()> {
+    watchdog_enabled(c)?;
+    let path: OwnedObjectPath = manager(c)?
+        .call("GetUnit", &(unit(id)?,))
+        .map_err(Error::other)?;
+    let service = Proxy::new(
+        c,
+        MANAGER,
+        path.as_str(),
+        "org.freedesktop.systemd1.Service",
+    )
+    .map_err(Error::other)?;
+    if service
+        .get_property::<u64>("WatchdogUSec")
+        .map_err(Error::other)?
+        != 8_000_000
+    {
+        return Err(Error::other("unexpected running session watchdog"));
+    }
+    Ok(())
+}
+
 pub(super) fn trusted_unit(c: &Connection, id: &str) -> Result<()> {
     let name = unit(id)?;
     let name = name.as_str();
@@ -113,7 +152,15 @@ pub(super) fn trusted_unit(c: &Connection, id: &str) -> Result<()> {
     let p = Proxy::new(c, MANAGER, path.as_str(), "org.freedesktop.systemd1.Unit")
         .map_err(Error::other)?;
     let fragment: String = p.get_property("FragmentPath").map_err(Error::other)?;
-    let expected = Path::new("/etc/systemd/system/tuf-powerd@.service").canonicalize()?;
+    let session = id.starts_with("session-");
+    let template = if session {
+        "tuf-powerd-session@.service"
+    } else {
+        "tuf-powerd@.service"
+    };
+    let expected = Path::new("/etc/systemd/system")
+        .join(template)
+        .canonicalize()?;
     let overrides: Vec<String> = p.get_property("DropInPaths").map_err(Error::other)?;
     if !expected.starts_with("/nix/store")
         || Path::new(&fragment).canonicalize()? != expected
@@ -129,6 +176,17 @@ pub(super) fn trusted_unit(c: &Connection, id: &str) -> Result<()> {
             "unexpected trial unit, overrides or pending reload",
         ));
     }
+    if session {
+        watchdog_enabled(c)?;
+        let settings = std::fs::read_to_string(&expected)?;
+        if !settings
+            .lines()
+            .filter(|line| line.starts_with("WatchdogSec="))
+            .eq(["WatchdogSec=8"])
+        {
+            return Err(Error::other("unexpected configured session watchdog"));
+        }
+    }
     let service = Proxy::new(
         c,
         MANAGER,
@@ -139,7 +197,16 @@ pub(super) fn trusted_unit(c: &Connection, id: &str) -> Result<()> {
     if service
         .get_property::<u64>("RuntimeMaxUSec")
         .map_err(Error::other)?
-        != 16_000_000
+        != if session {
+            (tuf_core::powerd::SESSION_SECONDS + 1) * 1_000_000
+        } else {
+            16_000_000
+        }
+        || (session
+            && service
+                .get_property::<String>("NotifyAccess")
+                .map_err(Error::other)?
+                != "all")
         || service
             .get_property::<String>("Restart")
             .map_err(Error::other)?
@@ -236,6 +303,7 @@ fn check_writers(c: &Connection, graphics_trial: bool, expected: Option<&str>) -
         names.extend([
             "nvidia-powerd.service".into(),
             "tuf-powerd@*.service".into(),
+            "tuf-powerd-session@*.service".into(),
             "supergfxd.service".into(),
         ]);
     }

@@ -211,6 +211,7 @@ in pkgs.testers.runNixOSTest {
     users.users.outsider.isNormalUser = true;
     services.tuf-control = { enable = true; mode = if legacyHandoff then "legacy" else "managed"; takeOwnership = legacy; niriSession = trialGui && !guiHandoff; privateLactAudit = private; lactCurve = !trial; nvmlProbe = !handoff || candidate; nativeCooling = trial; dynamicBoostTrial = trial && (!handoff || candidate); users = [ "operator" ]; inherit package; };
     services.tuf-control.managedCpu = trial && replacement;
+    services.tuf-control.dynamicBoostSession = trial && replacement;
     powerManagement.cpuFreqGovernor = lib.mkIf replacement (lib.mkForce null);
     boot.extraModulePackages = lib.mkIf replacement (lib.mkForce []);
     boot.kernelModules = lib.mkIf replacement (lib.mkForce []);

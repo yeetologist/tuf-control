@@ -1,4 +1,5 @@
 mod render;
+pub(crate) mod session;
 mod system;
 use super::{Controller, Paths, boot_id, graphics};
 use serde::{Deserialize, Serialize};
@@ -71,9 +72,19 @@ impl Boost {
         self.record.save(paths)
     }
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Purpose {
+    Trial,
+    Render,
+    Session,
+}
 impl Record {
+    fn session(&self) -> bool {
+        self.id.starts_with("session-")
+    }
     fn valid(&self) -> bool {
         self.preview.valid()
+            && (!self.session() || (self.render.is_none() && self.preview.workload.is_none()))
             && self
                 .render
                 .as_ref()
@@ -94,7 +105,7 @@ impl Record {
         crate::write(paths.trial_file()?, &serde_json::to_vec(self)?)
     }
     fn result(&self, now: u64) -> Value {
-        json!({"id":self.id,"stage":self.stage,"sequence":self.preview.sequence,"workload":self.preview.workload,
+        json!({"id":self.id,"session":self.session(),"stage":self.stage,"sequence":self.preview.sequence,"workload":self.preview.workload,
             "render":self.render.as_ref().map(|s|&s.data),"before":self.before,"observed":self.observed,"after":self.after,"reason":self.reason,
             "remaining_seconds":if self.stage==Stage::Running{self.deadline.saturating_sub(now)}else{0},
             "raised_ceiling_observed":self.observed.is_some_and(|r|r.enforced_limit_mw>self.before.enforced_limit_mw),
@@ -125,12 +136,18 @@ impl Record {
         Ok(())
     }
     fn monitor(&mut self, paths: &Paths, c: &Connection) -> Result<()> {
+        let observed_ms = tuf_protocol::now_ms();
         self.recheck(paths, c)?;
         let r = system::observe(paths, &self.preview)?;
         if !r.safe() {
             return Err(Error::other("unsafe or unavailable NVIDIA allocation"));
         }
         self.recheck(paths, c)?;
+        if self.session() {
+            Controller::gpu_recovery_clear()?;
+            system::check_watchdog(c, &self.id)?;
+            session::renew(&self.id, observed_ms)?;
+        }
         self.observed = Some(r);
         Ok(())
     }
@@ -281,8 +298,28 @@ impl Controller {
             && self.paths.cooling
             && self.paths.nvml.is_some()
     }
+    fn sessions_enabled(&self) -> bool {
+        self.powerd_enabled()
+            && self.paths.boost_access == super::BoostAccess::Sessions
+            && self.paths.manual_sequence.is_none()
+            && self.paths.ryzen.is_some()
+    }
+    fn session_ready(&self) -> Result<()> {
+        if !self.sessions_enabled() {
+            return Err(Error::other("Dynamic Boost sessions not enabled"));
+        }
+        if !self
+            .automation
+            .lock()
+            .map_err(|_| Error::other("automation unavailable"))?
+            .ac_confirmed()
+        {
+            return Err(Error::other("wait for confirmed AC before a Boost session"));
+        }
+        Self::gpu_recovery_clear()
+    }
     fn trial_info(&self) -> Result<Value> {
-        let mut info = json!({"enabled":true,"render_enabled":self.paths.renderer.is_some(),"renderer":self.paths.renderer,"seconds":SECONDS,"workloads":[],"journal":null});
+        let mut info = json!({"enabled":true,"session_enabled":self.sessions_enabled(),"session_seconds":powerd::SESSION_SECONDS,"render_enabled":self.paths.renderer.is_some(),"renderer":self.paths.renderer,"seconds":SECONDS,"workloads":[],"journal":null});
         let last = self.paths.trial_record()?;
         if let Some(r) = &last {
             info["journal"] = r.result((self.paths.now)());
@@ -348,14 +385,20 @@ impl Controller {
         result?;
         Ok(r.result((self.paths.now)()))
     }
-    fn begin_trial(&self, c: &Connection, p: &Preview, render: bool) -> Result<Value> {
+    fn begin_trial(&self, c: &Connection, p: &Preview, purpose: Purpose) -> Result<Value> {
         let paths = &self.paths;
-        if render
+        if purpose == Purpose::Render
             && (paths.manual_sequence.is_some() || paths.renderer.is_none() || p.workload.is_some())
         {
             return Err(Error::other("requires dedicated Managed render opt-in"));
         }
-        let r = self.start_trial(c, p, render, paths.lock()?)?;
+        if purpose == Purpose::Session {
+            self.session_ready()?;
+            if p.workload.is_some() {
+                return Err(Error::other("sessions require a manual preview"));
+            }
+        }
+        let r = self.start_trial(c, p, purpose, paths.lock()?)?;
         let mut reply = r.result((paths.now)());
         if let Some(session) = r.render {
             reply["ticket"] = json!(session.ticket);
@@ -366,7 +409,7 @@ impl Controller {
         &self,
         c: &Connection,
         p: &Preview,
-        render: bool,
+        purpose: Purpose,
         lease: fs::File,
     ) -> Result<Record> {
         let paths = &self.paths;
@@ -377,6 +420,11 @@ impl Controller {
         let id_string = fs::read_to_string("/proc/sys/kernel/random/uuid")?
             .trim()
             .to_owned();
+        let (id_string, seconds) = if purpose == Purpose::Session {
+            (format!("session-{id_string}"), powerd::SESSION_SECONDS)
+        } else {
+            (id_string, SECONDS)
+        };
         system::trusted_unit(c, &id_string)?;
         let mut before = None;
         for _ in 0..2 {
@@ -392,6 +440,9 @@ impl Controller {
         if paths.trial_preview(c, id)? != *p {
             return Err(Error::other("powerd context changed before start"));
         }
+        if purpose == Purpose::Session {
+            self.session_ready()?;
+        }
         let mut r = Record {
             id: id_string,
             preview: p.clone(),
@@ -400,9 +451,11 @@ impl Controller {
             observed: None,
             after: None,
             stage: Stage::Starting,
-            deadline: (paths.now)().saturating_add(SECONDS),
+            deadline: (paths.now)().saturating_add(seconds),
             reason: None,
-            render: render.then(render::Session::new).transpose()?,
+            render: (purpose == Purpose::Render)
+                .then(render::Session::new)
+                .transpose()?,
         };
         r.save(paths)?;
         r.invocation = match system::start(c, &r.id) {
@@ -441,7 +494,7 @@ impl Controller {
             .map_err(|_| Error::other("graphics busy"))?;
         let connection = system::connect()?;
         let preview = self.paths.trial_preview(&connection, None)?;
-        let record = self.start_trial(&connection, &preview, true, lease)?;
+        let record = self.start_trial(&connection, &preview, Purpose::Render, lease)?;
         let mut boost = Boost { connection, record };
         let result = run(&mut boost).and_then(|v| {
             let session = boost
@@ -511,8 +564,18 @@ impl Controller {
                     json!({"preview":p,"seconds":SECONDS,"applied":false,"scope":"NVIDIA service only; explicit apply probes NVML and temporarily starts powerd"}),
                 )
             }
-            Request::PowerdStart { expected } => self.begin_trial(&c, expected, false),
-            Request::RenderStart { expected } => self.begin_trial(&c, expected, true),
+            Request::PowerdSessionPreview {} => {
+                self.session_ready()?;
+                let p = self.paths.trial_preview(&c, None)?;
+                Ok(
+                    json!({"preview":p,"seconds":powerd::SESSION_SECONDS,"applied":false,"scope":"NVIDIA Dynamic Boost up to one hour; continues after closing the client; no restart or automatic reapply"}),
+                )
+            }
+            Request::PowerdSessionStart { expected } => {
+                self.begin_trial(&c, expected, Purpose::Session)
+            }
+            Request::PowerdStart { expected } => self.begin_trial(&c, expected, Purpose::Trial),
+            Request::RenderStart { expected } => self.begin_trial(&c, expected, Purpose::Render),
             Request::RenderPulse { id } => self.render_pulse(&c, id, false),
             Request::RenderFinish { id } => self.render_pulse(&c, id, true),
             Request::PowerdRevert { id } => {
@@ -557,6 +620,10 @@ impl Controller {
             } else {
                 Err(Error::other("render heartbeat expired"))
             }
+        } else if owned && r.session() {
+            self.session_ready()
+                .and_then(|()| r.monitor(&self.paths, &c))
+                .and_then(|()| r.save(&self.paths))
         } else if owned {
             r.monitor(&self.paths, &c)
                 .and_then(|()| r.save(&self.paths))

@@ -270,6 +270,8 @@ fn is_central_only(req: &Request) -> bool {
             | Request::RenderStart { .. }
             | Request::RenderPulse { .. }
             | Request::RenderFinish { .. }
+            | Request::PowerdSessionPreview {}
+            | Request::PowerdSessionStart { .. }
             | Request::PowerdStart { .. }
             | Request::PowerdRevert { .. }
             | Request::DisplayPolicy
@@ -429,6 +431,14 @@ fn automatic(c: &Config, mut active: Option<Active>, blocked: bool) -> Result<Va
 }
 fn main() {
     let op = std::env::args().nth(1).unwrap_or_default();
+    if op == "boost-guard" {
+        let id = std::env::args().nth(2).unwrap_or_default();
+        if let Err(error) = controller::powerd::session::guard(&id) {
+            eprintln!("Boost guard stopped: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if op == "nvml-sample" {
         let mut address = String::new();
         let v = io::stdin()

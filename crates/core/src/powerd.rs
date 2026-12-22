@@ -6,6 +6,12 @@ use crate::{
 use serde::{Deserialize, Serialize};
 
 pub const SECONDS: u64 = 15;
+pub const SESSION_SECONDS: u64 = 3600;
+#[must_use]
+pub fn managed_unit(name: &str) -> bool {
+    name.starts_with("tuf-powerd@") || name.starts_with("tuf-powerd-session@")
+}
+
 pub const DEFAULT_MW: u32 = 55_000;
 pub const MAX_MW: u32 = 95_000;
 

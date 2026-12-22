@@ -11,6 +11,15 @@ pub(super) fn run(args: &[&str]) -> Result<Value> {
     let (action, apply) = args
         .strip_suffix(&["--apply"])
         .map_or((args, false), |a| (a, true));
+    if action == ["session"] {
+        let preview = call(Request::PowerdSessionPreview {})?;
+        if !apply {
+            return Ok(preview);
+        }
+        return call(Request::PowerdSessionStart {
+            expected: serde_json::from_value(preview["preview"].clone())?,
+        });
+    }
     let workload = match action {
         ["trial"] => None,
         ["workload", id] if tuf_core::valid_id(id) => Some((*id).into()),

@@ -261,7 +261,7 @@ fn switch_blockers(services: &Value, job_pending: Option<bool>) -> Vec<&'static 
     if !quiet(&services["nvidia-powerd.service"])
         || units
             .iter()
-            .any(|(name, state)| name.starts_with("tuf-powerd@") && !quiet(state))
+            .any(|(name, state)| crate::powerd::managed_unit(name) && !quiet(state))
     {
         blockers.push("NVIDIA power service not confirmed idle");
     }
@@ -592,6 +592,7 @@ mod tests {
             ("lactd.service", "active", "LACT"),
             ("nvidia-powerd.service", "active", "NVIDIA"),
             ("tuf-powerd@other.service", "active", "NVIDIA"),
+            ("tuf-powerd-session@other.service", "active", "NVIDIA"),
         ] {
             let mut busy = units.clone();
             busy[name] = serde_json::json!(state);

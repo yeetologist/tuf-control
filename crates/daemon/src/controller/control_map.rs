@@ -28,9 +28,15 @@ fn boost(trial: &Value) -> &'static str {
     } else if trial["enabled"] != true {
         "unmanaged"
     } else if trial["journal"].is_object() && trial["journal"]["stage"] != "restored" {
-        "pending"
+        if trial["journal"]["session"] == true && trial["journal"]["stage"] == "running" {
+            "session"
+        } else {
+            "pending"
+        }
     } else if !trial["start_blocker"].is_null() {
         "blocked"
+    } else if trial["session_enabled"] == true {
+        "manual"
     } else {
         "trial_only"
     }

@@ -47,7 +47,7 @@ struct Panel {
     graphics: graphics::Sample,
     render: render::Trial,
     baseline: cpu::Baseline,
-    powerd_preview: Option<(tuf_protocol::BootInstant, tuf_core::powerd::Preview)>,
+    powerd_preview: Option<(tuf_protocol::BootInstant, tuf_core::powerd::Preview, bool)>,
     inspect: Value,
 }
 const MINT: u32 = 0x70_e4_be;

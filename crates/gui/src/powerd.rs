@@ -17,8 +17,8 @@ fn revert_button(
 }
 
 impl Panel {
-    fn trial_preview(&mut self, workload: Option<String>, cx: &mut Context<Self>) {
-        let req = Request::PowerdPreview { workload };
+    fn trial_preview(&mut self, req: Request, cx: &mut Context<Self>) {
+        let session = matches!(req, Request::PowerdSessionPreview {});
         if self.busy || !self.controller.permits(&req) {
             return;
         }
@@ -40,7 +40,7 @@ impl Panel {
                 p.busy = false;
                 match result {
                     Ok(preview) => {
-                        p.powerd_preview = Some((requested, preview));
+                        p.powerd_preview = Some((requested, preview, session));
                         p.msg.clear();
                     }
                     Err(e) => p.msg = format!("Dynamic Boost unavailable: {e}"),
@@ -66,7 +66,12 @@ impl Panel {
             };
             view = view
                 .child(format!(
-                    "Last trial: {stage} · Ceiling before {} / sampled {} / after {}",
+                    "{}: {stage} · Ceiling before {} / sampled {} / after {}",
+                    if j["session"] == true {
+                        "Boost session"
+                    } else {
+                        "Last trial"
+                    },
                     watts("before"),
                     watts("observed"),
                     watts("after")
@@ -95,8 +100,17 @@ impl Panel {
             "Preview trial",
             false,
             cx,
-            |p, c| p.trial_preview(None, c),
+            |p, c| p.trial_preview(Request::PowerdPreview { workload: None }, c),
         ));
+        if info["session_enabled"] == true {
+            actions = actions.child(button(
+                "powerd-session",
+                "Preview 1 h session",
+                false,
+                cx,
+                |p, c| p.trial_preview(Request::PowerdSessionPreview {}, c),
+            ));
+        }
         for id in info["workloads"]
             .as_array()
             .into_iter()
@@ -109,11 +123,21 @@ impl Panel {
                 format!("Preview {id}"),
                 false,
                 cx,
-                move |p, c| p.trial_preview(Some(name.clone()), c),
+                move |p, c| {
+                    p.trial_preview(
+                        Request::PowerdPreview {
+                            workload: Some(name.clone()),
+                        },
+                        c,
+                    );
+                },
             ));
         }
         view = view.child(actions);
-        if let Some((at, preview)) = &self.powerd_preview
+        self.confirm_boost(view, cx)
+    }
+    fn confirm_boost(&self, mut view: Div, cx: &mut Context<Self>) -> Div {
+        if let Some((at, preview, session)) = &self.powerd_preview
             && at.elapsed().as_secs() < 15
         {
             let label = preview
@@ -122,19 +146,29 @@ impl Panel {
                 .map_or("Manual", |(id, _)| id.as_str());
             view=view.child(format!("{label} · {} · Starts powerd and probes NVML · May raise GPU power · Automatic revert",preview.address));
             let expected = preview.clone();
+            let session = *session;
+            if session {
+                view = view.child("Stays active after closing this window. Stop with Revert now. Ends on AC loss, sleep or failure.");
+            }
             view = view.child(button(
                 "powerd-start",
-                "Confirm 15 s trial",
+                if session {
+                    "Confirm up to 1 h of Dynamic Boost"
+                } else {
+                    "Confirm 15 s trial"
+                },
                 true,
                 cx,
                 move |p, c| {
-                    if p.powerd_preview
-                        .take()
-                        .is_some_and(|(time, v)| time.elapsed().as_secs() < 15 && v == expected)
-                    {
+                    if p.powerd_preview.take().is_some_and(|(time, v, selected)| {
+                        time.elapsed().as_secs() < 15 && v == expected && selected == session
+                    }) {
+                        let expected = Box::new(expected.clone());
                         p.send(
-                            Request::PowerdStart {
-                                expected: Box::new(expected.clone()),
+                            if session {
+                                Request::PowerdSessionStart { expected }
+                            } else {
+                                Request::PowerdStart { expected }
                             },
                             c,
                         );

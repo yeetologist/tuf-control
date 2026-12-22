@@ -204,7 +204,7 @@ impl Evidence {
         }
         if units
             .as_object()
-            .is_some_and(|m| m.keys().any(|k| k.starts_with("tuf-powerd@")))
+            .is_some_and(|m| m.keys().any(|k| crate::powerd::managed_unit(k)))
         {
             evidence.services_complete = false;
         }

@@ -142,6 +142,13 @@ impl Controller {
         if s.data["mode"] != "managed" || info["enabled"] != true {
             return false;
         }
+        if matches!(
+            request,
+            Request::PowerdSessionPreview {} | Request::PowerdSessionStart { .. }
+        ) && info["session_enabled"] != true
+        {
+            return false;
+        }
         if let Request::PowerdRevert { id } = request {
             return info["journal"]["stage"] == "running"
                 && info["journal"]["id"].as_str() == Some(id);
@@ -152,22 +159,27 @@ impl Controller {
             && info["start_blocker"].is_null()
             && (info["journal"].is_null() || info["journal"]["stage"] == "restored")
     }
-    pub(super) fn permits(&self, request: &Request) -> bool {
-        if matches!(
-            request,
+    fn benchmark_permission(&self, request: &Request) -> Option<bool> {
+        match request {
             Request::BenchmarkHistory {}
-                | Request::BenchmarkSensors {}
-                | Request::BenchmarkWindow {}
-                | Request::BenchmarkBaseline {}
-        ) {
-            return matches!(self, Self::Central(s) if s.fresh() && s.data["mode"] == "managed" && s.data["supported"] == true && s.data["cpu"]["backend_enabled"] == true);
+            | Request::BenchmarkSensors {}
+            | Request::BenchmarkWindow {}
+            | Request::BenchmarkBaseline {} => Some(
+                matches!(self, Self::Central(s) if s.fresh() && s.data["mode"] == "managed" && s.data["supported"] == true && s.data["cpu"]["backend_enabled"] == true),
+            ),
+            Request::BenchmarkGpu { mode } => Some(
+                matches!(self, Self::Central(s) if s.fresh() && tuf_render::native::available(&s.data,*mode) && s.data["mode"]=="managed"),
+            ),
+            Request::BenchmarkCandidate { workload, revision } => Some(
+                matches!(self, Self::Central(s) if s.permits_cpu(&Request::CpuProbe) && *revision > 0 &&
+                tuf_protocol::cpu_preview(&s.data["cpu"], workload).is_ok_and(|p| p.revision == *revision && p.settings.curve_optimizer_steps == 0)),
+            ),
+            _ => None,
         }
-        if let Request::BenchmarkGpu { mode } = request {
-            return matches!(self,Self::Central(s) if s.fresh() && tuf_render::native::available(&s.data,*mode) && s.data["mode"]=="managed");
-        }
-        if let Request::BenchmarkCandidate { workload, revision } = request {
-            return matches!(self, Self::Central(s) if s.permits_cpu(&Request::CpuProbe) && *revision > 0 &&
-                tuf_protocol::cpu_preview(&s.data["cpu"], workload).is_ok_and(|p| p.revision == *revision && p.settings.curve_optimizer_steps == 0));
+    }
+    pub(super) fn permits(&self, request: &Request) -> bool {
+        if let Some(allowed) = self.benchmark_permission(request) {
+            return allowed;
         }
         if let Request::WorkloadRestore { expected } = request {
             return matches!(self, Self::Central(s) if s.managed()
@@ -183,7 +195,9 @@ impl Controller {
         match (self, request) {
             (
                 _,
-                Request::PowerdStart { .. }
+                Request::PowerdSessionStart { .. }
+                | Request::PowerdSessionPreview {}
+                | Request::PowerdStart { .. }
                 | Request::PowerdPreview { .. }
                 | Request::PowerdRevert { .. },
             ) => self.permits_trial(request),
@@ -316,7 +330,7 @@ fn request(req: Request) -> Result<(String, Option<Value>), String> {
     } else if v["preview_only"] == true {
         "Automation preview updated • Hardware unchanged".into()
     } else if v["restoration_verified"].is_boolean() {
-        "Dynamic Boost trial updated · Check the latest trial state".into()
+        "Dynamic Boost updated · Check the latest service state".into()
     } else if v["observed_limits"].is_object() {
         let warning = if v["drift_detected"] == true {
             " • Limit drift: restore blocked"
@@ -836,6 +850,10 @@ mod tests {
         assert!(!central(data.clone()).permits(&preview));
         data["powerd"] = json!({"enabled":true});
         assert!(central(data.clone()).permits(&preview));
+        let session = Request::PowerdSessionPreview {};
+        assert!(!central(data.clone()).permits(&session));
+        data["powerd"]["session_enabled"] = json!(true);
+        assert!(central(data.clone()).permits(&session));
         data["powerd"]["start_blocker"] = json!("outside the supervised manual sequence");
         data["powerd"]["journal"] = json!({"stage":"restored"});
         assert!(!central(data.clone()).permits(&preview));

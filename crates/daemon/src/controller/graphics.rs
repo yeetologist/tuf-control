@@ -145,7 +145,7 @@ struct Services {
 
 fn services(c: &Connection, pin: bool) -> Option<Services> {
     let mut names = UNITS.to_vec();
-    names.push("tuf-powerd@*.service");
+    names.extend(["tuf-powerd@*.service", "tuf-powerd-session@*.service"]);
     let mut states = json!({});
     let mut identities = HashMap::new();
     let mut job_pending = false;

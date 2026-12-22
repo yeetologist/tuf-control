@@ -48,7 +48,7 @@ gpu compare BEFORE AFTER (offline comparison of saved gpu status JSON)
 gpu review FILE (offline LACT curve limits and rollback warnings)
 gpu draft FILE [FIRST LAST shift MHZ|flatten ANCHOR|restore] (offline JSON only)
 gpu render [--apply --confirm-stress] (5 s FurMark Vulkan + Dynamic Boost; no sudo)
-gpu powerd status | trial [--apply] | workload ID [--apply] | revert TRIAL_ID (15 s service trial only)
+gpu powerd status | trial [--apply] | session [--apply] | workload ID [--apply] | revert ID (15 s trial or opt-in 1 h session)
 Legacy only: gpu list | gpu mode Hybrid|AsusMuxDgpu|Integrated | screen 60|165
 run --preview-workload ID -- PROGRAM [ARGS...] (runs the real program; workload preview only)
 explain [--apps [--stable|--watch]] (watch: preview until Ctrl+C; stable: switch focus within 3 seconds) | automation preview pause|resume|release|pin ID|select ID [MINUTES] (session preview, no apply)
