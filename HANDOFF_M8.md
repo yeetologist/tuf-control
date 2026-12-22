@@ -42,3 +42,10 @@ The VM uses synthetic attributes; physical persistence, enable and driver
 return remain unverified. No host or EFI changes. No deployment or merge.
 Do not reuse old operator helpers. A missing bridge after firmware disable
 blocks the current recovery path; resolve fallback before a physical trial.
+
+## Interactive acceptance checkpoints
+
+Resume from the latest committed [round log](docs/evidence/m8-rounds.md).
+The operator requests a commit per round. The managed itinerary supersedes
+BIOS as the intended primary path only if all the new gates pass before entry.
+Round 0 is read-only; the session is not armed.

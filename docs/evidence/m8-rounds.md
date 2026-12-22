@@ -1,0 +1,44 @@
+# M8 supervised acceptance log — FA507UI.313
+
+This is an itinerary, not boot or hardware authorization. One supervised
+session, seven planned restarts from the desktop, with a check-in at each
+boot. Prefer the managed controller for the two MUX requests **only** after
+its candidate, receipt reconciliation and independent fallback are reviewed.
+Otherwise stop and report the exclusion before starting. BIOS is the fallback,
+not a substitute for controller evidence. The [Eco and recovery checks](graphics.md#one-six-stage-session-boundary)
+still apply. No automatic progression. Never repeat an interrupted request.
+
+| Round | Environment | Evidence required before leaving |
+|---|---|---|
+| 0 | Original Dedicated desktop | Read-only baseline, private backup and fallback review before arming |
+| 1 | Managed Dedicated console | Pinned backend, zero graphical sessions, owner checks, explicit Hybrid staging and pending receipt |
+| 2 | Managed Hybrid | Verify physical route, both drivers, audio, power and first MUX journal; review before archive |
+| 3 | Isolated AMD console | PCI return, live Eco return, then optional Eco hold, each independently reviewed and authorized |
+| 4 | Isolated AMD after reboot | Observe persistence before any change. Fresh enable-only recovery if needed; never force Dedicated |
+| 5 | Managed Hybrid | Compare to 2, review recovery records, then separately approve Dedicated staging |
+| 6 | Managed Dedicated | Verify route, drivers, second journal and comparison to 1; review before archive |
+| 7 | Original six-mask desktop | Compare to 0, verify cleanup, original boot default and any outstanding recovery |
+
+At each check-in, capture the observed mode, differences, failed or skipped
+checks, temporary changes, recovery status and next safe step. Append a
+sanitized entry and commit it on `m8-graphics` before moving on, including
+when a step stops. Push each verified commit when connected. Keep raw boot IDs,
+journals, private backups and identifiers off Git. A commit never grants a
+permit. Never delay urgent recovery to finish a commit. Audibility needs a
+person. Playback, suspend, stress and tuning require separate approval; no
+V/F writer is available. No automatic logout, reboot or additional trial.
+
+## Round 0 — preliminary desktop readback
+
+Running, booted and selected system profiles matched generation 66. The
+installed daemon is the generation 66 build, not this branch. Six boot masks
+(asusd, asus-shutdown, lactd, tuf-initialize, tuf-restore and tuf-power.timer)
+were present. AC online, threshold 80%. Both firmware views: MUX 0, disable 0.
+NVIDIA eDP-1 and DP-1 connected and enabled; NVIDIA framebuffer. AMD 1022:14ed
+upstream bridge and bus 01 present. All six sampled PCI functions used `auto`.
+NVIDIA 2860 active on nvidia; 22bd suspended on snd_hda_intel, playback
+3/7/8/9. AMD 1900 active on amdgpu; peers 1640 and 15e3 suspended on
+snd_hda_intel, playback 3 and playback/capture 0 respectively. Registration
+is not playback. No hardware or host changes. No new boot entry or consent.
+Next: prepare and rehearse fallback and Managed MUX reconciliation offline;
+refresh the baseline and check private recovery state before live admission.
