@@ -770,3 +770,24 @@ Next: use the root-only cleanup guard to restore the original default and
 selected entry, confirm no one-shot, remove only owned temporary entries,
 AMD initrd and GC roots, verify the original loader hashes and retained
 private archive, then report the final state.
+
+## Round 9 — cleanup complete
+
+Final six-mask desktop is healthy: tty1 Niri, graphical session, PipeWire
+and WirePlumber active; generation 66 running, booted and system profile
+match; AC online and charge threshold 80%. Dedicated firmware 0/0, NVIDIA
+fb0/eDP-1/DP-1 connected and enabled, AMD panel inactive, all 45 PCI rows
+and audio registrations present. No failed units or observed Xid, AER,
+reset or link-loss event. Backlight reports nvidia_0 15/100; desktop visual
+level is normal. The TTY-only brightness limitation and ACPI event remain
+recorded separately.
+
+Cleanup initially preserved a stale one-shot because `bootctl list` exposed
+an additional loader record. A privileged independent read found default
+nixos generation 66 and selected `tuf-return-66.conf`, all session-owned
+entries, AMD initrd and four GC roots absent, and the failure archive intact.
+The stale one-shot was then explicitly cleared. Final EFI readback has no
+one-shot, default generation 66 and selected TUF RETURN 66. Original return
+entry and loader hashes match the private backup. No host service or hardware
+state was changed during cleanup beyond owned boot metadata and owned files.
+The private backup and `round4b-failed-recovered` archive remain retained.

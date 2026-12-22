@@ -210,3 +210,12 @@ brightness verification, cleanup and final local commit/push attempt.
 Original desktop active, both NVIDIA displays restored, threshold 80%.
 Cleanup is the only remaining physical-session action. Preserve the failed
 live archive; remove only owned temporary boot files, AMD initrd and roots.
+
+**M8 physical session complete: [cleanup verified](docs/evidence/m8-rounds.md#round-9--cleanup-complete).**
+Generation 66 six-mask desktop, Dedicated, both NVIDIA displays, AC and 80%
+threshold restored. Temporary entries, AMD initrd, roots and one-shot removed;
+original return entry and loader hashes verified. Private backup and failed
+live Eco archive retained. Push the 23 local M8 commits when auth is
+available. M8 results: MUX both directions verified after reboot; PCI removal
+and scoped rediscovery passed; live disable/return failed and recovered after
+reboot; brightness limitations recorded. No more physical M8 actions.
