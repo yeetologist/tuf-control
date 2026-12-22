@@ -82,3 +82,7 @@ The one-shot was consumed. SAFE is the fallback. Tty1 launches Niri on login;
 use tty2 after normal logout. Recheck the actual session count before any
 request. No backend start, MUX switch or next one-shot yet. Keep AC and the
 original external connection until instructed. No old helper.
+
+**Round 1 [tty2 logout confirmed](docs/evidence/m8-rounds.md#round-1--tty2-after-normal-logout).**
+Zero graphical sessions. Awaiting operator-authorized start of the pinned
+Dedicated backend only. No MUX or next boot request; SAFE remains default.

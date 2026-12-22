@@ -168,3 +168,20 @@ pre-switch observations. No new one-shot, backend start or MUX request.
 Leave tty2 logged in, save desktop work and quit Niri from the graphical
 session. Return to the existing tty2 session without logging back into tty1.
 Check for zero graphical sessions before proceeding.
+
+### Round 1 — tty2 after normal logout
+
+Same Managed Dedicated boot. Logind reports only the tty2 user login and
+the user manager. Niri and graphical-session.target are inactive. Wayland
+socket files remain but there are no Wayland or X11 listeners. Both packaged
+GPU samples count zero graphical sessions; the session count is the only
+change from the first sample after excluding AMD sensor readings. The 45 PCI
+rows, PCM registrations, framebuffer, eDP-1 and DP-1 still match. AC online,
+firmware 0/0, no queued graphics jobs, SAFE default, no EFI one-shot.
+
+The installed staging source matches the patched readback and permit code.
+The service is inactive with the Dedicated configuration and no restart;
+`can_switch=false` is expected. No service start, MUX request or boot change.
+Next: ask the operator to authorize and start only the pinned supergfxd unit
+on this text console. Verify the live D-Bus owner, service identity, device
+and session state before requesting separate approval to stage Hybrid.
