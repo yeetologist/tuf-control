@@ -7,6 +7,8 @@ let
   launcher = import ./render.nix { inherit pkgs; };
   trial = managed && cfg.dynamicBoostTrial;
   supervised = cfg.dynamicBoostManualSequence != null;
+  graphicsSwitch = managed && cfg.graphicsSwitch;
+  muxBackend = pkgs.callPackage ./supergfxctl {};
   nvml = managed && cfg.nvmlProbe;
   accessories = managed && cfg.nativeAccessories;
   cpu = managed && cfg.managedCpu;
@@ -21,6 +23,10 @@ in {
     boot.kernelModules = lib.optional cpu "ryzen_smu";
     environment.etc."tuf-control/render" = lib.mkIf render { source = launcher; };
     assertions = [
+      {
+        assertion = !graphicsSwitch || !config.services.supergfxd.enable;
+        message = "TUF graphics switching requires the pinned FA507UI backend, not stock supergfxd.";
+      }
       {
         assertion = !private || (cfg.lactCurve && nvml && config.services.lact.enable && config.services.lact.package.version == "0.10.1" && !config.hardware.nvidia.dynamicBoost.enable);
         message = "Private LACT audit requires explicitly enabled LACT 0.10.1, lactCurve, nvmlProbe and no NVIDIA Dynamic Boost service.";
@@ -68,7 +74,29 @@ in {
     environment.systemPackages = [ cfg.package ];
     users.groups.tuf-control = {};
     users.users = lib.genAttrs cfg.users (_: { extraGroups = [ "tuf-control" ]; });
-    services.dbus.packages = lib.optional trial (lib.getBin config.hardware.nvidia.package);
+    services.dbus.packages = lib.optional trial (lib.getBin config.hardware.nvidia.package) ++ lib.optional graphicsSwitch muxBackend;
+    systemd.services.supergfxd = lib.mkIf graphicsSwitch {
+      description = "Explicit FA507UI Hybrid/Dedicated staging only";
+      environment.IS_SERVICE = "1";
+      serviceConfig = {
+        Type = "dbus";
+        BusName = "org.supergfxctl.Daemon";
+        Group = "tuf-control";
+        ExecStart = "${muxBackend}/bin/supergfxd";
+        Restart = "no";
+        StateDirectory = "tuf-mux";
+        StateDirectoryMode = "0700";
+        NoNewPrivileges = true;
+        CapabilityBoundingSet = "";
+        PrivateDevices = true;
+        PrivateNetwork = true;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        ProtectKernelModules = true;
+        ReadWritePaths = [ "/run/tuf-mux" "/sys/devices/platform/asus-nb-wmi/gpu_mux_mode" ];
+        RestrictAddressFamilies = [ "AF_UNIX" ];
+      };
+    };
     systemd.services."tuf-powerd@" = lib.mkIf trial {
       description = "Bounded TUF NVIDIA Dynamic Boost trial";
       path = [ pkgs.util-linux ];
@@ -178,6 +206,7 @@ in {
           TUF_LACT_OVERRIDE = "${config.systemd.units."lactd.service".unit}/lactd.service";
         }
         // lib.optionalAttrs (managed && cfg.lactCurve) { TUF_LACT_CURVE = "1"; }
+        // lib.optionalAttrs graphicsSwitch { TUF_GRAPHICS_SWITCH = "${muxBackend}/bin/supergfxd"; }
         // lib.optionalAttrs nvml { TUF_NVML = "1"; }
         // lib.optionalAttrs accessories { TUF_ACCESSORIES = "1"; }
         // lib.optionalAttrs cfg.niriSession { TUF_NIRI = "1"; }
@@ -211,9 +240,9 @@ in {
       } // lib.optionalAttrs managed {
         StateDirectory = "tuf-control-central";
         StateDirectoryMode = "0700";
-        ReadWritePaths = [ "/run/tuf-control.lock" ];
+        ReadWritePaths = [ "/run/tuf-control.lock" ] ++ lib.optionals graphicsSwitch [ "/run/tuf-mux" "-/var/lib/tuf-mux" ];
       };
     };
-    systemd.tmpfiles.rules = lib.optional managed "f /run/tuf-control.lock 0600 root root -";
+    systemd.tmpfiles.rules = lib.optional managed "f /run/tuf-control.lock 0600 root root -" ++ lib.optional graphicsSwitch "d /run/tuf-mux 0700 root root -" ++ lib.optional graphicsSwitch "d /var/lib/tuf-mux 0700 root root -";
   };
 }

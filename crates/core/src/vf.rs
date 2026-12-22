@@ -1,6 +1,7 @@
 pub mod audit;
 pub mod draft;
 pub mod review;
+pub mod session;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 

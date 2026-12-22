@@ -255,6 +255,11 @@ in pkgs.testers.runNixOSTest {
         mkdir -p $d/devices/platform/asus-nb-wmi
         echo 1 >$d/devices/platform/asus-nb-wmi/gpu_mux_mode
         echo 0 >$d/devices/platform/asus-nb-wmi/dgpu_disable
+        for attr in gpu_mux_mode dgpu_disable; do
+          dir=$d/class/firmware-attributes/asus-armoury/attributes/$attr
+          mkdir -p "$dir"
+          ln $d/devices/platform/asus-nb-wmi/$attr "$dir/current_value"
+        done
         cd $d/bus/pci/devices
         gpu() {
           mkdir -p "$1/power"
@@ -317,7 +322,8 @@ in pkgs.testers.runNixOSTest {
     assert run()['supergfxd'] is None
     machine.fail('systemctl is-active supergfxd')
     machine.fail('systemctl is-active lactd')
-    machine.succeed('systemctl start supergfxd lactd')
+    machine.succeed('systemctl start supergfxd')
+    machine.succeed('systemctl start lactd')
     machine.wait_until_succeeds('test -S /run/lactd.sock', timeout=10)
     info = run()
     assert info['lact']==dict(names=['Desk'],selected=None,with_hooks=['Desk'],auto_switch=False),info
@@ -574,6 +580,13 @@ in pkgs.testers.runNixOSTest {
     assert run()['last_transition'] is None
     machine.fail('systemctl is-active supergfxd')
     machine.succeed('systemctl start supergfxd')
+    machine.succeed('mkdir -p /run/systemd/system/tuf-controld.service.d /run/tuf-mux /var/lib/tuf-mux; chmod 700 /run/tuf-mux /var/lib/tuf-mux')
+    machine.succeed('printf "[Service]\\nEnvironment=TUF_GRAPHICS_SWITCH=${pkgs.callPackage ./supergfxctl {}}/bin/supergfxd\\nReadWritePaths=/run/tuf-mux\\nBindReadOnlyPaths=/run/fixture/sys/class:/sys/class\\n" >/run/systemd/system/tuf-controld.service.d/mux.conf; systemctl daemon-reload; systemctl restart tuf-controld')
+    machine.wait_until_succeeds(op('status'),timeout=20)
+    fake=run()
+    assert fake['graphics_switch_enabled'] and fake['supergfxd']['vendor']=='Nvidia' and not fake['can_switch'],fake
+    machine.fail(op('switch dedicated --confirm'))
+    machine.succeed('test ! -e /run/fixture/unexpected && test ! -e /run/tuf-mux/permit && test ! -e /var/lib/tuf-mux/unresolved.json')
     apu='/run/fixture/sys/bus/pci/devices/0000:03:00.0/drm/card3/card3-DP-1'
     machine.succeed(f'mkdir -p {apu}; echo connected >{apu}/status; echo enabled >{apu}/enabled')
     fresh=run()

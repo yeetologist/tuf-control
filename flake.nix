@@ -35,6 +35,9 @@
       test-supergfx-verify-hybrid = import ./nix/test-supergfx.nix { inherit pkgs; package = app; verifyMode = "Hybrid"; };
       test-supergfx-return = import ./nix/test-supergfx.nix { inherit pkgs backend; package = app; console = true; };
       test-supergfx = import ./nix/test-supergfx.nix { inherit pkgs backend; package = app; };
+      test-mux-dedicated = import ./nix/test-supergfx.nix { inherit pkgs backend; package = app; controllerSwitch = true; muxConsole = "AsusMuxDgpu"; };
+      test-mux-hybrid = import ./nix/test-supergfx.nix { inherit pkgs backend; package = app; controllerSwitch = true; muxConsole = "Hybrid"; };
+      test-supergfx-switch = import ./nix/test-supergfx.nix { inherit pkgs backend; package = app; controllerSwitch = true; };
       tuf-session = app;
       default = app; tuf-control = app; tufctl = app; tuf-controld = app;
       test-legacy-order = import ./nix/test-legacy-order.nix { inherit pkgs; package = app; };
@@ -56,6 +59,7 @@
       test-upower = import ./nix/test-upower.nix { inherit pkgs; package = app; };
       test-pci-return = import ./nix/test-pci-return.nix { inherit pkgs; };
       test-guarded-pci = import ./nix/test-guarded-pci.nix { inherit pkgs; };
+      test-pair = import ./nix/test-pair.nix { inherit pkgs; };
       test-hda-return = import ./nix/test-hda-return.nix { inherit pkgs; };
       test-audio-isolation = import ./nix/test-audio-isolation.nix { inherit pkgs; };
       test-recovery = import ./nix/test-recovery.nix { inherit pkgs; };

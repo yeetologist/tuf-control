@@ -41,6 +41,19 @@ fn card(sys: &Path) -> Option<Card> {
     registered_card(&pci)
 }
 
+pub(crate) fn peer(pci: &Path, display: bool) -> Option<Value> {
+    let card = registered_card(pci)?;
+    let expected = if display {
+        ([3].into(), BTreeSet::new())
+    } else {
+        ([0].into(), [0].into())
+    };
+    if (card.playback, card.capture) != expected {
+        return None;
+    }
+    Some(json!([card.inode, card.devices]))
+}
+
 fn registered_card(pci: &Path) -> Option<Card> {
     let mut cards = fs::read_dir(pci.join("sound")).ok()?;
     let node = cards.next()?.ok()?;

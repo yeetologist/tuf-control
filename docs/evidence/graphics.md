@@ -826,6 +826,31 @@ With Optimus and the AMD panel unchanged, the driver records intent, removes the
 
 These are simulated firmware values and inventory links, not PCI recovery on the laptop. The test driver, not a production command, makes the decision to clear the bit. It does not establish that a real disable or enable persists, that the physical panel works after interruption, or that it is safe to switch to Dedicated.
 
+### Guarded enable-only dGPU return
+
+`tuf-recover enable-dgpu` replaces the unguarded test-driver flag clear in the persistent-disable recovery model with an explicit, enable-only recovery action (`tuf_hardware::recovery::DgpuEnable` and `crates/recovery/src/dgpu.rs`).
+
+- Requires root, `tuf_control.recovery=1`, `/run/tuf-control.lock` and all 16 competing writer units masked and inactive (`gate::exclusive`).
+- Requires root-only `0700` `/run/tuf-recover-dgpu` and `/var/lib/tuf-recover-dgpu`, no existing `/var/lib/tuf-recover-dgpu/unresolved` attempt, and `DgpuReturn::DisabledAbsent` with a stable empty downstream FA507UI branch (including pinned bridge and bus inodes) and a verified regular `dgpu_disable` file reading `1`.
+- Consumes a single-use, root-only `0600` boot-bound permit (`/run/tuf-recover-dgpu/permit` containing `<boot_id> enable-dgpu\n`) into `claimed`, durably writes and fsyncs `/var/lib/tuf-recover-dgpu/unresolved` and its directory, re-verifies state and file identity, then writes only `0` to `dgpu_disable` without touching `gpu_mux_mode` or `/sys/bus/pci/rescan`.
+- Reports `outcome: "recovery_incomplete"`, `pci_rescan_requested: false`, and honest post-write `DgpuReturn` readback (exit code `2` when both stable firmware views clear, even if PCI rediscovery has already occurred; exit code `1` on conflict or refusal). Same-boot and cross-boot retries stay blocked until the unresolved attempt is explicitly archived, and an already-clear flag is refused rather than replayed.
+
+Verified offline with unit tests and the packaged `test-supergfx-return` and `test-recovery` NixOS VM suites. This is synthetic firmware evidence only, not physical dGPU disable/enable verification on the FA507UI.
+
+### Controller-initiated Hybrid/Dedicated switching
+
+Added default-off `services.tuf-control.graphicsSwitch` (`TUF_GRAPHICS_SWITCH` pins the patched Nix store executable in Managed mode) and `Request::GpuSwitch { target, expected_source }` across `tuf-protocol`, `tuf-controld`, `tufctl`, and GPUI (`crates/daemon/src/controller/graphics/switch.rs`, `crates/cli/src/switch.rs`, `crates/gui/src/graphics.rs`).
+
+- Restricts controller switching exclusively to `Hybrid` and `AsusMuxDgpu` (never `Integrated`), requires `Managed` mode, exclusive hardware lock, `graphics_lock`, zero pending graphics service jobs, idle `supergfxd` matching `expected_source`, zero preview blockers, root-only `0700` `/run/tuf-mux`, no existing permit/attempt, and no `/var/lib/tuf-mux/unresolved.json`.
+- Writes a single-use, boot-and-owner-bound `/run/tuf-mux/permit` (`0600`), invokes `SetMode` directly on the pinned unique D-Bus owner, cleans up any unconsumed permit on error, and re-observes backend and ASUS firmware state honestly (`required_action: "Reboot"`, `review_required: true`).
+- `tufctl gpu switch hybrid|dedicated --confirm` rejects unconfirmed calls and `integrated`; GPUI renders `"Stage Hybrid · reboot required"` / `"Stage Dedicated · reboot required"` only on fresh Managed observations with unblocked `switchable_targets`.
+
+The module rejects stock `services.supergfxd.enable` and defines an explicitly started staging-only unit, not an automatic writer. An isolated caller must provide a reviewed `/etc/supergfxd.conf` matching the current mode; the controller neither installs a source-mode guess nor starts the service. The controller matches the executable, systemd invocation/MainPID and unique root D-Bus owner, checks the ASUS owner and refuses interrupted benchmark, legacy and active transaction state. Readiness requires both firmware interfaces. The NixOS graphics fixture impersonates the version/vendor but must receive no `SetMode` or permit. `test-supergfx-switch` injects the persistent markers on both legs.
+
+Unlike upstream `zbus_iface.rs::set_mode` and `special_asus.rs::asus_gpu_mux_set_igpu`, a Reboot response alone is not a receipt. `stage_switch` rechecks service identity, pending target, source, action, both target-mode firmware views, the claimed permit inode and the exact private boot/source/target journal. Uncertain staging requires review, not an automatic retry. Recovery consoles mask both services, so the normal recovery image does **not** exercise this managed switch path.
+
+Verified offline with unit tests, `nix flake check`, and the packaged `test-supergfx-switch` (full round-trip `AsusMuxDgpu → Hybrid → reboot → blocked by unresolved journal → review → Hybrid → AsusMuxDgpu → reboot`) and `test-supergfx` NixOS VM suites. This is synthetic VM evidence only, not physical MUX switch verification.
+
 ### PCI rescan scope in a recovery guest
 
 The [failed re-enable](#guest-re-enable-and-failed-rescan) leaves a distinct recovery problem: rediscovering functions when the disable flag is already clear. Linux 7.3.5 [PCI sysfs ABI](https://github.com/gregkh/linux/blob/v7.3.5/Documentation/ABI/testing/sysfs-bus-pci) and [`drivers/pci/pci-sysfs.c`](https://github.com/gregkh/linux/blob/v7.3.5/drivers/pci/pci-sysfs.c) distinguish three scopes. `rescan_store` covers all buses. `dev_rescan_store` scans the device's **parent** bus, so selecting the bridge device itself includes its siblings. `bus_rescan_store` targets that bus and descendants. For an empty non-root bus it uses [`pci_rescan_bus_bridge_resize`](https://github.com/gregkh/linux/blob/v7.3.5/drivers/pci/probe.c), which can assign bridge resources before adding devices. This is not a read-only operation or limited to one function.
@@ -1021,19 +1046,67 @@ The packaged recovery VM (`nix/test-recovery.nix`) uses synthetic sysfs in one g
 
 The same packaged reader run unprivileged on the masked generation 66 desktop reported `unconfirmed`, `dedicated_mux`, both firmware views 0/0, the expected pair and enabled runtime link. NVIDIA display stayed active and audio suspended with a visible client. No boot or hardware changes. Inspections are not atomic; they cannot prove unchanged peers, service isolation, bridge continuity across a transaction, or a safe recovery path.
 
-### One five-stage session boundary
+### One six-stage session boundary
 
-**Planning only. Do not boot or apply.** The operator wants a single five-stage trip with a check-in at each stage, not a new trip for each dependency. Use one normal recovery image and a single-use AMD display image. Before requesting authorization, verify current deployment, an exact private backup, isolated images and independent recovery including a disabled dGPU after an interrupted boot. Do not assume that selecting Dedicated in BIOS reverses a persisted disable. Keep the stock switching service blocked.
+**Planning only. No live authorization.** Add one iGPU-only boot to the
+original five-console route, not another trip. Check in at every stage.
+Require a verified private backup, normal fallback, separately bootable AMD
+recovery and an independently reviewed recovery procedure before arming.
+Never assume BIOS Dedicated reverses a persisted firmware disable.
 
-1. **Dedicated:** confirm normal console, AC, both original NVIDIA routes, peer audio devices, baseline firmware, identities and masks. Disconnect external display only after the baseline.
-2. **Hybrid:** verify the AMD panel, clear disable, both NVIDIA drivers, HDA registration, peers and power policies. Record the normal Hybrid comparison for stage 4.
-3. **AMD display:** require panel visibility and privileged isolation/readback. First test OS-only PCI removal and scoped return. Stop for independent same-boot review. Only after full restoration and separate authorization could a second removal, firmware cycle and conditional scoped return be considered here. Use fresh device identities and separate permits. Neither a successful action nor a clear bit substitutes for comparison with the original pair, bridge, runtime link, peer controllers, neighboring devices and policies. Never use a global or bridge-device scan as fallback.
-4. **Normal Hybrid:** verify disable still clear **after reboot** and compare with stage 2 before any Dedicated transition. On disagreement stay isolated in Hybrid for recovery; do not proceed to Dedicated or the desktop.
-5. **Dedicated:** compare to stage 1 including the external route, then verify the masked desktop and clean up only the owned temporary changes.
+1. **Dedicated:** check AC, normal drivers, both original NVIDIA routes, masks,
+   PCI and audio baselines. Disconnect the monitor only after the baseline.
+2. **Hybrid:** select Hybrid in BIOS. Verify the AMD panel, both NVIDIA drivers,
+   enable flag, HDA peers and power policies. Retain the stage 5 comparison.
+3. **Isolated AMD display:** confirm the panel and isolation. Test the PCI-only
+   return, review it, then separately authorize the live firmware disable and
+   enable cycle. Review both returned devices **before** considering a third
+   removal to hold Eco. The third leg requires its own consent. It must show
+   the flag set, empty verified branch and working AMD panel before reboot.
+4. **Integrated persistence:** boot the isolated AMD image once more, still
+   in BIOS Hybrid. Inspect before any change. Require a different boot ID,
+   both disable readings set, neither NVIDIA function present, the expected
+   empty bus, AC and the working internal AMD panel. A firmware reset at boot
+   is a negative result: do not reapply. After review, separately authorize
+   enable-only recovery if needed. Require both flags clear on the Hybrid MUX
+   before the normal Hybrid boot. An empty bus here is not a restored pair.
+5. **Normal Hybrid:** compare both functions, bindings, HDA, link, power,
+   displays and neighbors against stage 2. On disagreement remain in Hybrid
+   for recovery; do not proceed to Dedicated or the desktop.
+6. **Dedicated:** restore via BIOS, reconnect the original monitor port,
+   compare to stage 1 and return to the six-mask desktop. Verify cleanup.
 
-Five console stages are not five reboots: entering the console and returning to the desktop also count. This is one planned round trip, not a guarantee against extra recovery boots. A second removal cannot be avoided if a pure OS return must be proven before firmware disable. A failure stops the next test rather than relaxing the prerequisite. Controller-driven MUX switching cannot be credited to a manual BIOS transition. A persistent Integrated boot would replace the normal Hybrid comparison in stage 4 and is not proven by a same-boot flag cycle. LACT remains the V/F backend; no tuning writes or benchmark are part of this recovery plan.
+This is one more planned reboot, not a guarantee against additional recovery
+boots. If the verified bridge disappears, independent enable-only recovery
+will refuse. Stop in Hybrid; never substitute a global scan, driver reset,
+forced MUX change or another disable. A console test does not verify desktop
+hot switching, actual power gating, playback or controller-driven MUX changes.
 
 Linux 7.3.5 [`asus-wmi.c::dgpu_disable_store`](https://github.com/gregkh/linux/blob/v7.3.5/drivers/platform/x86/asus-wmi.c#L844-L893) notes that saving a setting on some systems can require a second store after rediscovery. That is not evidence that this model needs one or permission to replay a write. Both WMI and [`asus-armoury.c`](https://github.com/gregkh/linux/blob/v7.3.5/drivers/platform/x86/asus-armoury.c#L463-L539) interlock disable and Dedicated selection. A separate post-boot observation is essential.
+
+No LACT tuning, benchmarks or competing stock switching service. Never use
+a global or bridge-device scan as fallback. Six console stages mean seven
+planned restarts including entry from and return to the desktop, excluding
+any extra firmware or recovery restarts.
+
+### G-Helper comparison: live Eco versus MUX reboot
+
+The operator reports working Standard → Eco without reboot on this FA507UI
+under Windows. G-Helper `ddece35f5cb3b19b46ad88db1e06d3db036f511f`
+(GPL-3.0 reference only, no code copied), `app/Gpu/GPUModeControl.cs`
+`SetGPUMode` and `app/AsusACPI.cs` `SetGPUEco` distinguish Standard ↔ Eco
+(ROG Eco endpoint `0x00090020`, MUX remains Optimus) from entering or
+leaving Ultimate (ROG MUX `0x00090016`, restart). Entering Ultimate first
+requests Eco off and checks the bit. Leaving Ultimate does not prove Eco.
+`Program.cs` invokes `AutoGPUMode` on power handling and `StandardModeFix`
+on session end and suspend; `AppConfig.IsStandardModeFix` does not default
+that workaround on for FA507UI. Windows success is not Linux evidence.
+
+TUF does not kill clients, enable automatic reapplication or start services
+for parity. Linux `asus-wmi` and Armoury flag readback, PCI inventory and
+panel routing replace Windows device checks. The extra reboot tests retention,
+not a requirement for the live transition. The supervised console is already
+isolated; nothing here relaxes the retained backend's logout or reboot previews.
 
 ### Hybrid switch fallback
 
@@ -1336,3 +1409,132 @@ A future LACT backend would need to enforce all of the following, not just the T
 4. **Verify the outcome.** Compare configuration presence and contents, persistence and independent hardware observations separately for V/F, graphics and memory offsets, locks, power, PowerMizer, voltage boost, fan settings and thermal targets. An ambiguous zero, cached value, missing sample, fallback to defaults or partial match is not a restoration receipt. Keep unresolved state blocked across restart. Require fault tests for every transition and an independent recovery route before any physical trial.
 
 No such write session, confirm/cancel request, journal replay or automatic recovery action is implemented by this audit.
+
+### Exclusive V/F session and rollback state machine
+
+Implemented the offline core state machine in `tuf_core::vf::session` (`crates/core/src/vf/session.rs`) enforcing the four write-ownership and recovery invariants before any backend write route is exposed:
+
+- **Reserve before capture:** `TuningSession::reserve` binds a single-use session to `boot_id`, authenticated `client_uid`/`client_pid`, backend `MainPID`/`InvocationID`, socket `(dev, ino)`, exact `adapter_id`, selected profile and revision, and monotonic expiry; refuses if an unresolved attempt exists.
+- **Prepare before writing:** `TuningSession::prepare` requires an internally consistent `BeforeImage` (preserving exact absence vs. presence of the GPU entry), independent observations and verified recovery routes for every affected domain, and offsets within verified `Limits`.
+- **Scope the decision:** `TuningSession::confirm` is single-use and rejects wrong session ID, wrong client/GPU/backend/profile/revision, expiry, or post-revocation state. `TuningSession::revoke` transitions immediately to `Unresolved`; `TuningSession::on_restart` blocks every non-terminal state across restarts without replaying proposals.
+- **Verify the outcome:** `TuningSession::verify_restoration` checks config presence, config contents, and per-domain independent `Readback` (`ZeroAmbiguous`, `Cached`, `Missing`, and mismatched values all fail restoration and keep the session `Unresolved`).
+
+Verified offline with `cargo clippy --locked --workspace --all-targets -- -D warnings`, `cargo test --locked --workspace`, and `python3 .github/check-source.py`. No live LACT write endpoint is enabled yet.
+
+### Durable V/F session journal and write-readiness guard
+
+Wired `crates/daemon/src/controller/lact/journal.rs` into private LACT audits (`Session::curve`) and shared CLI/GPUI `audit_rows` (`crates/protocol/src/graphics.rs`):
+
+- `JournalStore` reads `/var/lib/tuf-control-central/vf-tuning-session.json` (bounded non-symlink regular file, fail-closed on corrupt/unreadable journals) and evaluates `TuningSession::on_restart` against `/proc/sys/kernel/random/boot_id`.
+- `write_readiness` reports `eligible: false`, `unresolved_session`, and explicit blockers (unresolved V/F session, LACT auto-switch, profile hooks, competing GPU services, unrecoverable/untracked GPU settings, missing P0 bounds, and LACT 0.10.1 lacking an exclusive write lease and scoped confirmation).
+- Verified offline with unit tests (atomic save/load, restart blocking, corrupt fail-closed, terminal-only archive), `nix flake check`, and the packaged `test-lact-audit` VM (confirming clean readiness and fail-closed `unresolved_session: true` detection when a corrupt/unresolved journal is present). No live V/F write endpoint is enabled.
+
+### V/F session review boundary
+
+`vf::session::validate_capture` limits this offline model to a single P0
+proposal, a matching revision and a nonzero independent offset in the
+verified range. The regression supplies a fan-only null observation for a
+P0 proposal, then checks stale revisions, malformed readings, zero and
+out-of-range recovery. They cannot enter a prepared transaction. Restart
+validation also rejects terminal labels without valid capture evidence.
+`controller/lact/journal.rs` checks the private file, inode and unambiguous
+JSON before exposing its read-only readiness verdict. Save and archive are
+**test-only**. There is no production journal writer, backend lease or
+permission to apply V/F changes. A safe audit cannot grant that permission.
+
+### Pooled FA507UI.313 console trial (not physical acceptance)
+
+`nix/test-pair.nix` runs the packaged recovery CLI with synthetic sysfs and
+actual system/user isolation. Unlike supergfxctl 5.2.7's mode action and
+`pci_device.rs` rediscovery, `PairTrial` accepts only the verified `00:01.1`
+branch, removes `01:00.1` before the already unbound `01:00.0`, observes both
+intermediate states and permits one request on `pci_bus/0000:01/rescan`
+per leg, never the global attribute. It does not unload modules, reset a GPU,
+force driver binding or switch the MUX. A matching `PairObserved` requires the
+AMD panel, no external route, AC, both firmware views, no observed HDA client,
+playback 3/7/8/9 and the runtime PM link. Unconfirmed or conflicting state is
+not success. Bounded retries are observations, never writes. A blocked kernel
+write can still stall; preserve intent and do not launch a competing action.
+
+Admission requires a dedicated isolated AMD trial boot (`tuf_control.recovery=1`
+and `tuf_control.pair_trial=1`), uid 1000's isolated console, root-owned 0700
+session and state directories, fresh 0600 one-use consent and the controller
+lock. `preview-pair` and `preview-firmware` open endpoints for validation but
+do not request changes or create consent. Only `trial-pair`, `trial-firmware` and
+`trial-eco` can issue trial writes. Each consumes its own pre-issued
+boot/leg/device permit, persists intent first, and returns 2 for **observed,
+review required**, not normal desktop recovery. Never copy a permit or review
+from backup. Never remove markers to retry. Lost session state does not clear
+persistent intent. Reject a changed PCI neighbor, audio peer, endpoint or
+power policy even between legs. The separate firmware leg requires the first
+receipt reviewed on that same boot and a new approval. It repeats removal,
+sets the disable flag only on an empty branch, observes `empty_flag_set`,
+requests enable once and skips rescan on spontaneous pair return. Partial or
+uncertain reappearance stops the sequence. A firmware request is not proof of
+power gating, persistence, playback or successful post-reboot driver return.
+
+`preview-eco` / `trial-eco` require the same-boot pair and firmware reviews
+and the current returned pair. They use a distinct `eco` permit. After
+fresh removal and firmware disable, the Eco leg validates enable-only
+eligibility but deliberately does not enable, rescan or reboot. A missing
+`eco.observed` receipt is an interruption, not a license to repeat the leg.
+`verify-eco` is read-only with respect to hardware. It correlates the prior
+firmware return, intent and observed hold with a different kernel boot and
+three fresh console and recovery checks. It never treats prior boot inodes
+as authorization. Check boot history independently for direct succession.
+The separate `enable-dgpu` action needs fresh boot-specific consent; it does
+not rescan. Driver return is verified separately on the normal Hybrid boot.
+
+`nix/test-pair.nix` models retained firmware with synthetic sysfs across an
+actual guest reboot. Negative controls include same-boot verification,
+missing hold receipt, prior permit, cleared flag and unexpected branch member.
+The VM restores modeled devices separately from enable, not as evidence of
+rediscovery. See [the six-stage boundary](#one-six-stage-session-boundary).
+
+### Emergency return with no visible bridge
+
+The regular empty-branch check still refuses missing or ambiguous topology.
+Only after an interrupted, recorded firmware or Eco leg, review the original
+PCI baseline and boot history. If the upstream bridge, bus and children have
+all disappeared, `tuf-recover enable-missing-bridge` is a **separate**
+emergency action, never an automatic retry. It requires the isolated AMD
+trial console, AC, FA507UI.313, the AMD panel alone, matching remaining PCI
+identities, stable peer observations, both disabled firmware views and a
+consistent intent chain. Its distinct private single-use permit binds the
+current boot, original boot and interrupted leg. It shares the unresolved
+journal with ordinary enable. No permit is issued by the application.
+
+The only request is WMI `dgpu_disable=0`. Exit 2 means flag clearance with
+review still required, not device return. No rescan or MUX write. Keep AMD
+routing and the records; check both firmware views and the topology again
+before planning driver recovery. Stop on ambiguous state or failed clearance.
+The packaged pair VM simulates bridge disappearance after reboot; wrong PCI
+identity, leftover links or children, a connected external display, ordinary
+consent and replay are rejected. This does not establish that the physical
+firmware will accept the request or that the bridge will return.
+
+### Reviewed MUX return
+
+`test-supergfx-switch` previously moved the journal aside in the test driver.
+Instead, after a physical route and boot-history review, the root-only CLI
+`tufctl gpu review-mux hybrid|dedicated ORIGIN_BOOT --confirm` submits the
+observed target and the **originating** kernel boot ID. The daemon verifies
+socket credentials before dispatch. There is no GUI privilege escalation or
+automatic acknowledgement. Normal CLI and GUI switching remain blocked while
+an attempt is unresolved, including unreviewed PCI or dGPU return records.
+
+`Controller::review_mux` takes both locks, rejects same-boot review and
+requires the exact private attempt, idle pinned backend, both firmware views,
+zero graphical sessions, no competing transactions and two observations of
+the FA507UI graphics pair, audio binding and target panel. An inactive GPU
+may be suspended. The operator must independently check boot succession,
+playback endpoints, external routes and physical usability. Only the original
+attempt is archived under `reviewed-<origin>.json`. A no-clobber link and
+directory sync precede removal of the unresolved name. An interrupted archive
+with both names requires independent review. No MUX write, permit, service
+start or reboot occurs during review. The next request needs new authorization.
+
+The VM rejects unprivileged clients, stale or invalid boot IDs, wrong direction,
+a disabled target panel, missing audio driver, archive collision and replay.
+The synthetic MUX and firmware mirror remain unchanged during review. This
+is not evidence of a physical controller-initiated transition.

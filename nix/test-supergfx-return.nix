@@ -55,16 +55,61 @@
   machine.fail('systemctl start fixture-return')
   machine.succeed(f'test ! -e {journal} && test ! -e {permit}')
   return_evidence('disabled_absent')
-  machine.succeed(flags+' enable')
+  def recover_enable(as_user=None):
+      cmd='unshare -m --propagation private sh -ec "mount --bind /run/gfx/sys /sys; mount --bind /run/gfx/cpuinfo /proc/cpuinfo; exec '
+      cmd+=(f'runuser -u {as_user} -- ' if as_user else "")+'tuf-recover enable-dgpu"'
+      return machine.execute(cmd)
+  dgpu_run='/run/tuf-recover-dgpu'
+  dgpu_state='/var/lib/tuf-recover-dgpu'
+  rc,out=recover_enable()
+  assert rc==1 and 'rejected' in out,out
+  machine.succeed(f'install -d -m 700 {dgpu_run} {dgpu_state}')
+  rc,out=recover_enable('operator')
+  assert rc==1 and 'requires root' in out,out
+  machine.succeed(f'umask 077; echo "{origin} enable-dgpu" >{dgpu_run}/permit')
+  rc,out=recover_enable()
+  assert rc==1 and 'permit mismatch' in out,out
+  machine.succeed(f'umask 077; echo "{recovery} disable-dgpu" >{dgpu_run}/permit')
+  rc,out=recover_enable()
+  assert rc==1 and 'permit mismatch' in out,out
+  machine.succeed(f'umask 077; echo "{recovery} enable-dgpu" >{dgpu_run}/permit; chmod 644 {dgpu_run}/permit')
+  rc,out=recover_enable()
+  assert rc==1 and 'invalid recovery permit' in out,out
+  machine.succeed(f'chmod 600 {dgpu_run}/permit')
+  rc,out=machine.execute('flock /run/tuf-control.lock unshare -m --propagation private sh -ec "mount --bind /run/gfx/sys /sys; mount --bind /run/gfx/cpuinfo /proc/cpuinfo; exec tuf-recover enable-dgpu"')
+  assert rc==1 and 'busy' in out,out
+  machine.succeed(f'rm {disabled_mirror}; echo 0 >{disabled_mirror}')
+  rc,out=recover_enable()
+  assert rc==1 and 'disabled_absent' in out and read(disabled)=='1',out
+  machine.succeed(f'rm {disabled_mirror}; ln {disabled} {disabled_mirror}')
+  extra=pci+'0000:01:00.2'
+  machine.succeed(f'mkdir {extra}; echo 0x0c0330 >{extra}/class')
+  rc,out=recover_enable()
+  assert rc==1 and 'PCI branch' in out and read(disabled)=='1',out
+  machine.succeed(f'test -f {dgpu_run}/permit && test ! -e {dgpu_state}/unresolved && rm {extra}/class && rmdir {extra}')
+  rc,out=recover_enable()
+  rep=json.loads(out)
+  assert rc==2 and rep['outcome']=='recovery_incomplete' and rep['flag_cleared'] is True and rep['after']=='incomplete_pci_pair' and rep['pci_rescan_requested'] is False,rep
   assert read(disabled)==read(disabled_mirror)=='0' and read(rescan)=='untouched'
   assert read(marker)==origin+' disable'
+  machine.succeed(f'test ! -e {dgpu_run}/permit && test "$(cat {dgpu_run}/claimed)" = "{recovery} enable-dgpu" && test "$(cat {dgpu_state}/unresolved)" = "{recovery} enable-dgpu"')
   return_evidence('incomplete_pci_pair')
+  machine.succeed(f'umask 077; echo "{recovery} enable-dgpu" >{dgpu_run}/permit')
+  rc,out=recover_enable()
+  assert rc==1 and 'unresolved' in out,out
   machine.succeed(f'cp {disabled} /var/lib/fake-disable')
   machine.reboot()
   isolated()
-  assert read(boot_id) not in (origin,recovery) and read(marker)==origin+' disable'
+  returned=read(boot_id)
+  assert returned not in (origin,recovery) and read(marker)==origin+' disable'
   return_evidence('hybrid_bindings_observed')
-  machine.succeed(f'mv {marker} {marker}.reviewed')
+  machine.succeed(f'install -d -m 700 {dgpu_run}; umask 077; echo "{returned} enable-dgpu" >{dgpu_run}/permit')
+  rc,out=recover_enable()
+  assert rc==1 and 'unresolved' in out,out
+  machine.succeed(f'mv {dgpu_state}/unresolved {dgpu_state}/unresolved.reviewed')
+  rc,out=recover_enable()
+  assert rc==1 and 'disabled_absent' in out,out
+  machine.succeed(f'rm {dgpu_run}/permit; mv {marker} {marker}.reviewed')
   machine.succeed(f'mv {nv.rstrip("/")} /run/gfx/display; mv {audio.rstrip("/")} /run/gfx/sound; echo 1 >{disabled}')
   return_evidence('disabled_absent')
   machine.fail('systemctl start fixture-return')

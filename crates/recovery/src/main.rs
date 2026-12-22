@@ -1,4 +1,7 @@
+mod dgpu;
 mod gate;
+mod pair;
+mod permit;
 use serde_json::{Value, json};
 use std::{
     io::{self, Error, Result, Write},
@@ -6,9 +9,12 @@ use std::{
     process::ExitCode,
 };
 use tuf_core::graphics::recovery::{AmdConsole, DgpuReturn};
-use tuf_hardware::{battery, discovery, graphics};
+use tuf_hardware::{battery, discovery, graphics, recovery::PairLeg};
 
 fn inspect() -> Value {
+    observation().0
+}
+fn observation() -> (Value, AmdConsole) {
     let sys = Path::new("/sys");
     let mut v = discovery::snapshot(sys, Path::new("/proc/cpuinfo"));
     v["recovery_boot"] = json!(gate::recovery_boot());
@@ -23,9 +29,8 @@ fn inspect() -> Value {
     v["armoury_graphics"] = json!(after[1]);
     let observed = DgpuReturn::observe(v["supported"] == true, before, after, &v["graphics"]);
     v["dgpu_return"] = json!(observed);
-    v["amd_console"] = json!(AmdConsole::observe(
-        &v, observed, branch, audio_link, clients, &endpoints,
-    ));
+    let console = AmdConsole::observe(&v, observed, branch, audio_link, clients, &endpoints);
+    v["amd_console"] = json!(console);
     v["nvidia_audio_clients"] = json!(clients);
     v["nvidia_audio_endpoints"] = endpoints;
     v["battery"] = match battery::discover(sys) {
@@ -34,7 +39,7 @@ fn inspect() -> Value {
         }
         Err(e) => json!({"error":e.to_string()}),
     };
-    v
+    (v, console)
 }
 
 fn run(op: &str) -> Result<(Value, u8)> {
@@ -48,7 +53,18 @@ fn run(op: &str) -> Result<(Value, u8)> {
             )?;
             Ok((report, 2))
         }
-        _ => Err(Error::other("usage: tuf-recover inspect | safe")),
+        "enable-dgpu" => dgpu::enable(),
+        "enable-missing-bridge" => pair::missing_bridge(),
+        "preview-pair" => pair::run(PairLeg::Pci, false),
+        "trial-pair" => pair::run(PairLeg::Pci, true),
+        "preview-firmware" => pair::run(PairLeg::FirmwareCycle, false),
+        "trial-firmware" => pair::run(PairLeg::FirmwareCycle, true),
+        "preview-eco" => pair::run(PairLeg::EcoHold, false),
+        "trial-eco" => pair::run(PairLeg::EcoHold, true),
+        "verify-eco" => pair::verify_eco(),
+        _ => Err(Error::other(
+            "usage: tuf-recover inspect | safe | enable-dgpu | enable-missing-bridge | preview-pair | trial-pair | preview-firmware | trial-firmware | preview-eco | trial-eco | verify-eco",
+        )),
     }
 }
 fn main() -> ExitCode {

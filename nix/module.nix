@@ -35,6 +35,7 @@ in {
     privateLactAudit = lib.mkEnableOption "private LACT socket and read-only GPU recovery audit (changes access and restarts an explicitly enabled LACT service on deployment)";
     lactCurve = lib.mkEnableOption "on-demand, read-only LACT NVIDIA V/F inspection in Managed mode without native cooling";
     nvmlProbe = lib.mkEnableOption "isolated on-demand active NVIDIA telemetry in Managed mode";
+    graphicsSwitch = lib.mkEnableOption "guarded Hybrid/Dedicated graphics switching through the staged supergfxd backend in Managed mode";
     nativeAccessories = lib.mkEnableOption "experimental managed FA507UI overdrive and keyboard controls";
     niriSession = lib.mkEnableOption "unprivileged Niri display session and guarded Managed display trials";
     managedCpu = lib.mkEnableOption "experimental manual AC CPU transactions with RyzenAdj and verified native cooling";

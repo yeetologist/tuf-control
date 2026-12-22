@@ -51,7 +51,7 @@ fn verify_units(output: &str) -> Result<()> {
     Ok(())
 }
 
-fn isolated() -> Result<()> {
+pub(crate) fn isolated() -> Result<()> {
     let output = Command::new("/run/current-system/sw/bin/timeout")
         .env_clear()
         .args([

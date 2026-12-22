@@ -29,6 +29,14 @@ pub enum Request {
     GpuProbe {},
     GpuCurve {},
     GpuAudit {},
+    GpuReviewMux {
+        origin_boot: String,
+        target: tuf_core::graphics::Mode,
+    },
+    GpuSwitch {
+        target: tuf_core::graphics::Mode,
+        expected_source: tuf_core::graphics::Mode,
+    },
     PowerdStatus {},
     PowerdPreview {
         workload: Option<String>,

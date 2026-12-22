@@ -262,6 +262,8 @@ fn is_central_only(req: &Request) -> bool {
             | Request::GpuProbe {}
             | Request::GpuCurve {}
             | Request::GpuAudit {}
+            | Request::GpuSwitch { .. }
+            | Request::GpuReviewMux { .. }
             | Request::PowerdStatus {}
             | Request::PowerdPreview { .. }
             | Request::RenderStart { .. }

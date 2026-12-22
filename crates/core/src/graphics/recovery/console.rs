@@ -34,6 +34,16 @@ fn unbound(display: &Value) -> bool {
 
 impl AmdConsole {
     #[must_use]
+    pub fn isolated_panel(report: &Value) -> bool {
+        report["recovery_boot"] == true
+            && report["power"]["source"] == "ac"
+            && report["graphics"]["devices"]
+                .as_array()
+                .and_then(|cards| cards.last())
+                .is_some_and(panel_only)
+    }
+
+    #[must_use]
     pub fn observe(
         report: &Value,
         firmware: DgpuReturn,
@@ -49,10 +59,7 @@ impl AmdConsole {
         ) else {
             return Self::Unconfirmed;
         };
-        if report["recovery_boot"] != true
-            || report["power"]["source"] != "ac"
-            || !cards.last().is_some_and(panel_only)
-        {
+        if !Self::isolated_panel(report) {
             return Self::Unconfirmed;
         }
         if let ([display, _], [sound]) = (cards.as_slice(), audio.as_slice()) {

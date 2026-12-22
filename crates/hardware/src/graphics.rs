@@ -8,8 +8,8 @@ use std::{
 };
 use tuf_core::graphics::AsusGraphics;
 
-mod audio;
-mod branch;
+pub(crate) mod audio;
+pub(crate) mod branch;
 #[cfg(feature = "guest-pci")]
 pub(crate) use audio::guest_playback_registered;
 pub use audio::nvidia_audio;

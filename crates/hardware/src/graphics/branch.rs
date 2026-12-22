@@ -10,7 +10,7 @@ const AUDIO: &str = "0000:01:00.1";
 type Node = (u64, u64);
 
 #[derive(Debug, PartialEq, Eq)]
-struct Branch {
+pub(crate) struct Branch {
     bridge: Node,
     bus: Node,
     display: Option<Node>,
@@ -41,7 +41,30 @@ fn children(path: &Path) -> Option<Vec<String>> {
     Some(names)
 }
 
-fn observe(sys: &Path) -> Option<Branch> {
+pub(crate) fn branch_absent(sys: &Path) -> bool {
+    let root = sys.join("devices/pci0000:00");
+    let pci = sys.join("bus/pci/devices");
+    let buses = sys.join("class/pci_bus");
+    let missing = |path: &Path| {
+        path.symlink_metadata()
+            .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
+    };
+    root.is_dir()
+        && buses.is_dir()
+        && missing(&root.join(BRIDGE))
+        && missing(&pci.join(BRIDGE))
+        && missing(&buses.join("0000:01"))
+        && children(&pci).is_some_and(|list| list.is_empty())
+        && fs::read_dir(pci).is_ok_and(|mut entries| {
+            entries.all(|entry| {
+                entry.is_ok_and(|entry| {
+                    attribute(&entry.path().join("vendor")).is_some_and(|v| v != "0x10de")
+                })
+            })
+        })
+}
+
+pub(crate) fn observe(sys: &Path) -> Option<Branch> {
     let pci = sys.join("bus/pci/devices");
     let bridge = sys.join("devices/pci0000:00").join(BRIDGE);
     let bus = bridge.join("pci_bus/0000:01");
@@ -92,6 +115,28 @@ fn observe(sys: &Path) -> Option<Branch> {
         }
     }
     Some(result)
+}
+
+impl Branch {
+    pub(crate) fn same_bus(&self, other: &Self) -> bool {
+        self.bus == other.bus && self.bridge == other.bridge
+    }
+    pub(crate) fn display_survived(&self, other: &Self) -> bool {
+        self.display.is_some() && self.display == other.display && other.audio.is_none()
+    }
+    pub(crate) fn identity(&self) -> Option<String> {
+        let (d, a) = (self.display?, self.audio?);
+        Some(format!(
+            "{}:{}:{}:{}:{}",
+            self.bridge.0, self.bridge.1, self.bus.1, d.1, a.1
+        ))
+    }
+}
+
+pub(crate) fn empty_branch(sys: &Path) -> Option<Branch> {
+    let branch = observe(sys)?;
+    (branch.audio.is_none() && branch.display.is_none() && observe(sys).as_ref() == Some(&branch))
+        .then_some(branch)
 }
 
 fn runtime_link(sys: &Path) -> Option<(Node, bool)> {

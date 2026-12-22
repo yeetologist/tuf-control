@@ -1,8 +1,10 @@
 mod gate;
+mod permit;
+use permit::{claim, private_dir, read_private};
 use std::{
     fs::{self, File},
-    io::{Error, Read, Result, Write},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    io::{Error, Result, Write},
+    os::unix::fs::OpenOptionsExt,
     path::Path,
 };
 use tuf_hardware::guest_pci::{GuestPair, GuestScan};
@@ -16,42 +18,6 @@ fn require(ok: bool) -> Result<()> {
     } else {
         Err(Error::other("guest recovery refused"))
     }
-}
-
-fn private(dir: &Path) -> Result<()> {
-    let meta = dir.symlink_metadata()?;
-    require(meta.is_dir() && meta.uid() == 0 && meta.mode() & 0o777 == 0o700)
-}
-
-fn read_private(path: &Path) -> Result<(fs::Metadata, String)> {
-    let before = path.symlink_metadata()?;
-    require(
-        before.is_file()
-            && before.uid() == 0
-            && before.mode() & 0o777 == 0o600
-            && before.nlink() == 1,
-    )?;
-    let file = File::open(path)?;
-    let meta = file.metadata()?;
-    require(meta.ino() == before.ino() && meta.dev() == before.dev())?;
-    let mut contents = String::new();
-    file.take(257).read_to_string(&mut contents)?;
-    require(contents.len() <= 256)?;
-    Ok((meta, contents))
-}
-
-fn claim(session: &Path, expected: &str) -> Result<()> {
-    let path = session.join("permit");
-    let attempted = session.join("claimed");
-    let (meta, contents) = read_private(&path)?;
-    require(contents == expected)?;
-    fs::hard_link(&path, &attempted)?;
-    let claimed = attempted.symlink_metadata()?;
-    require(claimed.ino() == meta.ino() && claimed.dev() == meta.dev() && claimed.nlink() == 2)?;
-    fs::remove_file(path)?;
-    require(
-        attempted.symlink_metadata()?.nlink() == 1 && fs::read_to_string(attempted)? == expected,
-    )
 }
 
 fn trial_leg(
@@ -73,7 +39,7 @@ fn trial_leg(
     }) {
         return Ok("rescan-pair");
     }
-    let (_, saved) = read_private(&baseline)?;
+    let (_, saved) = read_private(&baseline, 0)?;
     let (bus, _) = binding
         .split_once(' ')
         .ok_or_else(|| Error::other("missing PCI baseline"))?;
@@ -90,7 +56,7 @@ fn trial_leg(
             .all(|id| id.parse::<u64>().is_ok_and(|value| value > 0)),
     )?;
     let expected = format!("{boot} {bus} {ids} rescan-pair\n");
-    require(read_private(&claim)?.1 == expected && read_private(&record)?.1 == expected)?;
+    require(read_private(&claim, 0)?.1 == expected && read_private(&record, 0)?.1 == expected)?;
     Ok("rescan-after-enable")
 }
 
@@ -125,8 +91,8 @@ fn main() -> Result<()> {
     };
     let session = Path::new(SESSION);
     let state = Path::new(STATE);
-    private(session)?;
-    private(state)?;
+    private_dir(session, 0)?;
+    private_dir(state, 0)?;
     let journal = state.join("unresolved");
     require(!journal.try_exists()?)?;
     let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
@@ -143,7 +109,7 @@ fn main() -> Result<()> {
         writeln!(file, "{boot} {binding} {leg}")?;
         return Ok(());
     }
-    let (_, saved) = read_private(&baseline)?;
+    let (_, saved) = read_private(&baseline, 0)?;
     let binding = saved
         .strip_prefix(&format!("{boot} "))
         .and_then(|s| s.strip_suffix('\n'))
@@ -154,7 +120,7 @@ fn main() -> Result<()> {
     require(leg == trial_leg(session, state, fixture, boot, binding)?)?;
     check_firmware(leg)?;
     let action = GuestScan::prepare(fixture, binding)?;
-    claim(session, &saved)?;
+    claim(session, &saved, 0)?;
     let mut record = File::options()
         .write(true)
         .create_new(true)
