@@ -765,12 +765,25 @@ impl Backend for SyntheticHardware {
             .limits();
         }
         let out = self.run_ryzen_direct(&["--info".into()])?;
-        let [stapm, slow, fast, temp] = tuf_hardware::power::parse_limits(&out)?;
+        let mut parsed = [None; 4];
+        let keys = ["stapm-limit", "slow-limit", "fast-limit", "tctl-temp"];
+        for line in out.lines() {
+            let cols: Vec<_> = line.split('|').map(str::trim).collect();
+            if cols.len() >= 4
+                && let Some(idx) = keys.iter().position(|k| *k == cols[3])
+            {
+                let whole = cols[2]
+                    .strip_suffix(".000")
+                    .ok_or_else(|| Error::other("fractional limit"))?;
+                parsed[idx] = Some(whole.parse::<u16>().map_err(Error::other)?);
+            }
+        }
         Ok(Limits {
-            stapm_w: u16::try_from(stapm).map_err(Error::other)?,
-            slow_ppt_w: u16::try_from(slow).map_err(Error::other)?,
-            fast_ppt_w: u16::try_from(fast).map_err(Error::other)?,
-            tctl_c: u8::try_from(temp).map_err(Error::other)?,
+            stapm_w: parsed[0].ok_or_else(|| Error::other("missing stapm"))?,
+            slow_ppt_w: parsed[1].ok_or_else(|| Error::other("missing slow"))?,
+            fast_ppt_w: parsed[2].ok_or_else(|| Error::other("missing fast"))?,
+            tctl_c: u8::try_from(parsed[3].ok_or_else(|| Error::other("missing tctl"))?)
+                .map_err(Error::other)?,
         })
     }
     fn set_limits(&self, limits: Limits) -> Result<()> {
@@ -787,13 +800,16 @@ impl Backend for SyntheticHardware {
             u32::from(limits.fast_ppt_w) * 1000,
             u32::from(limits.tctl_c),
         ];
-        let args: Vec<_> = tuf_hardware::power::KEYS
+        let args: Vec<_> = ["stapm-limit", "slow-limit", "fast-limit", "tctl-temp"]
             .into_iter()
             .zip(values)
             .map(|(k, v)| format!("--{k}={v}"))
             .collect();
         let out = self.run_ryzen_direct(&args)?;
-        for (key, v) in tuf_hardware::power::KEYS.into_iter().zip(values) {
+        for (key, v) in ["stapm-limit", "slow-limit", "fast-limit", "tctl-temp"]
+            .into_iter()
+            .zip(values)
+        {
             let expected = format!("Successfully set {} to {v}", key.replace('-', "_"));
             if out.lines().filter(|line| *line == expected).count() != 1 {
                 return Err(Error::other(format!("{key} not acknowledged")));
