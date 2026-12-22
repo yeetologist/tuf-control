@@ -63,6 +63,7 @@
       test-hda-return = import ./nix/test-hda-return.nix { inherit pkgs; };
       test-audio-isolation = import ./nix/test-audio-isolation.nix { inherit pkgs; };
       test-recovery = import ./nix/test-recovery.nix { inherit pkgs; };
+      test-central-deployment = import ./nix/test-central-deployment.nix { inherit pkgs; package = app; };
     };
     devShells.${system}.default = import ./shell.nix { inherit pkgs; };
     nixosModules.default = import ./nix/module.nix;
@@ -70,6 +71,7 @@
     checks.${system} = {
       package = app;
       inherit recovery;
+      central-deployment = import ./nix/check-central-deployment.nix { inherit nixpkgs pkgs system; };
       module = assert legacy.systemd.sockets.tuf-controld.socketConfig.Accept;
         assert (testBoot "tuf-baseline").services.tuf-control.mode == "baseline";
         assert (testBoot "tuf-managed").services.tuf-control.mode == "managed";
