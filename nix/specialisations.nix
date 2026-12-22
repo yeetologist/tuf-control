@@ -10,6 +10,7 @@ let
       services.asusd.enable = lib.mkForce false;
       services.tlp.enable = lib.mkForce false;
       services.lact.enable = lib.mkForce false;
+      services.tuned.enable = lib.mkForce false;
       services.auto-cpufreq.enable = lib.mkForce false;
       services.power-profiles-daemon.enable = lib.mkForce false;
       programs.gamemode.enable = lib.mkForce false;
