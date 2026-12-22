@@ -191,16 +191,23 @@ pkgs.testers.runNixOSTest {
     managed.succeed(operator("policy save /tmp/store.json"))
     result = explain()
     assert result["decision"] == dict(reason="rule", rule="on-ac", workload="compile"), result
-    managed.succeed("echo 0 > /run/fixture/power/ACAD/online; tuf-controld power-event")
+    def adapter_burst(online, last_delay):
+        managed.succeed(f"set -e; echo {online} > /run/fixture/power/ACAD/online; tuf-controld power-event; sleep 0.010; tuf-controld power-event; sleep {last_delay}; tuf-controld power-event")
+    assert preview("select gaming")["decision"]["reason"] == "manual"
+    adapter_burst(0, 0.010)
     managed.wait_until_succeeds(operator("explain") + " | grep source_default", timeout=12)
-    assert explain()["decision"]["workload"] == store["source_defaults"]["battery"]
-    managed.succeed("echo 1 > /run/fixture/power/ACAD/online; tuf-controld power-event")
+    battery = explain()
+    assert battery["decision"]["workload"] == store["source_defaults"]["battery"]
+    assert battery["source_confirmed"] and battery["manual_lifetime"] is None and not battery["applied"], battery
+    adapter_burst(1, 0.451)
     managed.wait_until_succeeds(operator("explain") + " | grep confirming_source", timeout=3)
     pending = explain()
-    assert pending["source"] == "ac" and pending["snapshot"] is None and pending["coverage"] is None, pending
+    assert pending["source"] == "ac" and not pending["source_confirmed"], pending
+    assert pending["snapshot"] is None and pending["coverage"] is None and pending["manual_lifetime"] is None, pending
     assert pending["matches"][0]["id"] == "on-ac" and not pending["applied"]
     managed.wait_until_succeeds(operator("explain") + " | grep -F 'Rule: on-ac'", timeout=12)
-    assert explain()["decision"] == result["decision"]
+    confirmed = explain()
+    assert confirmed["source_confirmed"] and confirmed["decision"] == result["decision"] and not confirmed["applied"], confirmed
     assert preview("select gaming")["decision"]["reason"] == "manual"
     managed.succeed("tuf-controld power-event; systemctl start tuf-resample; tuf-controld power-event")
     managed.wait_until_succeeds(operator("explain") + " | grep confirming_source", timeout=3)

@@ -97,6 +97,15 @@ in pkgs.testers.runNixOSTest {
     wake=json.loads(machine.succeed(user('tufctl automation replay /tmp/scenario.json --json')))
     assert [s['result']['decision']['reason'] for s in wake['steps']]==['manual','confirming_source','source_default']
     assert wake['steps'][1]['wake'] and any('System wake' in line for line in wake['lines'])
+    sample(json.dumps(dict(version=1, automatic=True, events=[
+        dict(at_ms=0, source='ac', change=dict(action='select', workload='gaming')),
+        *[dict(at_ms=22813+offset, source='battery') for offset in [0,10,20]],
+        *[dict(at_ms=42894+offset, source='ac') for offset in [0,10,461,3999,4009]]])))
+    barrel=json.loads(machine.succeed(user('tufctl automation replay /tmp/scenario.json --json')))
+    decisions=[step['result'] for step in barrel['steps']]
+    assert [d['decision']['reason'] for d in decisions]==['manual']+['source_default']*3+['confirming_source']*4+['source_default']
+    assert all(d['snapshot'] is None for d in decisions[4:8])
+    assert decisions[-1]['snapshot'] is not None and not barrel['applied'] and not barrel['writable']
     machine.fail(user('tufctl automation replay ${replay} --apply'))
     sample(json.dumps(dict(version=1,events=[dict(at_ms=1,source='ac',command='exited')])))
     machine.fail(user('tufctl automation replay /tmp/scenario.json'))

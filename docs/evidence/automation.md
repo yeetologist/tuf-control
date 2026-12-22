@@ -51,7 +51,57 @@ The synthetic clock test covers 14,999 ms, the 15,000 ms boundary, a 90 s advanc
 
 `Session::observe` treats the first known source at startup as the preview baseline. After a changed or unknown supply, AC and USB-C need another observation of that same source at least 4,000 ms later. The controller uses the suspend-inclusive millisecond clock. Switching chargers or seeing unknown restarts confirmation. A query of the cached result cannot confirm a transition. Battery is immediate. This is not a charger wattage measurement, continuous monitoring, or authorization to raise limits.
 
-While waiting, normal rules and source defaults return `confirming_source`, with matches but without a selected snapshot, variant or domain coverage. Recovery, exclusivity, manual and command previews, pause and disabled states retain precedence. Existing protective actions and one-time charge recovery are not delayed. A one-shot simulator has no prior transition. The [event replay](#offline-event-replay) does; it checks the same transition state as the controller. The VM uses a fake supply, a root-only power notification and a later sample, not a real unplug. Real delivery and resume reconciliation are still open.
+While waiting, normal rules and source defaults return `confirming_source`, with matches but without a selected snapshot, variant or domain coverage. Recovery, exclusivity, manual and command previews, pause and disabled states retain precedence. Existing protective actions and one-time charge recovery are not delayed. A one-shot simulator has no prior transition. The [event replay](#offline-event-replay) does; it checks the same transition state as the controller. The VM uses a fake supply, a root-only power notification and a later sample, not a real unplug. [Barrel-adapter observations](#physical-barrel-adapter-confirmation) now cover the classifier and confirmation policy. Delivery to a deployed central daemon and resume reconciliation are still open.
+
+## Physical barrel-adapter confirmation
+
+On 2026-12-22 the operator disconnected and reconnected the FA507UI barrel
+adapter once on generation 66, Dedicated. An unprivileged observer linked
+against the `2788d63` release libraries read `discovery::power` at nominal
+250 ms intervals and fed `Session::observe` the parsed source and suspend-
+inclusive `tuf_protocol::now_ms`. It logged changes and five-second
+checkpoints. A separate `udevadm monitor` recorded kernel and udev events
+for power supplies. Neither process applied settings or started a service.
+
+| Observer elapsed | Source | `Session::confirmed` |
+|---:|---|---|
+| 0 ms | AC baseline | true |
+| 22,813 ms | First battery sample | true |
+| 42,894 ms | First returning AC sample | false |
+| 46,903 ms | Sustained AC | true |
+
+Battery was accepted on the first observation. AC remained unconfirmed
+until a matching sample **4,009 ms** after the first returning AC sample.
+This measures the interval between observations, not plug-to-daemon latency.
+Each transition generated three ACAD kernel changes and three processed
+udev changes, not three plug operations. Relative to each burst's first
+udev event, the offsets rounded to 0/10/20 ms on loss and 0/10/461 ms on
+return. Both USB-C inputs stayed offline in all logged samples.
+
+Independent final readback matched the baseline: ACAD online, BAT1 100%
+not charging, WMI MUX and dGPU disable both 0. The six existing runtime
+masks, including the legacy power timer and restore service, were unchanged
+and inactive. No new deployment, tuning, service or boot changes. The host
+still used the legacy udev rule, **not** the central `power-event` path.
+This does not establish USB-C behavior, workload application, device sleep
+or physical delivery to `tuf-controld`.
+
+### Replaying the notifications
+
+`nix/test-automation.nix` combines the sampled transitions and relative
+udev offsets into a synthetic timeline, with an extra boundary probe at
+3,999 ms after AC return. The release CLI cleared a source-scoped selection
+on battery, produced no workload snapshot during confirmation and selected
+the AC default at 4,009 ms. Duplicates neither confirmed early nor restarted
+the four-second interval. The injected manual selection and boundary probe
+were not part of the laptop run.
+
+`nix/test.nix` sends the same burst pattern through the packaged Managed
+`power-event` command and the private socket, with a synthetic ACAD file.
+This exercises both sides of `server::wait_for_power`'s 100 ms coalescing
+window. It checks the immediate battery decision, missing manual selection,
+pending AC without a snapshot, then the original AC rule with no application.
+The guest uses the daemon's own sampling cadence, not the observer's 250 ms.
 
 ## System wake
 
