@@ -304,4 +304,6 @@ mod shadow;
 pub use shadow::{ShadowEffect, ShadowHarness, ShadowStep};
 
 #[cfg(test)]
+mod lifecycle_tests;
+#[cfg(test)]
 mod tests;
