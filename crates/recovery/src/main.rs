@@ -1,5 +1,6 @@
 mod dgpu;
 mod gate;
+mod pair;
 mod permit;
 use serde_json::{Value, json};
 use std::{
@@ -11,6 +12,9 @@ use tuf_core::graphics::recovery::{AmdConsole, DgpuReturn};
 use tuf_hardware::{battery, discovery, graphics};
 
 fn inspect() -> Value {
+    observation().0
+}
+fn observation() -> (Value, AmdConsole) {
     let sys = Path::new("/sys");
     let mut v = discovery::snapshot(sys, Path::new("/proc/cpuinfo"));
     v["recovery_boot"] = json!(gate::recovery_boot());
@@ -25,9 +29,8 @@ fn inspect() -> Value {
     v["armoury_graphics"] = json!(after[1]);
     let observed = DgpuReturn::observe(v["supported"] == true, before, after, &v["graphics"]);
     v["dgpu_return"] = json!(observed);
-    v["amd_console"] = json!(AmdConsole::observe(
-        &v, observed, branch, audio_link, clients, &endpoints,
-    ));
+    let console = AmdConsole::observe(&v, observed, branch, audio_link, clients, &endpoints);
+    v["amd_console"] = json!(console);
     v["nvidia_audio_clients"] = json!(clients);
     v["nvidia_audio_endpoints"] = endpoints;
     v["battery"] = match battery::discover(sys) {
@@ -36,7 +39,7 @@ fn inspect() -> Value {
         }
         Err(e) => json!({"error":e.to_string()}),
     };
-    v
+    (v, console)
 }
 
 fn run(op: &str) -> Result<(Value, u8)> {
@@ -51,8 +54,12 @@ fn run(op: &str) -> Result<(Value, u8)> {
             Ok((report, 2))
         }
         "enable-dgpu" => dgpu::enable(),
+        "preview-pair" => pair::run(false, false),
+        "trial-pair" => pair::run(false, true),
+        "preview-firmware" => pair::run(true, false),
+        "trial-firmware" => pair::run(true, true),
         _ => Err(Error::other(
-            "usage: tuf-recover inspect | safe | enable-dgpu",
+            "usage: tuf-recover inspect | safe | enable-dgpu | preview-pair | trial-pair | preview-firmware | trial-firmware",
         )),
     }
 }

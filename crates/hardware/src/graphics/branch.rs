@@ -41,7 +41,7 @@ fn children(path: &Path) -> Option<Vec<String>> {
     Some(names)
 }
 
-fn observe(sys: &Path) -> Option<Branch> {
+pub(crate) fn observe(sys: &Path) -> Option<Branch> {
     let pci = sys.join("bus/pci/devices");
     let bridge = sys.join("devices/pci0000:00").join(BRIDGE);
     let bus = bridge.join("pci_bus/0000:01");
@@ -92,6 +92,22 @@ fn observe(sys: &Path) -> Option<Branch> {
         }
     }
     Some(result)
+}
+
+impl Branch {
+    pub(crate) fn same_bus(&self, other: &Self) -> bool {
+        self.bus == other.bus && self.bridge == other.bridge
+    }
+    pub(crate) fn display_survived(&self, other: &Self) -> bool {
+        self.display.is_some() && self.display == other.display && other.audio.is_none()
+    }
+    pub(crate) fn identity(&self) -> Option<String> {
+        let (d, a) = (self.display?, self.audio?);
+        Some(format!(
+            "{}:{}:{}:{}:{}",
+            self.bridge.0, self.bridge.1, self.bus.1, d.1, a.1
+        ))
+    }
 }
 
 pub(crate) fn empty_branch(sys: &Path) -> Option<Branch> {

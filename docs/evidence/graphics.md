@@ -1387,3 +1387,50 @@ validation also rejects terminal labels without valid capture evidence.
 JSON before exposing its read-only readiness verdict. Save and archive are
 **test-only**. There is no production journal writer, backend lease or
 permission to apply V/F changes. A safe audit cannot grant that permission.
+
+### Pooled FA507UI.313 console trial (not physical acceptance)
+
+`nix/test-pair.nix` runs the packaged recovery CLI with synthetic sysfs and
+actual system/user isolation. Unlike supergfxctl 5.2.7's mode action and
+`pci_device.rs` rediscovery, `PairTrial` accepts only the verified `00:01.1`
+branch, removes `01:00.1` before the already unbound `01:00.0`, observes both
+intermediate states and permits one request on `pci_bus/0000:01/rescan`
+per leg, never the global attribute. It does not unload modules, reset a GPU,
+force driver binding or switch the MUX. A matching `PairObserved` requires the
+AMD panel, no external route, AC, both firmware views, no observed HDA client,
+playback 3/7/8/9 and the runtime PM link. Unconfirmed or conflicting state is
+not success. Bounded retries are observations, never writes. A blocked kernel
+write can still stall; preserve intent and do not launch a competing action.
+
+Admission requires a dedicated isolated AMD trial boot (`tuf_control.recovery=1`
+and `tuf_control.pair_trial=1`), uid 1000's isolated console, root-owned 0700
+session and state directories, fresh 0600 one-use consent and the controller
+lock. `preview-pair` and `preview-firmware` open endpoints for validation but
+do not request changes or create consent. Only `trial-pair` and
+`trial-firmware` can issue trial writes. Each consumes its own pre-issued
+boot/leg/device permit, persists intent first, and returns 2 for **observed,
+review required**, not normal desktop recovery. Never copy a permit or review
+from backup. Never remove markers to retry. Lost session state does not clear
+persistent intent. Reject a changed PCI neighbor, audio peer, endpoint or
+power policy even between legs. The separate firmware leg requires the first
+receipt reviewed on that same boot and a new approval. It repeats removal,
+sets the disable flag only on an empty branch, observes `empty_flag_set`,
+requests enable once and skips rescan on spontaneous pair return. Partial or
+uncertain reappearance stops the sequence. A firmware request is not proof of
+power gating, persistence, playback or successful post-reboot driver return.
+
+Physical plan, not authorization: stages 1 and 2 establish Dedicated and
+Hybrid baselines with normal drivers. Stage 3 is the one-shot AMD console:
+PCI-only first, independent review, then optionally the separately confirmed
+firmware leg, reviewing restoration before any reboot. Stage 4 checks Hybrid
+with normal drivers against stage 2. Stage 5 checks Dedicated against stage 1,
+original monitor route, then returns to the six-mask desktop for independent
+verification and cleanup. Use BIOS only for those planned MUX transitions.
+The recovery images mask both managed services. Real controller MUX switching,
+persistent Integrated boot, V/F tuning and stress tests are not part of this
+five-console session. Do not start without a verified private backup, normal
+fallback and reviewed interrupted-return procedure. If interrupted, stop;
+inspect both flags and the branch independently before any further action.
+If disabled, stay on AMD in Hybrid. The distinct enable-only recovery action
+needs separate review and consent; never assume that a reboot or successful
+command restored the GPU. Never switch to Dedicated with disable asserted.

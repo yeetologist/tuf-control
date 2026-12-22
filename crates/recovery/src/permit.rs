@@ -18,6 +18,10 @@ pub(crate) fn private_dir(dir: &Path, uid: u32) -> Result<()> {
 }
 
 pub(crate) fn read_private(path: &Path, uid: u32) -> Result<(fs::Metadata, String)> {
+    read_bounded(path, uid, 256)
+}
+
+pub(crate) fn read_bounded(path: &Path, uid: u32, limit: usize) -> Result<(fs::Metadata, String)> {
     let before = path.symlink_metadata()?;
     require(
         before.is_file()
@@ -33,8 +37,8 @@ pub(crate) fn read_private(path: &Path, uid: u32) -> Result<(fs::Metadata, Strin
         "recovery permit changed during open",
     )?;
     let mut contents = String::new();
-    file.take(257).read_to_string(&mut contents)?;
-    require(contents.len() <= 256, "recovery permit too large")?;
+    file.take(limit as u64 + 1).read_to_string(&mut contents)?;
+    require(contents.len() <= limit, "recovery permit too large")?;
     Ok((meta, contents))
 }
 

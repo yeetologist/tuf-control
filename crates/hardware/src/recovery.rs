@@ -1,6 +1,8 @@
 mod dgpu;
+mod pair;
 use crate::{discovery, power};
 pub use dgpu::DgpuEnable;
+pub use pair::PairTrial;
 use serde_json::{Value, json};
 use std::{
     fs::{self, File},
