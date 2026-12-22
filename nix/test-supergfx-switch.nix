@@ -30,11 +30,19 @@
       assert read(mux)==str(1-flag)
       machine.succeed('test ! -e /run/tuf-mux/permit && test ! -e /run/tuf-mux/attempted && test ! -e '+journal)
       reply=json.loads(machine.succeed(switch_cmd(target_arg+' --confirm --json')))
-      assert reply['switched']==dict(source=source_mode,target=target_mode,required_action='Reboot',review_required=True),reply
+      assert reply['switched']==dict(source=source_mode,target=target_mode,required_action='Reboot',review_required=True,write_acknowledged=True,reboot_required=True,target_readback=False),reply
+      assert reply['asus_graphics']==dict(mux_optimus=not flag,dgpu_disabled=False),reply
+      assert reply['supergfxd']['reported']==reply['supergfxd']['configured']==source_mode
+      check_routes(reply['devices'],source_mode=='Hybrid')
       assert reply['can_switch'] is False and reply['switchable_targets']==[],reply
       assert reply['supergfxd']['pending']==target_mode and reply['supergfxd']['required']=='Reboot',reply['supergfxd']
       assert reply['last_transition']==dict(target=target_mode,action='Reboot',progress='pending'),reply['last_transition']
-      assert read(mux)==read(mirror)==str(flag)
+      assert read(mux)==read(mirror)==str(1-flag) and read('/run/tuf-mux/next')==str(flag)
+      pending=json.loads(machine.succeed(status))
+      assert pending['supergfxd']==reply['supergfxd'] and not pending['can_switch'],pending
+      machine.succeed(f'echo {flag} >{mux}')
+      assert json.loads(machine.succeed(status))['supergfxd'] is None
+      machine.succeed(f'echo {1-flag} >{mux}')
       record=dict(boot=boot,source=source_mode,target=target_mode,stage='attempted')
       assert json.loads(read(journal))==record
       machine.succeed(f'test ! -e {permit} && test -f /run/tuf-mux/attempted')
@@ -42,7 +50,7 @@
       machine.fail(switch_cmd(('dedicated' if flag else 'hybrid')+' --confirm'))
       review=f'tufctl gpu review-mux {target_arg} {boot} --confirm --json'
       machine.fail(review)
-      machine.succeed('cp '+mux+' /var/lib/fake-mux')
+      machine.succeed('cp /run/tuf-mux/next /var/lib/fake-mux')
       machine.reboot()
       machine.wait_for_unit('tuf-controld.service',timeout=45)
       assert boot!=read(boot_id)
@@ -68,7 +76,7 @@
       assert json.loads(read(journal))==record and read(archive)==""
       machine.succeed('rm '+archive)
       receipt=json.loads(machine.succeed(review))
-      assert receipt==dict(archived=True,source=source_mode,target=target_mode,hardware_write=False),receipt
+      assert receipt==dict(archived=True,source=source_mode,target=target_mode,hardware_write=False,observed_after_reboot=True),receipt
       machine.succeed(f'test ! -e {journal} && test ! -e {permit} && test ! -e /run/tuf-mux/attempted')
       assert json.loads(read(archive))==record
       machine.fail(review)

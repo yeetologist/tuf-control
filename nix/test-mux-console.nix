@@ -29,6 +29,7 @@
   assert info['can_switch'] and info['switchable_targets']==[target],info
   reply=json.loads(machine.succeed(f"su -s /bin/sh operator -c 'tufctl gpu switch {target} --confirm --json'"))
   assert reply['switched']['target']==target and reply['switched']['review_required'],reply
+  assert reply['switched']['write_acknowledged'] and reply['switched']['target_readback'] and reply['switched']['reboot_required'],reply
   assert read(mux)==read(mirror)==after and read('/etc/supergfxd.conf')=='unexpected'
   assert json.loads(read(journal))['target']==target
   unchanged()

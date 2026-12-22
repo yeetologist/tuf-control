@@ -106,8 +106,12 @@ impl Controller {
         directory.sync_all()?;
         fs::remove_file(journal)?;
         directory.sync_all()?;
-        Ok(
-            json!({"archived":true,"source":req.expected_source,"target":target,"hardware_write":false}),
-        )
+        Ok(json!({
+            "archived": true,
+            "source": req.expected_source,
+            "target": target,
+            "hardware_write": false,
+            "observed_after_reboot": true,
+        }))
     }
 }

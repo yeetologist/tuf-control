@@ -215,8 +215,8 @@ impl Controller {
             json!(tracker.observe(refreshed.as_ref().map(|(o, s)| (o.as_str(), s))));
         let (new_owner, new_state) = refreshed.as_ref().ok_or_else(uncertain)?;
         let firmware = recovery_firmware(&self.paths.sys);
+        let observed = req.readback(new_state, firmware).ok_or_else(uncertain)?;
         if new_owner != owner
-            || !req.staged(new_state, firmware)
             || !claimed
             || sessions(c) != Some(0)
             || services(c, true).as_ref() != Some(units)
@@ -238,18 +238,35 @@ impl Controller {
         for key in ["can_switch", "can_probe", "can_read_curve", "can_audit"] {
             v[key] = json!(false);
         }
-        v["switched"] = json!({"source":req.expected_source,"target":req.target,"required_action":"Reboot","review_required":true});
+        v["switched"] = json!({
+            "source": req.expected_source,
+            "target": req.target,
+            "required_action": "Reboot",
+            "review_required": true,
+            "write_acknowledged": true,
+            "reboot_required": true,
+            "target_readback": observed == req.target,
+        });
         Ok(())
     }
 }
 
 impl Transition {
-    fn staged(self, state: &Switching, firmware: [tuf_core::graphics::AsusGraphics; 2]) -> bool {
-        state.reported == self.expected_source
-            && state.configured == self.expected_source
-            && state.pending == Some(self.target)
-            && state.required == Action::Reboot
-            && firmware.iter().all(|v| v.blocker(self.target).is_none())
+    fn readback(
+        self,
+        state: &Switching,
+        firmware: [tuf_core::graphics::AsusGraphics; 2],
+    ) -> Option<Mode> {
+        if state.reported != self.expected_source
+            || state.configured != self.expected_source
+            || state.pending != Some(self.target)
+            || state.required != Action::Reboot
+        {
+            return None;
+        }
+        [self.expected_source, self.target]
+            .into_iter()
+            .find(|&mode| firmware.iter().all(|v| v.blocker(mode).is_none()))
     }
 }
 
@@ -342,13 +359,44 @@ mod tests {
             mux_optimus: Some(true),
             ..target
         };
-        assert!(!req.staged(&state, [source; 2]));
-        assert!(!req.staged(&state, [target; 2]));
+        assert_eq!(req.readback(&state, [source; 2]), None);
+        assert_eq!(req.readback(&state, [target; 2]), None);
         state.pending = Some(req.target);
-        assert!(!req.staged(&state, [target; 2]));
+        assert_eq!(req.readback(&state, [target; 2]), None);
         state.required = Action::Reboot;
-        assert!(!req.staged(&state, [target, source]));
-        assert!(req.staged(&state, [target; 2]));
+        assert_eq!(req.readback(&state, [target, source]), None);
+        assert_eq!(req.readback(&state, [target; 2]), Some(req.target));
+    }
+
+    #[test]
+    fn deferred_mux_readback_requires_pending_reboot_in_both_directions() {
+        for (expected_source, target) in [
+            (Mode::Hybrid, Mode::AsusMuxDgpu),
+            (Mode::AsusMuxDgpu, Mode::Hybrid),
+        ] {
+            let req = Transition {
+                target,
+                expected_source,
+            };
+            let mut state = idle(expected_source);
+            let source = tuf_core::graphics::AsusGraphics {
+                mux_optimus: Some(expected_source == Mode::Hybrid),
+                dgpu_disabled: Some(false),
+            };
+            state.pending = Some(target);
+            assert_eq!(req.readback(&state, [source; 2]), None);
+            state.required = Action::Reboot;
+            assert_eq!(req.readback(&state, [source; 2]), Some(expected_source));
+            for invalid in [Some(true), None] {
+                let bad = tuf_core::graphics::AsusGraphics {
+                    dgpu_disabled: invalid,
+                    ..source
+                };
+                assert_eq!(req.readback(&state, [bad; 2]), None);
+            }
+            state.pending = Some(expected_source);
+            assert_eq!(req.readback(&state, [source; 2]), None);
+        }
     }
 
     #[test]

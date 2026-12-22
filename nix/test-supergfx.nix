@@ -2,6 +2,12 @@
 let
   verify = verifyMode != null;
   trial = muxConsole != null;
+  deferred = controllerSwitch && !trial;
+  deferredBackend = backend.overrideAttrs (old: {
+    postPatch = old.postPatch + ''
+      substituteInPlace src/special_asus.rs --replace-fail 'asus_gpu_toggle(igpu_on, ASUS_GPU_MUX_PATH)?;' 'asus_gpu_toggle(igpu_on, "/run/tuf-mux/next")?;'
+    '';
+  });
   hybrid = verifyMode == "Hybrid" || muxConsole == "Hybrid";
   masks = [ "asusd.service" "asus-shutdown.service" "lactd.service" "tuf-initialize.service" "tuf-restore.service" "tuf-power.timer" ];
   fake = pkgs.runCommand "supergfx-test-commands" {} ''
@@ -29,6 +35,7 @@ in pkgs.testers.runNixOSTest {
         mkdir -p /run/gfx/modprobe /run/gfx/sys
         mkdir -p -m700 /run/tuf-mux
         touch /run/gfx/commands
+        ${pkgs.lib.optionalString deferred "touch /run/tuf-mux/next"}
         cd /run/gfx/sys
         mkdir -p class/dmi/id devices/platform/asus-nb-wmi bus/pci/devices fs/cgroup
         echo FA507UI >class/dmi/id/board_name
@@ -99,6 +106,7 @@ in pkgs.testers.runNixOSTest {
     systemd.services.tuf-controld = pkgs.lib.mkIf (!console) {
       after = [ "fixture.service" ];
       requires = [ "fixture.service" ];
+      environment = pkgs.lib.mkIf deferred { TUF_GRAPHICS_SWITCH = pkgs.lib.mkForce "${deferredBackend}/bin/supergfxd"; };
       serviceConfig.BindReadOnlyPaths = [ "/run/gfx/sys:/sys" "/run/gfx/cpuinfo:/proc/cpuinfo" ];
     };
     systemd.services.${if verify then "tuf-supergfx-verify" else if console then "fixture-return" else "supergfxd"} = {
@@ -107,6 +115,7 @@ in pkgs.testers.runNixOSTest {
       unitConfig.StartLimitIntervalSec = 0;
       environment.PATH = pkgs.lib.mkIf controllerSwitch (pkgs.lib.mkForce "${fake}/bin");
       serviceConfig = if controllerSwitch then {
+        ExecStart = pkgs.lib.mkIf deferred (pkgs.lib.mkForce "${deferredBackend}/bin/supergfxd");
         BindPaths = [ "/run/gfx/sys:/sys" "/run/gfx/modprobe:/etc/modprobe.d" ] ++ pkgs.lib.optional (!trial) "/run/gfx/config:/etc/supergfxd.conf";
       } else if verify then {
         BindReadOnlyPaths = map (dir: "/run/gfx/sys/${dir}:/sys/${dir}") [ "bus" "class" "devices" ];

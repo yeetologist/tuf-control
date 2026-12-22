@@ -1538,3 +1538,29 @@ The VM rejects unprivileged clients, stale or invalid boot IDs, wrong direction,
 a disabled target panel, missing audio driver, archive collision and replay.
 The synthetic MUX and firmware mirror remain unchanged during review. This
 is not evidence of a physical controller-initiated transition.
+
+### Deferred MUX readback
+
+In [physical rounds 1–3 and 6–8](m8-rounds.md), `special_asus.rs::asus_gpu_toggle`
+acknowledged one write per direction. Both WMI and Armoury still showed the
+source (Dedicated 0/0 or Hybrid 1/0), and the target appeared after reboot.
+`asus-wmi.c::gpu_mux_mode_store` acknowledges the setter; it does not guarantee
+that `gpu_mux_mode_show` already reports the target. Requiring `verify(target)`
+in `nix/supergfxctl/staging.rs::stage` prevented publication of the pending
+mode, and the controller also required immediate target readback.
+
+After a successful write the pinned backend now requires both firmware views
+to agree on source or target with the dGPU enabled. It holds that observation
+for the pending attempt; disagreement, missing data or subsequent drift makes
+backend reporting unavailable. `Controller::stage_switch` independently checks
+both views, the consumed permit, journal, owner, source, pending target and
+reboot action. The switch reply reports `write_acknowledged`, `reboot_required`
+and `target_readback`. Neither readback case proves routing. Keep the journal,
+do not retry and use [post-reboot review](#reviewed-mux-return). Only successful
+review returns `observed_after_reboot` and archives the attempt.
+
+`test-supergfx-switch` redirects only the guest setter to a next-boot value.
+Both directions exercise unchanged source readings, drift refusal, blocked
+replay, simulated reboot, route checks and journal archival. `test-mux-hybrid`
+and `test-mux-dedicated` cover immediate target readback. The revised software
+has not been tested on the physical MUX.

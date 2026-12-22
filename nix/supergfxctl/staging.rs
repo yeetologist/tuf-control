@@ -91,7 +91,9 @@ pub(crate) async fn stage(
     action
         .perform(target, &mut gpu, Arc::new(AtomicBool::new(false)))
         .await?;
-    verify(target)?;
+    let readback = observed()?;
+    require(readback == config.mode || readback == target)?;
+    require(POST_WRITE.set(readback).is_ok())?;
     config.pending_mode = Some(target);
     config.pending_action = Some(UserActionRequired::Reboot);
     Ok(UserActionRequired::Reboot)

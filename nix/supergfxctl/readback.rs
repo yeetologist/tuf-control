@@ -18,23 +18,35 @@ fn require(ok: bool) -> Result<(), GfxError> {
     }
 }
 
-fn verify(mode: GfxMode) -> Result<(), GfxError> {
-    Device::find()?;
-    let mux = match mode {
-        GfxMode::AsusMuxDgpu => "0",
-        GfxMode::Hybrid => "1",
-        _ => return Err(GfxError::ParseMode),
+static POST_WRITE: std::sync::OnceLock<GfxMode> = std::sync::OnceLock::new();
+
+fn firmware_flag(attr: &str) -> Result<bool, GfxError> {
+    let wmi = format!("/sys/devices/platform/asus-nb-wmi/{attr}");
+    let mirror =
+        format!("/sys/class/firmware-attributes/asus-armoury/attributes/{attr}/current_value");
+    let read = |path| match fs::read_to_string(path)?.as_str() {
+        "0" | "0\n" => Ok(false),
+        "1" | "1\n" => Ok(true),
+        _ => Err(GfxError::ParseMode),
     };
-    for (attr, expected) in [("gpu_mux_mode", mux), ("dgpu_disable", "0")] {
-        let wmi = format!("/sys/devices/platform/asus-nb-wmi/{attr}");
-        let mirror =
-            format!("/sys/class/firmware-attributes/asus-armoury/attributes/{attr}/current_value");
-        for path in [wmi, mirror] {
-            let value = fs::read_to_string(path)?;
-            require(value == expected || value == format!("{expected}\n"))?;
-        }
-    }
-    Ok(())
+    let flag = read(wmi)?;
+    require(read(mirror)? == flag)?;
+    Ok(flag)
+}
+
+fn observed() -> Result<GfxMode, GfxError> {
+    Device::find()?;
+    let optimus = firmware_flag("gpu_mux_mode")?;
+    require(!firmware_flag("dgpu_disable")?)?;
+    Ok(if optimus {
+        GfxMode::Hybrid
+    } else {
+        GfxMode::AsusMuxDgpu
+    })
+}
+
+fn verify(mode: GfxMode) -> Result<(), GfxError> {
+    require(observed()? == mode)
 }
 
 pub fn load() -> Result<GfxConfig, GfxError> {
@@ -59,7 +71,11 @@ pub(crate) fn reported(config: &GfxConfig) -> fdo::Result<GfxMode> {
     if Path::new(ATTEMPT).try_exists().ok() != Some(config.pending_mode.is_some()) {
         return Err(fdo::Error::Failed("MUX attempt unresolved".into()));
     }
-    verify(config.pending_mode.unwrap_or(config.mode))
-        .map_err(|_| fdo::Error::Failed("Graphics readback changed".into()))?;
+    let expected = match (config.pending_mode, POST_WRITE.get()) {
+        (None, None) => config.mode,
+        (Some(_), Some(mode)) => *mode,
+        _ => return Err(fdo::Error::Failed("MUX readback unresolved".into())),
+    };
+    verify(expected).map_err(|_| fdo::Error::Failed("Graphics readback changed".into()))?;
     Ok(config.mode)
 }

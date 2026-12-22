@@ -149,11 +149,15 @@ fn transitions(v: &Value) -> Vec<String> {
         ),
     ];
     if let Some(sw) = v["switched"].as_object() {
+        let readback = match sw.get("target_readback").and_then(Value::as_bool) {
+            Some(true) => "Target readback observed",
+            Some(false) => "Target readback deferred",
+            None => "Target readback unknown",
+        };
         rows.push(format!(
-            "Staged switch · {} → {} · Required {} · Physical routing unverified until reboot",
+            "MUX write acknowledged · {} → {} · Reboot required · {readback} · Routing unverified until review",
             text(&sw["source"]),
-            text(&sw["target"]),
-            text(&sw["required_action"])
+            text(&sw["target"])
         ));
     } else if v["graphics_switch_enabled"] == true {
         rows.push(format!(
@@ -451,6 +455,15 @@ fn switching_evidence_does_not_claim_verified_routing_or_cancellation() {
     let output = rows(&v).join("\n");
     assert!(output.contains("target unavailable (Reboot)"), "{output}");
     assert!(output.contains("Target unavailable"), "{output}");
+    v["switched"] = serde_json::json!({
+        "source": "Hybrid",
+        "target": "AsusMuxDgpu",
+        "target_readback": false,
+    });
+    v["supergfxd"] = serde_json::json!({});
+    assert!(rows(&v).join("\n").contains("Target readback deferred"));
+    v["switched"]["target_readback"] = serde_json::json!(true);
+    assert!(rows(&v).join("\n").contains("Target readback observed"));
 }
 
 #[test]
