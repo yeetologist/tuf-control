@@ -10,8 +10,8 @@ use crate::{
 };
 use std::collections::BTreeSet;
 
-const ORDERED_FIXTURE: &str = include_str!("../../../../docs/examples/benchmark-session.json");
-const GROUPED_FIXTURE: &str = include_str!("../../../../docs/examples/benchmark.json");
+const ORDERED_FIXTURE: &str = include_str!("fixtures/benchmark-session.json");
+const GROUPED_FIXTURE: &str = include_str!("fixtures/benchmark.json");
 
 pub(super) fn policy_pair() -> (PolicyStore, PolicyStore) {
     let mut base = PolicyStore {

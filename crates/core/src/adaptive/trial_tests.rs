@@ -12,7 +12,7 @@ use super::{
 };
 use crate::policy::{PlatformProfile, PowerSource};
 
-const REPLAY_FIXTURE: &str = include_str!("../../../../docs/examples/adaptive-trial-replay.json");
+const REPLAY_FIXTURE: &str = include_str!("fixtures/adaptive-trial-replay.json");
 
 fn verified_baseline() -> VerifiedBaseline {
     let (base, cand) = policy_pair();
