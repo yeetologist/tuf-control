@@ -74,3 +74,21 @@ this session yet. Next: authorized private preflight, independent fallback
 review and fresh backup before staging any temporary boot changes. A failed
 flag clear is not covered by the VM success case. Stay on AMD, stop and
 review rather than retry, rescan globally or force Dedicated.
+
+## Round 0 — privileged read-only preflight
+
+Desktop authentication via `pkexec` succeeded. Generation 66 was running,
+booted and selected by the system profile; AC online, FA507UI.313, both
+firmware views Dedicated with dGPU enabled. No listed interruption markers,
+MUX permit or attempt, prior PCI recovery directory or old helper found.
+Journal stages: battery verified (no full-charge record), CPU and powerd
+restored, cooling, brightness and overdrive verified, RGB accepted only.
+These are recorded stages, not fresh hardware readback of each setting.
+
+The default 66, selected six-mask return and fallback 65 kernel and initrd
+matched their store files. The selected entry masks matched the six running
+masks. No EFI default or one-shot override detected. `bootctl` warned about
+existing generation version strings but accepted the entries. No boot test,
+backup, GC root, service or hardware change. Next: obtain explicit permission
+for a private backup, temporary boot preparation and cleanup. Recheck before
+arming; keep MUX and PCI/firmware requests separately gated at each round.

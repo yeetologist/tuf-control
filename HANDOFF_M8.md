@@ -65,3 +65,7 @@ Round 0 [offline checkpoint](docs/evidence/m8-rounds.md#round-0--offline-admissi
 roots. Private admission still outstanding; non-interactive sudo unavailable.
 No merge, host configuration change or hardware operation. Resume on this
 branch and commit the sanitized result of every supervised round.
+
+Round 0 [privileged preflight](docs/evidence/m8-rounds.md#round-0--privileged-read-only-preflight)
+passed via desktop `pkexec`, superseding the sudo blocker. No backup or boot
+changes yet. Stay on generation 66 until preparation is authorized and checked.
