@@ -152,6 +152,30 @@ inactive runtime masks, Dedicated firmware flags 0/0, ACAD online, both UCSI
 inputs offline, BAT1 100% not charging, the 80% threshold and Balanced profile
 matched the preflight checks.
 
+### Central udev delivery in the guest
+
+The laptop's legacy timer does not call `tuf-controld power-event`. Calling
+that command directly in `nix/test.nix` tests the socket but misses errors
+in NixOS rule matching, the RUN executable or udev's execution context.
+
+The Managed VM now boots with a **guest-only** ACPI table defining an
+`ACPI0003` mains adapter named `ACAD`. The guest kernel's `ac` driver
+registers the real power-supply device for the production `nix/central.nix`
+rule. The adapter itself reports online; only the daemon's separate bound
+fixture changes its source value. `udevadm trigger --action=change` on the
+virtual device supplies a notification, not a requested state. This checks
+that the daemon rereads its own inputs rather than trusting event data.
+
+The guest restarts once during the existing one-time charge check, cancels
+that session and starts another at 100%. It switches the fixture offline and
+triggers the ACAD change. Restoration to 80% must be observed before five
+seconds have elapsed **since before restart**, ruling out the normal fallback
+interval. The test also requires the `unplugged` journal receipt and a
+confirmed battery report. A second change back to AC must report pending
+confirmation without reapplying the override. The separate burst test still
+covers coalescing and the eventual AC decision. No host ACPI or udev rules
+are changed. These are integration checks, not physical timing measurements.
+
 ## System wake
 
 [Q157](../architecture/decisions.md#q157--resume-reconciliation) requires rediscovery, not blind reapplication. Previously `tuf-resample` used the same notification as udev. In `server::tests::activation::wake_invalidates_the_pre_sleep_selection_even_on_matching_ac`, a power → wake → power burst with identical AC before and after left the Desk selection eligible. Submitting the old manual request actually changed the synthetic profile from Balanced to Quiet. Matching endpoints do not establish uninterrupted supply during sleep.

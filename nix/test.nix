@@ -1,5 +1,20 @@
 { pkgs, package }:
-pkgs.testers.runNixOSTest {
+let
+  adapter = pkgs.runCommand "tuf-test-adapter.aml" { nativeBuildInputs = [ pkgs.acpica-tools ]; } ''
+    cat > adapter.asl <<'EOF'
+    DefinitionBlock ("", "SSDT", 2, "TUFTST", "ADAPTER", 1) {
+        Scope (\_SB) {
+            Device (ACAD) {
+                Name (_HID, "ACPI0003")
+                Method (_PSR, 0) { Return (One) }
+            }
+        }
+    }
+    EOF
+    iasl adapter.asl
+    cp adapter.aml "$out"
+  '';
+in pkgs.testers.runNixOSTest {
   name = "tuf-observation";
   nodes.machine = { ... }: {
     imports = [ ./module.nix ];
@@ -13,6 +28,8 @@ pkgs.testers.runNixOSTest {
     users.users.operator.isNormalUser = true;
     services.tuf-control = { enable = true; inherit package; mode = "managed"; users = [ "operator" ]; };
     virtualisation.memorySize = 1024;
+    boot.kernelModules = [ "ac" ];
+    virtualisation.qemu.options = [ "-acpitable file=${adapter}" ];
     systemd.tmpfiles.rules = [
       "d /run/fixture/power/ACAD 0755 root root -"
       "f /run/fixture/power/ACAD/type 0644 root root - Mains"
@@ -135,6 +152,9 @@ pkgs.testers.runNixOSTest {
     managed.succeed(operator("battery set 80"))
     managed.succeed(operator("battery full-once 10"))
     managed.succeed(f"test $(cat {attr}) = 100")
+    def guest_time():
+        return float(managed.succeed("cat /proc/uptime").split()[0])
+    started = guest_time()
     managed.succeed("systemctl restart tuf-controld.service")
     managed.wait_until_succeeds(operator("battery status"), timeout=20)
     resumed = json.loads(managed.succeed(operator("battery status")))
@@ -146,14 +166,25 @@ pkgs.testers.runNixOSTest {
     managed.succeed(f"test $(cat {attr}) = 100")
     managed.succeed("test $(stat -c %a /run/tuf-control/power.sock) = 600")
     managed.fail("su -s /bin/sh operator -c 'tuf-controld power-event'")
-    managed.succeed("echo 0 > /run/fixture/power/ACAD/online; tuf-controld power-event")
+    managed.succeed("test $(cat /sys/class/power_supply/ACAD/type) = Mains")
+    assert explain()["source"] == "ac"
+    managed.succeed(f"test $(cat {attr}) = 100")
+    trigger = "udevadm trigger --action=change --settle /sys/class/power_supply/ACAD"
+    managed.succeed(f"echo 0 > /run/fixture/power/ACAD/online && {trigger}")
     managed.wait_until_succeeds(f"test $(cat {attr}) = 80", timeout=3)
+    assert guest_time() - started < 5, "unplug was not verified before the fallback poll"
     managed.wait_until_succeeds(operator("battery status") + " | grep unplugged > /dev/null", timeout=10)
     restored = json.loads(managed.succeed(operator("battery status")))
     assert restored["journal"]["stage"] == "restored" and restored["journal"]["full"]["end"] == "unplugged", restored
+    unplugged = explain()
+    assert unplugged["source"] == "battery" and unplugged["source_confirmed"], unplugged
     managed.fail(operator("battery full-once"))
     managed.fail(operator("battery restore"))
-    managed.succeed("echo 1 > /run/fixture/power/ACAD/online")
+    managed.succeed(f"echo 1 > /run/fixture/power/ACAD/online && {trigger}")
+    managed.wait_until_succeeds(operator("explain") + " | grep -F 'External power not confirmed'", timeout=3)
+    returning = explain()
+    assert returning["source"] == "ac" and not returning["source_confirmed"] and not returning["applied"], returning
+    managed.succeed(f"test $(cat {attr}) = 80")
     managed.succeed(operator("battery full-once 1"))
     managed.succeed(f"test $(cat {attr}) = 100")
     managed.wait_until_succeeds(f"test $(cat {attr}) = 80", timeout=80)
