@@ -9,7 +9,7 @@ use std::{
     process::ExitCode,
 };
 use tuf_core::graphics::recovery::{AmdConsole, DgpuReturn};
-use tuf_hardware::{battery, discovery, graphics};
+use tuf_hardware::{battery, discovery, graphics, recovery::PairLeg};
 
 fn inspect() -> Value {
     observation().0
@@ -54,12 +54,15 @@ fn run(op: &str) -> Result<(Value, u8)> {
             Ok((report, 2))
         }
         "enable-dgpu" => dgpu::enable(),
-        "preview-pair" => pair::run(false, false),
-        "trial-pair" => pair::run(false, true),
-        "preview-firmware" => pair::run(true, false),
-        "trial-firmware" => pair::run(true, true),
+        "preview-pair" => pair::run(PairLeg::Pci, false),
+        "trial-pair" => pair::run(PairLeg::Pci, true),
+        "preview-firmware" => pair::run(PairLeg::FirmwareCycle, false),
+        "trial-firmware" => pair::run(PairLeg::FirmwareCycle, true),
+        "preview-eco" => pair::run(PairLeg::EcoHold, false),
+        "trial-eco" => pair::run(PairLeg::EcoHold, true),
+        "verify-eco" => pair::verify_eco(),
         _ => Err(Error::other(
-            "usage: tuf-recover inspect | safe | enable-dgpu | preview-pair | trial-pair | preview-firmware | trial-firmware",
+            "usage: tuf-recover inspect | safe | enable-dgpu | preview-pair | trial-pair | preview-firmware | trial-firmware | preview-eco | trial-eco | verify-eco",
         )),
     }
 }

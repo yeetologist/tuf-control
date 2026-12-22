@@ -11,7 +11,7 @@ use std::{
     process::Command,
 };
 use tuf_core::graphics::recovery::AmdConsole;
-use tuf_hardware::recovery::PairTrial;
+use tuf_hardware::recovery::{DgpuEnable, PairLeg, PairTrial};
 
 const RUN: &str = "/run/tuf-recover-pair";
 const STATE: &str = "/var/lib/tuf-recover-pair";
@@ -130,8 +130,7 @@ fn record(path: &Path, contents: &str) -> Result<()> {
     File::open(STATE)?.sync_all()
 }
 
-fn review(boot: &str, firmware: bool, identity: &str, evidence: &Value) -> Result<()> {
-    let state = Path::new(STATE);
+fn no_conflicts() -> Result<()> {
     for path in [
         "/var/lib/tuf-mux/unresolved.json",
         "/var/lib/tuf-recover-dgpu/unresolved",
@@ -141,9 +140,19 @@ fn review(boot: &str, firmware: bool, identity: &str, evidence: &Value) -> Resul
     ] {
         absent(Path::new(path))?;
     }
-    absent(&state.join("firmware.intent"))?;
-    absent(&state.join("firmware.observed"))?;
-    if !firmware {
+    Ok(())
+}
+
+fn review(boot: &str, operation: PairLeg, identity: &str, evidence: &Value) -> Result<()> {
+    let state = Path::new(STATE);
+    no_conflicts()?;
+    absent(&state.join("eco.intent"))?;
+    absent(&state.join("eco.observed"))?;
+    if operation != PairLeg::EcoHold {
+        absent(&state.join("firmware.intent"))?;
+        absent(&state.join("firmware.observed"))?;
+    }
+    if operation == PairLeg::Pci {
         absent(&state.join("pair.baseline"))?;
         absent(&state.join("pair.intent"))?;
         return absent(&state.join("pair.observed"));
@@ -153,29 +162,39 @@ fn review(boot: &str, firmware: bool, identity: &str, evidence: &Value) -> Resul
         baseline == serde_json::to_string(evidence)?,
         "neighbor, controller or power policy drift between legs",
     )?;
-    let (_, intent) = read_private(&state.join("pair.intent"), 0)?;
-    let (_, observed) = read_private(&state.join("pair.observed"), 0)?;
+    let (prior, review) = match operation {
+        PairLeg::EcoHold => ("firmware", "firmware-reviewed"),
+        _ => ("pair", "reviewed"),
+    };
+    let read = |file: &str| read_private(&state.join(file), 0).map(|(_, s)| s);
+    let (_, reviewed) = read_private(&Path::new(RUN).join(review), 0)?;
+    let observed = read(&format!("{prior}.observed"))?;
+    let intent = read(&format!("{prior}.intent"))?;
+    let (_, claimed) = read_private(&Path::new(RUN).join(prior).join("claimed"), 0)?;
     require(
-        intent.starts_with(&format!("{boot} pair "))
-            && observed == format!("{boot} pair-returned {identity}\n"),
-        "no matching same-boot PCI return",
+        intent == claimed
+            && intent.starts_with(&format!("{boot} {prior} "))
+            && observed == format!("{boot} {prior}-returned {identity}\n")
+            && observed == reviewed,
+        "reviewed same-boot return required",
     )?;
-    let (_, reviewed) = read_private(&Path::new(RUN).join("reviewed"), 0)?;
-    require(
-        reviewed == observed,
-        "independent PCI return review required",
-    )
+    if operation == PairLeg::EcoHold {
+        let previous = read("pair.observed")?;
+        let (_, reviewed) = read_private(&Path::new(RUN).join("reviewed"), 0)?;
+        let (_, claim) = read_private(&Path::new(RUN).join("pair/claimed"), 0)?;
+        require(
+            previous == reviewed
+                && previous.starts_with(&format!("{boot} pair-returned "))
+                && read("pair.intent")? == claim
+                && claim.starts_with(&format!("{boot} pair "))
+                && previous.replacen(" pair-returned ", " firmware ", 1) == intent,
+            "broken PCI review chain",
+        )?;
+    }
+    Ok(())
 }
 
-pub(super) fn run(firmware: bool, apply: bool) -> Result<(Value, u8)> {
-    let _lease = gate::exclusive()?;
-    let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
-    let boot = boot.trim();
-    let leg = if firmware { "firmware" } else { "pair" };
-    let session = Path::new(RUN).join(leg);
-    for path in [Path::new(RUN), Path::new(STATE), session.as_path()] {
-        private_dir(path, 0)?;
-    }
+fn trial_boot() -> Result<String> {
     let cmdline = fs::read_to_string("/proc/cmdline")?;
     require(
         cmdline
@@ -183,22 +202,72 @@ pub(super) fn run(firmware: bool, apply: bool) -> Result<(Value, u8)> {
             .any(|s| s == "tuf_control.pair_trial=1"),
         "not a trial boot",
     )?;
+    let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
+    require(!boot.trim().is_empty(), "missing boot identity")?;
+    Ok(boot.trim().to_owned())
+}
+
+pub(super) fn verify_eco() -> Result<(Value, u8)> {
+    let _lease = gate::exclusive()?;
+    let boot = trial_boot()?;
+    let state = Path::new(STATE);
+    private_dir(state, 0)?;
+    no_conflicts()?;
+    let (_, intent) = read_private(&state.join("eco.intent"), 0)?;
+    let (_, observed) = read_private(&state.join("eco.observed"), 0)?;
+    let (_, previous) = read_private(&state.join("firmware.observed"), 0)?;
+    let (origin, identity) = intent
+        .split_once(" eco ")
+        .ok_or_else(|| Error::other("invalid Eco intent"))?;
+    require(
+        !origin.is_empty()
+            && origin != boot
+            && !identity.trim().is_empty()
+            && previous == format!("{origin} firmware-returned {identity}")
+            && observed == format!("{origin} eco-held {identity}"),
+        "expected an observed Eco hold on a different boot",
+    )?;
+    for _ in 0..3 {
+        require(
+            checkpoint()? == AmdConsole::EmptyFlagSet,
+            "Eco not independently confirmed on this boot",
+        )?;
+        DgpuEnable::prepare(Path::new("/sys"), Path::new("/proc/cpuinfo"))?.verify()?;
+    }
+    Ok((
+        json!({"origin_boot":origin,"observed_boot":boot,"eco_observed":true,"applied":false,"review_required":true}),
+        0,
+    ))
+}
+
+pub(super) fn run(operation: PairLeg, apply: bool) -> Result<(Value, u8)> {
+    let _lease = gate::exclusive()?;
+    let boot = trial_boot()?;
+    let leg = match operation {
+        PairLeg::Pci => "pair",
+        PairLeg::FirmwareCycle => "firmware",
+        PairLeg::EcoHold => "eco",
+    };
+    let session = Path::new(RUN).join(leg);
+    for path in [Path::new(RUN), Path::new(STATE), session.as_path()] {
+        private_dir(path, 0)?;
+    }
     absent(&session.join("claimed"))?;
     require(
         checkpoint()? == AmdConsole::PairObserved,
         "AMD console baseline unavailable",
     )?;
-    let trial = PairTrial::prepare(firmware)?;
+    let trial = PairTrial::prepare(operation)?;
     let identity = trial.identity()?;
     let expected = format!("{boot} {leg} {identity}\n");
-    review(boot, firmware, &identity, &trial.evidence())?;
+    review(&boot, operation, &identity, &trial.evidence())?;
     if !apply {
         return Ok((json!({"leg":leg,"consent":expected,"applied":false}), 0));
     }
     claim(&session, &expected, 0)?;
     let evidence = trial.evidence();
-    review(boot, firmware, &trial.identity()?, &evidence)?;
-    if !firmware {
+    review(&boot, operation, &trial.identity()?, &evidence)?;
+    if operation == PairLeg::Pci {
         record(
             &Path::new(STATE).join("pair.baseline"),
             &evidence.to_string(),
@@ -210,7 +279,18 @@ pub(super) fn run(firmware: bool, apply: bool) -> Result<(Value, u8)> {
             "{leg} attempt incomplete; do not retry; inspect firmware and devices: {err}"
         ))
     })?;
-    let restored = PairTrial::prepare(false)?;
+    if operation == PairLeg::EcoHold {
+        require(
+            checkpoint()? == AmdConsole::EmptyFlagSet,
+            "Eco hold not confirmed",
+        )?;
+        record(
+            &Path::new(STATE).join("eco.observed"),
+            &format!("{boot} eco-held {identity}\n"),
+        )?;
+        return Ok((report, 2));
+    }
+    let restored = PairTrial::prepare(PairLeg::Pci)?;
     require(
         restored.evidence() == evidence && checkpoint()? == AmdConsole::PairObserved,
         "post-return drift",

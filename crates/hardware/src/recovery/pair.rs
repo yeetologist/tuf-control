@@ -150,6 +150,13 @@ fn branch(sys: &Path) -> Result<Branch> {
     branch::observe(sys).ok_or_else(|| Error::other("unverified NVIDIA branch"))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PairLeg {
+    Pci,
+    FirmwareCycle,
+    EcoHold,
+}
+
 #[doc=include_str!("../../docs/pair.md")]
 pub struct PairTrial {
     sys: PathBuf,
@@ -160,11 +167,12 @@ pub struct PairTrial {
     display: Request,
     scan: Request,
     disable: Option<Request>,
+    leg: PairLeg,
 }
 
 impl PairTrial {
     #[doc=include_str!("../../docs/pair.md")]
-    pub fn prepare(firmware: bool) -> Result<Self> {
+    pub fn prepare(leg: PairLeg) -> Result<Self> {
         let sys = PathBuf::from("/sys");
         let root = sys.join(ROOT);
         let baseline = branch(&sys)?;
@@ -176,7 +184,10 @@ impl PairTrial {
             audio: Request::pin(root.join(AUDIO).join("remove"))?,
             display: Request::pin(root.join(DISPLAY).join("remove"))?,
             scan: Request::pin(root.join("pci_bus/0000:01/rescan"))?,
-            disable: firmware.then(|| Request::pin(sys.join(FLAG))).transpose()?,
+            leg,
+            disable: (leg != PairLeg::Pci)
+                .then(|| Request::pin(sys.join(FLAG)))
+                .transpose()?,
             sys,
         };
         trial.identity()?;
@@ -244,6 +255,14 @@ impl PairTrial {
             settle(|| guard(EmptyFlagSet))?;
             let enable = DgpuEnable::prepare(sys, Path::new("/proc/cpuinfo"))?;
             guard(EmptyFlagSet)?;
+            if self.leg == PairLeg::EcoHold {
+                thread::sleep(Duration::from_millis(500));
+                enable.verify()?;
+                guard(EmptyFlagSet)?;
+                return Ok(
+                    json!({"baseline":before,"eco_observed":true,"firmware_cycle":false,"scoped_scan":false,"pair_observed":false,"peers_unchanged":true,"review_required":true}),
+                );
+            }
             let (_, clear) = enable.execute()?;
             require(clear, "enable not independently confirmed; review firmware")?;
             scan = match check()? {

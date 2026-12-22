@@ -1040,19 +1040,67 @@ The packaged recovery VM (`nix/test-recovery.nix`) uses synthetic sysfs in one g
 
 The same packaged reader run unprivileged on the masked generation 66 desktop reported `unconfirmed`, `dedicated_mux`, both firmware views 0/0, the expected pair and enabled runtime link. NVIDIA display stayed active and audio suspended with a visible client. No boot or hardware changes. Inspections are not atomic; they cannot prove unchanged peers, service isolation, bridge continuity across a transaction, or a safe recovery path.
 
-### One five-stage session boundary
+### One six-stage session boundary
 
-**Planning only. Do not boot or apply.** The operator wants a single five-stage trip with a check-in at each stage, not a new trip for each dependency. Use one normal recovery image and a single-use AMD display image. Before requesting authorization, verify current deployment, an exact private backup, isolated images and independent recovery including a disabled dGPU after an interrupted boot. Do not assume that selecting Dedicated in BIOS reverses a persisted disable. Keep the stock switching service blocked.
+**Planning only. No live authorization.** Add one iGPU-only boot to the
+original five-console route, not another trip. Check in at every stage.
+Require a verified private backup, normal fallback, separately bootable AMD
+recovery and an independently reviewed recovery procedure before arming.
+Never assume BIOS Dedicated reverses a persisted firmware disable.
 
-1. **Dedicated:** confirm normal console, AC, both original NVIDIA routes, peer audio devices, baseline firmware, identities and masks. Disconnect external display only after the baseline.
-2. **Hybrid:** verify the AMD panel, clear disable, both NVIDIA drivers, HDA registration, peers and power policies. Record the normal Hybrid comparison for stage 4.
-3. **AMD display:** require panel visibility and privileged isolation/readback. First test OS-only PCI removal and scoped return. Stop for independent same-boot review. Only after full restoration and separate authorization could a second removal, firmware cycle and conditional scoped return be considered here. Use fresh device identities and separate permits. Neither a successful action nor a clear bit substitutes for comparison with the original pair, bridge, runtime link, peer controllers, neighboring devices and policies. Never use a global or bridge-device scan as fallback.
-4. **Normal Hybrid:** verify disable still clear **after reboot** and compare with stage 2 before any Dedicated transition. On disagreement stay isolated in Hybrid for recovery; do not proceed to Dedicated or the desktop.
-5. **Dedicated:** compare to stage 1 including the external route, then verify the masked desktop and clean up only the owned temporary changes.
+1. **Dedicated:** check AC, normal drivers, both original NVIDIA routes, masks,
+   PCI and audio baselines. Disconnect the monitor only after the baseline.
+2. **Hybrid:** select Hybrid in BIOS. Verify the AMD panel, both NVIDIA drivers,
+   enable flag, HDA peers and power policies. Retain the stage 5 comparison.
+3. **Isolated AMD display:** confirm the panel and isolation. Test the PCI-only
+   return, review it, then separately authorize the live firmware disable and
+   enable cycle. Review both returned devices **before** considering a third
+   removal to hold Eco. The third leg requires its own consent. It must show
+   the flag set, empty verified branch and working AMD panel before reboot.
+4. **Integrated persistence:** boot the isolated AMD image once more, still
+   in BIOS Hybrid. Inspect before any change. Require a different boot ID,
+   both disable readings set, neither NVIDIA function present, the expected
+   empty bus, AC and the working internal AMD panel. A firmware reset at boot
+   is a negative result: do not reapply. After review, separately authorize
+   enable-only recovery if needed. Require both flags clear on the Hybrid MUX
+   before the normal Hybrid boot. An empty bus here is not a restored pair.
+5. **Normal Hybrid:** compare both functions, bindings, HDA, link, power,
+   displays and neighbors against stage 2. On disagreement remain in Hybrid
+   for recovery; do not proceed to Dedicated or the desktop.
+6. **Dedicated:** restore via BIOS, reconnect the original monitor port,
+   compare to stage 1 and return to the six-mask desktop. Verify cleanup.
 
-Five console stages are not five reboots: entering the console and returning to the desktop also count. This is one planned round trip, not a guarantee against extra recovery boots. A second removal cannot be avoided if a pure OS return must be proven before firmware disable. A failure stops the next test rather than relaxing the prerequisite. Controller-driven MUX switching cannot be credited to a manual BIOS transition. A persistent Integrated boot would replace the normal Hybrid comparison in stage 4 and is not proven by a same-boot flag cycle. LACT remains the V/F backend; no tuning writes or benchmark are part of this recovery plan.
+This is one more planned reboot, not a guarantee against additional recovery
+boots. If the verified bridge disappears, independent enable-only recovery
+will refuse. Stop in Hybrid; never substitute a global scan, driver reset,
+forced MUX change or another disable. A console test does not verify desktop
+hot switching, actual power gating, playback or controller-driven MUX changes.
 
 Linux 7.3.5 [`asus-wmi.c::dgpu_disable_store`](https://github.com/gregkh/linux/blob/v7.3.5/drivers/platform/x86/asus-wmi.c#L844-L893) notes that saving a setting on some systems can require a second store after rediscovery. That is not evidence that this model needs one or permission to replay a write. Both WMI and [`asus-armoury.c`](https://github.com/gregkh/linux/blob/v7.3.5/drivers/platform/x86/asus-armoury.c#L463-L539) interlock disable and Dedicated selection. A separate post-boot observation is essential.
+
+No LACT tuning, benchmarks or competing stock switching service. Never use
+a global or bridge-device scan as fallback. Six console stages mean seven
+planned restarts including entry from and return to the desktop, excluding
+any extra firmware or recovery restarts.
+
+### G-Helper comparison: live Eco versus MUX reboot
+
+The operator reports working Standard → Eco without reboot on this FA507UI
+under Windows. G-Helper `ddece35f5cb3b19b46ad88db1e06d3db036f511f`
+(GPL-3.0 reference only, no code copied), `app/Gpu/GPUModeControl.cs`
+`SetGPUMode` and `app/AsusACPI.cs` `SetGPUEco` distinguish Standard ↔ Eco
+(ROG Eco endpoint `0x00090020`, MUX remains Optimus) from entering or
+leaving Ultimate (ROG MUX `0x00090016`, restart). Entering Ultimate first
+requests Eco off and checks the bit. Leaving Ultimate does not prove Eco.
+`Program.cs` invokes `AutoGPUMode` on power handling and `StandardModeFix`
+on session end and suspend; `AppConfig.IsStandardModeFix` does not default
+that workaround on for FA507UI. Windows success is not Linux evidence.
+
+TUF does not kill clients, enable automatic reapplication or start services
+for parity. Linux `asus-wmi` and Armoury flag readback, PCI inventory and
+panel routing replace Windows device checks. The extra reboot tests retention,
+not a requirement for the live transition. The supervised console is already
+isolated; nothing here relaxes the retained backend's logout or reboot previews.
 
 ### Hybrid switch fallback
 
@@ -1406,8 +1454,8 @@ Admission requires a dedicated isolated AMD trial boot (`tuf_control.recovery=1`
 and `tuf_control.pair_trial=1`), uid 1000's isolated console, root-owned 0700
 session and state directories, fresh 0600 one-use consent and the controller
 lock. `preview-pair` and `preview-firmware` open endpoints for validation but
-do not request changes or create consent. Only `trial-pair` and
-`trial-firmware` can issue trial writes. Each consumes its own pre-issued
+do not request changes or create consent. Only `trial-pair`, `trial-firmware` and
+`trial-eco` can issue trial writes. Each consumes its own pre-issued
 boot/leg/device permit, persists intent first, and returns 2 for **observed,
 review required**, not normal desktop recovery. Never copy a permit or review
 from backup. Never remove markers to retry. Lost session state does not clear
@@ -1419,18 +1467,20 @@ requests enable once and skips rescan on spontaneous pair return. Partial or
 uncertain reappearance stops the sequence. A firmware request is not proof of
 power gating, persistence, playback or successful post-reboot driver return.
 
-Physical plan, not authorization: stages 1 and 2 establish Dedicated and
-Hybrid baselines with normal drivers. Stage 3 is the one-shot AMD console:
-PCI-only first, independent review, then optionally the separately confirmed
-firmware leg, reviewing restoration before any reboot. Stage 4 checks Hybrid
-with normal drivers against stage 2. Stage 5 checks Dedicated against stage 1,
-original monitor route, then returns to the six-mask desktop for independent
-verification and cleanup. Use BIOS only for those planned MUX transitions.
-The recovery images mask both managed services. Real controller MUX switching,
-persistent Integrated boot, V/F tuning and stress tests are not part of this
-five-console session. Do not start without a verified private backup, normal
-fallback and reviewed interrupted-return procedure. If interrupted, stop;
-inspect both flags and the branch independently before any further action.
-If disabled, stay on AMD in Hybrid. The distinct enable-only recovery action
-needs separate review and consent; never assume that a reboot or successful
-command restored the GPU. Never switch to Dedicated with disable asserted.
+`preview-eco` / `trial-eco` require the same-boot pair and firmware reviews
+and the current returned pair. They use a distinct `eco` permit. After
+fresh removal and firmware disable, the Eco leg validates enable-only
+eligibility but deliberately does not enable, rescan or reboot. A missing
+`eco.observed` receipt is an interruption, not a license to repeat the leg.
+`verify-eco` is read-only with respect to hardware. It correlates the prior
+firmware return, intent and observed hold with a different kernel boot and
+three fresh console and recovery checks. It never treats prior boot inodes
+as authorization. Check boot history independently for direct succession.
+The separate `enable-dgpu` action needs fresh boot-specific consent; it does
+not rescan. Driver return is verified separately on the normal Hybrid boot.
+
+`nix/test-pair.nix` models retained firmware with synthetic sysfs across an
+actual guest reboot. Negative controls include same-boot verification,
+missing hold receipt, prior permit, cleared flag and unexpected branch member.
+The VM restores modeled devices separately from enable, not as evidence of
+rediscovery. See [the six-stage boundary](#one-six-stage-session-boundary).

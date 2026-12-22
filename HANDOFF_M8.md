@@ -27,15 +27,18 @@ receipts as physical approval or a reason to schedule another reboot.
 No host changes. The guarded QEMU PCI implementation does not apply to the
 physical pair. See `docs/evidence/graphics.md` for the single pooled session
 constraint. Do not arm a partial trial, automatically merge, or assume the
-five-console route proves persistence across an Integrated boot. Recheck the
+previous five-console route proves Integrated persistence. Recheck the
 combined tree against the current central branch before any merge decision.
 
 ## Pooled trial candidate
 
-The packaged recovery CLI now has two explicitly separated trial legs for
-FA507UI.313; see the pooled section in `docs/evidence/graphics.md`. The VM
-uses synthetic attributes, not physical NVIDIA removal or ACPI requests.
-The guest-only QEMU operation remains separate. The five-console route uses
-BIOS, not controller MUX writes. No automatic switch, live consent, EFI change,
-installation or pending physical operation. The next gate is independent
-review of the combined tree, fallback and operator-approved physical scope.
+The operator added **one** iGPU-only reboot, keeping a single trip. Follow
+[the six-stage plan](docs/evidence/graphics.md#one-six-stage-session-boundary).
+The isolated AMD console first verifies PCI rediscovery and live Hybrid ↔ Eco
+with independent review. Only then may a separate third removal hold Eco for
+stage 4. Use fresh enable-only consent after verification, not an automatic
+replay. Keep stages 5 and 6 for normal Hybrid and Dedicated comparisons.
+The VM uses synthetic attributes; physical persistence, enable and driver
+return remain unverified. No host or EFI changes. No deployment or merge.
+Do not reuse old operator helpers. A missing bridge after firmware disable
+blocks the current recovery path; resolve fallback before a physical trial.

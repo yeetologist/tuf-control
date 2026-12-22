@@ -21,6 +21,10 @@ let
         assert n==0 or (bridge/'0000:01:00.0/remove').read_text()=='0'
         (pci/name).unlink()
         (bridge/name).rename(root/name)
+    if expected=='eco':
+        wait(flag,'1')
+        assert scan.read_text()=='0'
+        sys.exit(0)
     if expected=='firmware':
         wait(flag,'1')
         assert scan.read_text()=='0'
@@ -47,7 +51,7 @@ in pkgs.testers.runNixOSTest {
   };
   testScript = ''
     import json,shlex,time
-    machine.start()
+    machine.start(allow_reboot=True)
     machine.wait_for_unit('multi-user.target')
     machine.succeed('loginctl enable-linger operator')
     machine.wait_for_unit('user@1000.service')
@@ -150,6 +154,52 @@ in pkgs.testers.runNixOSTest {
     cycle('firmware')
     observed_pair()
     machine.succeed(f'test $(cat {w}/dgpu_disable) = 0 && test $(cat {w}/gpu_mux_mode) = 1')
+    machine.succeed(f'install -d -m700 {run}/eco; printf 0 >{bus}/rescan')
+    call('preview-eco',1)
+    machine.succeed(f'cp {state}/firmware.observed {run}/firmware-reviewed')
+    proposal=call('preview-eco')
+    machine.succeed(f'cp {run}/firmware/claimed {run}/eco/permit')
+    call('trial-eco',1)
+    machine.succeed(f'test ! -e {state}/eco.intent && test $(cat {h}/remove) = 0')
+    machine.succeed('umask 077; printf %s '+shlex.quote(proposal['consent'])+' >'+run+'/eco/permit')
+    machine.succeed('${pkgs.python3}/bin/python ${simulate} eco >/run/model.log 2>&1 </dev/null &')
+    hold=call('trial-eco',2)
+    assert hold['eco_observed'] and not hold['scoped_scan'] and not hold['pair_observed'],hold
+    call('trial-eco',1)
+    call('verify-eco',1)
+    boot=machine.succeed('cat /proc/sys/kernel/random/boot_id').strip()
+    machine.succeed(f'test $(cat {bus}/rescan) = 0 && test $(cat {w}/dgpu_disable) = 1 && test $(cat {w}/gpu_mux_mode) = 1 && cp -a /run/pair /var/lib/fake-pair')
+    machine.reboot()
+    machine.wait_for_unit('multi-user.target')
+    machine.wait_for_unit('user@1000.service')
+    machine.wait_until_succeeds('systemctl --user --machine=operator@.host is-active sockets.target',timeout=15)
+    new=machine.succeed('cat /proc/sys/kernel/random/boot_id').strip()
+    assert boot!=new
+    machine.succeed(f'test ! -e {run} && cp -a /var/lib/fake-pair /run/pair && install -d -m700 {run} {run}/eco')
+    call('trial-eco',1)
+    machine.succeed(f'echo 0 >{w}/dgpu_disable')
+    call('verify-eco',1)
+    machine.succeed(f'echo 1 >{w}/dgpu_disable; mv {state}/eco.observed {state}/saved')
+    call('verify-eco',1)
+    machine.succeed(f'mv {state}/saved {state}/eco.observed; mkdir {b}/0000:01:00.2')
+    call('verify-eco',1)
+    machine.succeed(f'rmdir {b}/0000:01:00.2')
+    persisted=call('verify-eco')
+    assert persisted['origin_boot']==boot and persisted['observed_boot']==new and persisted['eco_observed'] and not persisted['applied'],persisted
+    machine.succeed(f'test $(cat {bus}/rescan) = 0 && test $(cat {w}/dgpu_disable) = 1 && test $(cat {w}/gpu_mux_mode) = 1')
+    session='/run/tuf-recover-dgpu'
+    machine.succeed(f'install -d -m700 {session} /var/lib/tuf-recover-dgpu; umask 077; echo "{boot} enable-dgpu" >{session}/permit')
+    call('enable-dgpu',1)
+    machine.succeed(f'test $(cat {w}/dgpu_disable) = 1 && echo "{new} enable-dgpu" >{session}/permit')
+    restored=call('enable-dgpu',2)
+    assert restored['flag_cleared'] and not restored['pci_rescan_requested'] and restored['review_required'],restored
+    machine.succeed(f'test $(cat {bus}/rescan) = 0 && test $(cat {w}/dgpu_disable) = 0 && test $(cat {w}/gpu_mux_mode) = 1')
+    machine.succeed('mv /var/lib/tuf-recover-dgpu /var/lib/dgpu-reviewed')
+    for d in [g,h]:
+        name=d.split('/')[-1]
+        machine.succeed(f'mv {s}/{name} {d}; printf 0 >{d}/remove')
+        link(p+'/'+name,d)
+    observed_pair()
     machine.succeed(f'mv {state} {state}.reviewed; mv {run} {run}.previous; install -d -m700 {state} {run} {run}/pair; printf 0 >{bus}/rescan')
     proposal=call('preview-pair')
     machine.succeed('umask 077; printf %s '+shlex.quote(proposal['consent'])+' >'+run+'/pair/permit')
