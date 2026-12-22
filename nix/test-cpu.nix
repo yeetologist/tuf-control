@@ -43,6 +43,11 @@ let
       --stapm-limit=*)
         test "$#" = 4
         echo "$(( ''${1#*=} / 1000 )) $(( ''${2#*=} / 1000 )) $(( ''${3#*=} / 1000 )) ''${4#*=}" > limits
+        if test -s interrupt-before-ack; then
+          : >interrupt-before-ack
+          echo waiting >unacknowledged
+          /run/current-system/sw/bin/sleep 10
+        fi
         for arg in "$@"; do
           key=''${arg%%=*}
           key=''${key#--}
@@ -427,6 +432,32 @@ in pkgs.testers.runNixOSTest {
     assert cpu("status")["journal"]["stage"] == "drifted"
     machine.succeed(f"grep -qx '20 20 26 80' {smu}/limits")
     assert cpu("reduce --apply")["recovery_incomplete"]
+    cpu("workload balanced --apply")
+    with subtest('Controller loss after a synthetic restore write before acknowledgement'):
+        saved = cpu('restore')['preview']
+        assert saved['limits']['fast_ppt_w']==26,saved
+        machine.succeed(f'echo 1 >{smu}/interrupt-before-ack')
+        previous_pid = machine.succeed('systemctl show -p MainPID --value tuf-controld').strip()
+        machine.succeed('(set +e; '+op('cpu restore --apply')+' >/tmp/restore-out 2>/tmp/restore-err; echo $? >/tmp/restore-code) </dev/null >/dev/null 2>&1 &')
+        machine.succeed(f'timeout 3 sh -c "until test -s {smu}/unacknowledged; do sleep 0.02; done" && systemctl kill --kill-whom=main --signal=KILL tuf-controld')
+        machine.wait_until_succeeds('test -s /tmp/restore-code',timeout=6)
+        machine.succeed('test $(cat /tmp/restore-code) != 0 && test ! -s /tmp/restore-out')
+        machine.wait_until_succeeds(op('cpu status'),timeout=15)
+        assert machine.succeed('systemctl show -p MainPID --value tuf-controld').strip()!=previous_pid
+        interrupted = cpu('status')
+        record = interrupted['journal']
+        assert record['stage']=='limits' and record['target']==saved and record['workload'] is None,record
+        assert interrupted['co_locked'] and interrupted['can_reduce'] and 'restore' not in interrupted,interrupted
+        assert decision()=='recovery'
+        machine.succeed(f"grep -qx '20 20 26 80' {smu}/limits && flock -n /run/tuf-control.lock true")
+        trace = machine.succeed(f'cat {smu}/commands')
+        assert trace.splitlines()[-1].startswith('--stapm-limit=20000 '),trace
+        for blocked_cmd in [candidate,baseline,'cpu restore --apply','cpu workload balanced --apply','cooling factory quiet --apply','cpu reduce --keep-snapshot --apply']:
+            machine.fail(op(blocked_cmd))
+        assert machine.succeed(f'cat {smu}/commands')==trace
+        assert cpu('status')['journal']==record and history()==report
+        assert cpu('reduce --apply')['recovery_incomplete']
+        machine.succeed(f"grep -qx '20 20 26 80' {smu}/limits && grep -qx 0 {freq}/boost")
     cpu("workload balanced --apply")
     machine.succeed("echo 0 >/run/cpu/sys/class/power_supply/ACAD/online; tuf-controld power-event")
     machine.wait_until_succeeds(op("cpu status") + " | grep drifted", timeout=10)

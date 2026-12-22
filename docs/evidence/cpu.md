@@ -19,6 +19,14 @@ For apply and both restore paths, `check_limits` now compares all four readings 
 
 `nix/test-cpu.nix` changes the fake SMU immediately after the planning read. The guest checks that the number of limit writes does not increase, STAPM stays at 19 W, boost stays off and the original Balanced EPP returns. The journal remains `incomplete` with CO locked; another restore is refused. Explicit reduction is separate and still reports incomplete recovery. No claim that the laptop has exercised the new read or failure path.
 
+## Controller loss before restore acknowledgement
+
+[Q185](../architecture/decisions.md#q185--reliable-test-interruption-recovery) also covers the gap between an actual settings request and its verified receipt. `nix/test-cpu.nix` pauses the synthetic RyzenAdj backend **after** it changes the fake limits from 20/20/25 W to 20/20/26 W but **before** it emits an acknowledgement. The guest kills only its own controller process. The existing service restart policy starts a different process. The unprivileged client must fail without a receipt.
+
+Even when the four values match the requested snapshot, a journal at `limits` is not `restored`. `Journal::blocks` keeps the interlock, `restore_allowed` refuses replay, and automation must report recovery. The test checks that the guest process lock is free but candidate probing, baseline admission, CPU and cooling changes, restore and snapshot retention cannot start. The synthetic command trace, journal and supervision history must be unchanged by these requests. A separate explicit reduction must leave the observed limits alone with boost off and still report incomplete recovery.
+
+This exercises the shared CPU transaction on the **manual restore** path, not a live experiment, a physical failure, or an automatic comparison runner. No change to restart settings or number of retries. Do not repeat an unacknowledged hardware request merely because the client disconnected.
+
 ## Operating boundary
 
 `core::cpu::Preview` resolves a saved M4 workload for conventional AC. It requires explicit matching factory or custom cooling and a compatible platform, CPU target and policy set. The CPU path does not execute other domains. `policy plan` reports capability prerequisites, not a completed workload or SMU validation. Both clients use `protocol::cpu_preview`; the daemon re-resolves the request against the current revision, observed settings and supply under the writer lease and hardware lock. A changed configuration or context invalidates the request. A clamped undervolt warning is not a silent zero-CO substitute.
