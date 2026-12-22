@@ -18,6 +18,7 @@ fn without_asusd(upower: crate::upower::Policy) -> crate::upower::Writers {
     crate::upower::Writers {
         upower,
         asusd: Some(false),
+        charge_service: Some(false),
     }
 }
 
@@ -381,6 +382,7 @@ fn asusd_ownership_defers_charge_restore_without_losing_unplug() -> Result<()> {
     paths.policy = |_| Writers {
         upower: Policy::Absent,
         asusd: Some(true),
+        charge_service: Some(false),
     };
     let shared = Controller::new(paths, "managed");
     fs::write(&port, "0")?;
@@ -394,6 +396,50 @@ fn asusd_ownership_defers_charge_restore_without_losing_unplug() -> Result<()> {
     paths.policy = |_| Writers {
         upower: Policy::Absent,
         asusd: None,
+        charge_service: Some(false),
+    };
+    let unknown = Controller::new(paths, "managed");
+    assert!(unknown.sample().is_err());
+    assert_eq!(unknown.handle(&Request::BatteryStatus)?["owner"], "unknown");
+    assert!(unknown.handle(&Request::RestoreCharge).is_err());
+    assert_eq!(fs::read_to_string(f.threshold())?.trim(), "100");
+    let clear = Controller::new(f.paths(), "managed");
+    clear.sample()?;
+    assert_eq!(fs::read_to_string(f.threshold())?.trim(), "80");
+    assert_eq!(
+        clear.handle(&Request::BatteryStatus)?["journal"]["full"]["end"],
+        "unplugged"
+    );
+    Ok(())
+}
+
+#[test]
+fn charge_service_conflict_blocks_writes_and_defers_unplug_restore() -> Result<()> {
+    use crate::upower::{Policy, Writers};
+    let f = Fixture::new("charge-service")?;
+    full_session(&f)?;
+    let port = f.paths().sys.join("class/power_supply/ACAD/online");
+    let mut paths = f.paths();
+    paths.policy = |_| Writers {
+        upower: Policy::Absent,
+        asusd: Some(false),
+        charge_service: Some(true),
+    };
+    let shared = Controller::new(paths, "managed");
+    fs::write(&port, "0")?;
+    assert!(shared.sample().is_err());
+    let state = shared.handle(&Request::BatteryStatus)?;
+    assert_eq!(state["owner"], "shared");
+    assert_eq!(state["writable"], false);
+    assert_eq!(state["full_once"]["end"], "unplugged");
+    assert!(shared.handle(&Request::Charge { percent: 80 }).is_err());
+    assert!(shared.handle(&Request::CancelFull).is_err());
+    fs::write(port, "1")?;
+    let mut paths = f.paths();
+    paths.policy = |_| Writers {
+        upower: Policy::Absent,
+        asusd: Some(false),
+        charge_service: None,
     };
     let unknown = Controller::new(paths, "managed");
     assert!(unknown.sample().is_err());

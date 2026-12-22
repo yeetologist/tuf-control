@@ -63,6 +63,11 @@ pkgs.testers.runNixOSTest {
     assert status()["upower"]["state"]=="no_control"
     machine.succeed('test ! -e /var/lib/tuf-control-central/battery.json && test $(cat /run/fixture/power/test_battery/charge_control_end_threshold) = 100')
     machine.succeed('systemctl is-active fixture-asusd-owner && systemctl stop fixture-asusd-owner')
+    machine.succeed('systemd-run --unit=tlp --remain-after-exit --service-type=oneshot /run/current-system/sw/bin/true')
+    assert 'Competing charge writer service' in machine.fail('tufctl battery set 80 2>&1')
+    assert ownership()=="shared" and not status()["writable"]
+    machine.succeed('test ! -e /var/lib/tuf-control-central/battery.json && test $(cat /run/fixture/power/test_battery/charge_control_end_threshold) = 100')
+    machine.succeed('systemctl is-active tlp && systemctl stop tlp')
     machine.succeed("tufctl battery set 80")
     machine.succeed("systemctl stop upower.service")
     machine.fail("tufctl battery restore")

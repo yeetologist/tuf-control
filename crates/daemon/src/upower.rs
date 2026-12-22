@@ -1,11 +1,12 @@
 use serde::Serialize;
 use std::{collections::HashMap, time::Duration};
 use zbus::{
-    blocking::{Connection, connection::Builder, fdo::DBusProxy},
-    zvariant::OwnedValue,
+    blocking::{Connection, Proxy, connection::Builder, fdo::DBusProxy},
+    zvariant::{OwnedObjectPath, OwnedValue},
 };
 
 const SERVICE: &str = "org.freedesktop.UPower";
+const CHARGE_SERVICES: [&str; 3] = ["tlp.service", "asusd.service", "asus-shutdown.service"];
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -69,6 +70,7 @@ fn properties(name: &str, values: &HashMap<String, OwnedValue>) -> Option<Policy
 pub(super) struct Writers {
     pub upower: Policy,
     pub asusd: Option<bool>,
+    pub charge_service: Option<bool>,
 }
 
 impl Writers {
@@ -76,15 +78,21 @@ impl Writers {
         if self.asusd == Some(true) {
             return Some("xyz.ljones.Asusd owns its bus name and can restore charge limits");
         }
+        if self.charge_service == Some(true) {
+            return Some(
+                "Competing charge writer service is active or pending (tlp, asusd or asus-shutdown)",
+            );
+        }
         self.upower.blocker().or_else(|| {
-            self.asusd
-                .is_none()
-                .then_some("Cannot verify ASUS charge ownership")
+            (self.asusd.is_none() || self.charge_service.is_none())
+                .then_some("Cannot verify ASUS or TLP charge ownership")
         })
     }
 
     pub(super) fn shared(self) -> bool {
-        self.asusd == Some(true) || matches!(self.upower, Policy::Competing { .. })
+        self.asusd == Some(true)
+            || self.charge_service == Some(true)
+            || matches!(self.upower, Policy::Competing { .. })
     }
 }
 
@@ -123,6 +131,40 @@ fn query(connection: &Connection, bus: &DBusProxy<'_>, name: &str) -> Option<Pol
     properties(name, &reply.body().deserialize().ok()?)
 }
 
+type SystemdUnit = (
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    OwnedObjectPath,
+    u32,
+    String,
+    OwnedObjectPath,
+);
+
+fn unit_competing(active_state: &str, job_id: u32) -> bool {
+    job_id != 0 || !matches!(active_state, "inactive" | "failed")
+}
+
+fn charge_service_active(connection: &Connection) -> Option<bool> {
+    let manager = Proxy::new(
+        connection,
+        "org.freedesktop.systemd1",
+        "/org/freedesktop/systemd1",
+        "org.freedesktop.systemd1.Manager",
+    )
+    .ok()?;
+    let units: Vec<SystemdUnit> = manager
+        .call(
+            "ListUnitsByPatterns",
+            &(Vec::<String>::new(), CHARGE_SERVICES.as_slice()),
+        )
+        .ok()?;
+    Some(units.iter().any(|u| unit_competing(&u.3, u.7)))
+}
+
 fn inspect(name: &str) -> Option<Writers> {
     let connection = Builder::system()
         .ok()?
@@ -132,13 +174,19 @@ fn inspect(name: &str) -> Option<Writers> {
     let bus = DBusProxy::new(&connection).ok()?;
     let upower = query(&connection, &bus, name).unwrap_or(Policy::Unavailable);
     let asusd = crate::asusd_owner(&bus);
-    Some(Writers { upower, asusd })
+    let charge_service = charge_service_active(&connection);
+    Some(Writers {
+        upower,
+        asusd,
+        charge_service,
+    })
 }
 
 pub(super) fn policy(name: &str) -> Writers {
     inspect(name).unwrap_or(Writers {
         upower: Policy::Unavailable,
         asusd: None,
+        charge_service: None,
     })
 }
 
@@ -178,5 +226,36 @@ mod tests {
         p.remove("ChargeThresholdEnabled");
         assert!(properties("BAT1", &p).is_none());
         assert!(Policy::Unavailable.blocker().is_some());
+    }
+
+    #[test]
+    fn competing_or_unverified_charge_services_block_writes() {
+        assert!(!unit_competing("inactive", 0));
+        assert!(!unit_competing("failed", 0));
+        assert!(unit_competing("inactive", 42));
+        assert!(unit_competing("active", 0));
+        assert!(unit_competing("activating", 0));
+        assert!(unit_competing("deactivating", 0));
+        let clear = Writers {
+            upower: Policy::NoControl {
+                saved_enabled: false,
+            },
+            asusd: Some(false),
+            charge_service: Some(false),
+        };
+        assert!(!clear.shared());
+        assert!(clear.blocker().is_none());
+        let competing = Writers {
+            charge_service: Some(true),
+            ..clear
+        };
+        assert!(competing.shared());
+        assert!(competing.blocker().is_some());
+        let unknown = Writers {
+            charge_service: None,
+            ..clear
+        };
+        assert!(!unknown.shared());
+        assert!(unknown.blocker().is_some());
     }
 }
