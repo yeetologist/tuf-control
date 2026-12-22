@@ -54,6 +54,7 @@ pub enum Request {
         expected: tuf_core::accessory::Observation,
         sequence: u64,
     },
+    BenchmarkHistory {},
     BenchmarkSensors {},
     BenchmarkWindow {},
     BenchmarkBaseline {},
@@ -206,7 +207,8 @@ fn exchange(request: Request, timeout: Duration) -> Result<Value> {
 fn submit(request: Request, timeout: Duration) -> Result<UnixStream> {
     let central_only = matches!(
         request,
-        Request::BenchmarkSensors {}
+        Request::BenchmarkHistory {}
+            | Request::BenchmarkSensors {}
             | Request::BenchmarkWindow {}
             | Request::BenchmarkBaseline {}
             | Request::Explain {}
@@ -289,6 +291,7 @@ fn reject_unknown() -> Result<()> {
         r#"{"version":2,"request":{"op":"safe"}}"#,
         r#"{"version":1,"request":{"op":"exec"}}"#,
         r#"{"version":1,"request":{"op":"benchmark_baseline","batches":1}}"#,
+        r#"{"version":1,"request":{"op":"benchmark_history","clear":true}}"#,
         r#"{"version":1,"request":{"op":"benchmark_window","duration":50}}"#,
         r#"{"version":1,"request":{"op":"benchmark_sensors","apply":true}}"#,
         r#"{"version":1,"request":{"op":"command_preview","workload":"gaming","argv":["exec"]}}"#,

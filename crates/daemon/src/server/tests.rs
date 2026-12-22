@@ -1760,6 +1760,13 @@ fn cpu_baseline_aborts_before_the_next_permit() -> Result<()> {
                 return handle.join().unwrap();
             }
             assert_eq!(permit[0], 1);
+            let bytes = fs::read(f.0.join("cpu-baselines-v1.json"))?;
+            let pending: Value = serde_json::from_slice(&bytes)?;
+            assert_eq!(
+                pending.as_array().unwrap().last().unwrap()["supervision"]["state"],
+                "unfinished"
+            );
+            assert!(c.handle(&Request::BenchmarkHistory {}).is_err());
             let during = c.handle(&Request::Explain {})?;
             assert_eq!(during["decision"]["reason"], "exclusive");
             assert_eq!(during["benchmark_active"], true);
@@ -1784,6 +1791,19 @@ fn cpu_baseline_aborts_before_the_next_permit() -> Result<()> {
             assert!(reason == "timeout" || error.contains(reason), "{error}");
             handle.join().unwrap()
         })?;
+        if !rustix::process::geteuid().is_root() {
+            let history = c.handle(&Request::BenchmarkHistory {})?;
+            let stopped = &history["entries"][0]["supervision"];
+            assert_eq!(stopped["state"], "stopped");
+            let expected = match reason {
+                "timeout" => "deadline",
+                "disconnect" => "client_disconnected",
+                "acknowledgement" => "invalid_acknowledgement",
+                _ => "conditions_or_io",
+            };
+            assert_eq!(stopped["reason"], expected);
+            assert!(stopped.get("elapsed_ms").is_none());
+        }
         let after = c.handle(&Request::Explain {})?;
         assert_eq!(after["benchmark_active"], false);
         assert_eq!(after["decision"]["reason"], "disabled");
@@ -1840,6 +1860,21 @@ fn cpu_baseline_only_reports_aggregate_package_energy() -> Result<()> {
             let reply: Value = serde_json::from_reader(client)?;
             let data = &reply["result"];
             assert_eq!(data["environment_rechecked"], true, "{reply}");
+            let h = c.handle(&Request::BenchmarkHistory {})?;
+            let last = &h["entries"][0];
+            assert_eq!(last["sequence"], data["sequence"]);
+            assert_eq!(last["supervision"]["state"], "rechecked");
+            assert_eq!(last["supervision"]["package_mj"], data["package_mj"]);
+            assert_eq!(h["client_correctness_verified"], false);
+            for private in [
+                "123456789",
+                "65532610987",
+                "work_us",
+                "outcome",
+                "fake-boot",
+            ] {
+                assert!(!h.to_string().contains(private));
+            }
             assert!(data.get("outcome").is_none());
             if mode == "complete" {
                 assert_eq!(data["package_mj"], 48);
@@ -1932,5 +1967,44 @@ fn cpu_baseline_rejects_a_display_change_before_certifying_conditions() -> Resul
         handle.join().unwrap()
     })?;
     assert_eq!(c.handle(&Request::Explain {})?["benchmark_active"], false);
+    Ok(())
+}
+
+#[test]
+fn history_is_read_only_bounded_and_rejects_corrupt_storage() -> Result<()> {
+    use tuf_core::benchmark::BASELINE_FIXTURE;
+    let f = Fixture::new("history")?;
+    let file = f.0.join("cpu-baselines-v1.json");
+    let c = Controller::new(window_fixture(&f)?, "managed");
+    let read = || round_trip(&c, Request::BenchmarkHistory {});
+    let empty = read()?;
+    assert_eq!(empty["result"]["fixture"], BASELINE_FIXTURE);
+    assert_eq!(empty["result"]["entries"], json!([]));
+    assert!(!file.exists());
+    for mode in ["observe", "baseline", "managed"] {
+        assert!(
+            Controller::new(f.paths(), mode)
+                .handle(&Request::BenchmarkHistory {})
+                .is_err()
+        );
+    }
+    let entry = json!({"sequence":42,"unix_seconds":1,"platform":"balanced","boost":true,
+        "routing":null,"min_mc":41000,"window_peak_mc":42000,"supervision":{"state":"unfinished"}});
+    for invalid in [
+        json!([entry, entry]),
+        json!(vec![entry.clone(); 17]),
+        json!([{"command":"untrusted"}]),
+        json!("x".repeat(33000)),
+    ] {
+        let bytes = serde_json::to_vec(&invalid)?;
+        fs::write(&file, &bytes)?;
+        assert!(read()?["error"].is_string());
+        assert_eq!(fs::read(&file)?, bytes);
+    }
+    fs::write(&file, serde_json::to_vec(&json!([entry]))?)?;
+    let result = read()?;
+    assert_eq!(result["result"]["entries"], json!([entry]));
+    assert!(tuf_protocol::benchmark::sensor_summary(&result["result"]).contains("Unfinished"));
+    assert!(!f.paths().lock.exists());
     Ok(())
 }

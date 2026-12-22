@@ -155,7 +155,8 @@ impl Controller {
     pub(super) fn permits(&self, request: &Request) -> bool {
         if matches!(
             request,
-            Request::BenchmarkSensors {}
+            Request::BenchmarkHistory {}
+                | Request::BenchmarkSensors {}
                 | Request::BenchmarkWindow {}
                 | Request::BenchmarkBaseline {}
         ) {
@@ -291,7 +292,7 @@ fn request(req: Request) -> Result<(String, Option<Value>), String> {
     let v = call(req).map_err(|e| e.to_string())?;
     let mut message = if matches!(
         v["kind"].as_str(),
-        Some("cpu_benchmark_sensors" | "cpu_benchmark_window")
+        Some("cpu_benchmark_history" | "cpu_benchmark_sensors" | "cpu_benchmark_window")
     ) {
         tuf_protocol::benchmark::sensor_summary(&v)
     } else if accessory {

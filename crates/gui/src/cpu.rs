@@ -248,7 +248,8 @@ impl Panel {
                     policies(&info["restore"])
                 ))
             })
-            .child(self.cpu_actions(info, cx));
+            .child(self.cpu_actions(info, cx))
+            .child(button("bench-history", "CPU baseline history", false, cx, |s,c| s.send(Request::BenchmarkHistory {},c)));
         if let Some(p) = &self.cpu_preview
             && cpu_preview(info, &p.id).is_ok_and(|fresh| fresh == *p)
         {

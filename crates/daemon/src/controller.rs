@@ -385,6 +385,7 @@ impl Controller {
                 info["age_ms"] = s["age_ms"].clone();
                 Ok(info)
             }
+            Request::BenchmarkHistory {} => self.benchmark_history(),
             Request::BenchmarkSensors {} => self.benchmark_sensors(),
             Request::CpuStatus => {
                 let s = self.status()?;

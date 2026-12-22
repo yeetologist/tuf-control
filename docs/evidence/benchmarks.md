@@ -10,7 +10,7 @@ Starts across **all** runs must span at most 3 °C. A failed, cancelled, interru
 
 `crates/protocol/src/benchmark.rs::load` uses the shared bounded, duplicate-rejecting local file reader and produces both JSON and display lines. `nix/test-automation.nix` runs the installed CLI and GPUI without a controller. The synthetic AC/Balanced/Hybrid example changes sustained power 20 → 25 W at four threads × 20 batches: duration median 10,000 → 9,000 ms (−10%), CPU package energy 200,000 → 225,000 mJ (+12.5%). The guest compares clipboard lines, rejects an incorrect run in both clients and checks no central state appeared. These numbers are invented test data, not a laptop result.
 
-Open: supervised collection with warm-up, alternating order, correctness, cancellation, durable interruption handling, independent environment checks, restoration and bounded history. No native CPU benchmark execution or legacy backend retirement is implied.
+The offline comparison does not collect results or retire the legacy backend. Supervised alternating runs with warm-up, failure handling and verified restoration remain open. The [single baseline](#supervised-cpu-baseline) is separate.
 
 ## CPU sensor snapshot
 
@@ -44,9 +44,23 @@ Both clients require explicit confirmation. `BenchmarkBaseline` is central only,
 
 A disconnect, missing or invalid acknowledgement, sensor failure, missed deadline or changed condition prevents completion. No child outlives the client. Closing the dashboard or using Cancel revokes permission at batch boundaries; a batch already permitted may finish. The daemon cannot attest the client's computation. Only the client adds `outcome: correct` after verifying all answers **and** receiving the final controller receipt. The daemon never accepts client-reported timings as hardware evidence.
 
-`work_us` sums client wall time spent on fixed work and verification. `elapsed_ms` includes socket and controller sampling overhead, from just before the first permit through the last post-batch sample, excluding preflight and final admission checks. `peak_mc` includes the final recheck. `environment_rechecked` is sampled equality, not proof of no transient drift or verification of SMU limits. No background-load, display timing or full software fingerprint checks. See [aggregate CPU package energy](#aggregate-cpu-package-energy) for meter handling. Physical acceptance, durable session history and automatic alternating comparisons with verified restoration remain open.
+`work_us` sums client wall time spent on fixed work and verification. `elapsed_ms` includes socket and controller sampling overhead, from just before the first permit through the last post-batch sample, excluding preflight and final admission checks. `peak_mc` includes the final recheck. `environment_rechecked` is sampled equality, not proof of no transient drift or verification of SMU limits. No background-load, display timing or full software fingerprint checks. See [aggregate CPU package energy](#aggregate-cpu-package-energy) for meter handling. See [CPU baseline history](#cpu-baseline-history) for retained controller observations. Physical acceptance and automatic alternating comparisons with verified restoration remain open.
 
 Socket fixtures exercise stale and wrong permits, failed computation, cancellation, invalid framing, timeout, disconnect and a 92 °C observation between batches. The CPU guest uses the installed CLI as `operator`, the synthetic Managed conditions above and an initially interrupted legacy benchmark. It checks explicit confirmation, root refusal, competing lock, cutoff, completion, blocked manual-session overlap and absence of SMU commands and CPU journal changes. No laptop stress test.
+
+## CPU baseline history
+
+[Q185–186](../architecture/decisions.md#q185--reliable-test-interruption-recovery) distinguish recovery from local evidence. `tuf-bench.py::main` logs current-settings measurements but uses `benchlog.py::BenchLog.begin` and its hardware interruption file for comparisons that change CO. The central baseline changes no settings. Its history is **not** a hardware recovery marker and cannot clear, replay or supersede one.
+
+`controller/benchmark/history.rs` keeps the last 16 admitted baseline attempts in `/var/lib/tuf-control-central/cpu-baselines-v1.json`. Under both locks, after the starting window and before the first permit, the daemon persists `unfinished` using the controller's sync, rename and directory sync path. A refusal before this point, sensor check or window alone adds no entry. Malformed, oversized or nonregular history blocks new baselines before work. A failure to confirm the final save prevents a successful receipt. Controller history reads are separate from sampling, refuse a busy writer and do not create a file. No reset, clear, retry or upload request.
+
+- `unfinished`: no final record. The daemon might have exited before issuing any work. Review before further testing. A later explicit baseline gets its own sequence and does not complete the older attempt.
+- `stopped`: supervision ended with a disconnect, deadline, invalid acknowledgement or other conditions/I/O failure. No score. This does not attribute a disconnect to a particular cause.
+- `rechecked`: the final conditions check passed. Duration, start and sampled peak temperatures and optional package energy are controller observations. This is **not** proof that the client computed correct answers or even received the reply. Only the live client receipt has `outcome` and `work_us`.
+
+The version 1 report describes this fixed single-thread AC fixture. Entries have a local sequence, Unix time in seconds, platform, boost, optional GPU routing and window temperature extrema. `tufctl bench history --json` exposes summaries to trusted control users, not raw counters, boot IDs, client input or arbitrary errors. Newest first by sequence, not wall clock. This is not a portable results archive, full environment fingerprint or comparison input.
+
+Socket tests inspect the pending file while holding the first permit, then check terminal reasons and meter totals. Temporary-file tests exercise eviction, corruption, read-only queries and failure to replace the pending file. The CPU guest interrupts only its own controller after an unprivileged synthetic peer receives permit one. It checks socket closure, the private file, lock release, retained unfinished entry after restart, a separate supervised CLI run and unchanged history through a later restart. No physical interruption test.
 
 ## Display changes during CPU measurements
 

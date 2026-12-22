@@ -1,5 +1,26 @@
 { pkgs, package }:
 let
+  interrupt = pkgs.writeText "interrupt-baseline.py" ''
+    import json, os, signal, socket, subprocess, sys
+    if len(sys.argv) == 1:
+        pid = int(subprocess.check_output(['systemctl','show','-p','MainPID','--value','tuf-controld.service']))
+        assert pid > 1
+        command = ["su", "-s", "/bin/sh", "operator", "-c", sys.executable + ' ' + __file__ + ' peer']
+        with subprocess.Popen(command, stdout=subprocess.PIPE) as client:
+            assert client.stdout.readline().strip() == b'permit'
+            os.kill(pid, signal.SIGKILL)
+            assert client.wait(timeout=5) == 0
+    else:
+        assert os.getuid() != 0
+        with socket.socket(socket.AF_UNIX) as peer:
+            peer.settimeout(5)
+            peer.connect('/run/tuf-control/control.sock')
+            peer.sendall(json.dumps(dict(version=1,request=dict(op='benchmark_baseline'))).encode()+bytes(1))
+            permit = peer.recv(9, socket.MSG_WAITALL)
+            assert len(permit)==9 and permit[0]==1,permit
+            print('permit',flush=True)
+            assert peer.recv(1) == bytes()
+  '';
   ryzen = pkgs.writeShellScript "fixture-ryzenadj" ''
     set -eu
     cd /sys/kernel/ryzen_smu_drv
@@ -186,6 +207,23 @@ in pkgs.testers.runNixOSTest {
     machine.fail(op(baseline+' --apply'))
     machine.fail('tufctl '+baseline)
     machine.fail('flock -n /run/tuf-control.lock '+op(baseline))
+    history_path = '/var/lib/tuf-control-central/cpu-baselines-v1.json'
+    def history():
+        return json.loads(machine.succeed(op('bench history')))
+    assert history()['entries']==[]
+    machine.fail(op('bench history --clear'))
+    machine.succeed(f'test ! -e {history_path}')
+    machine.succeed('${pkgs.python3}/bin/python ${interrupt}', timeout=12)
+    machine.wait_until_succeeds(op('bench history'),timeout=15)
+    pending = history()['entries']
+    assert len(pending)==1 and pending[0]['supervision']==dict(state='unfinished'),pending
+    machine.succeed(f'test $(stat -c %a {history_path}) = 600 && flock -n /run/tuf-control.lock true')
+    machine.fail(f"su -s /bin/sh operator -c 'cat {history_path}'")
+    assert decision()=='disabled'
+    with subtest('No automatic retry during the controller start-limit interval'):
+        machine.succeed('sleep 61',timeout=75)
+        assert history()['entries']==pending
+        machine.succeed(f'test ! -e {smu}/commands && test ! -e {journal} && flock -n /run/tuf-control.lock true')
     run = json.loads(machine.succeed(op(baseline)))
     assert run['graphics']==window['graphics'] and 'amd' not in run['graphics']['devices'][1],run
     assert run['kind']=='cpu_benchmark_baseline' and run['outcome']=='correct',run
@@ -196,6 +234,12 @@ in pkgs.testers.runNixOSTest {
     assert run['window']['package_meter_available'] and run['meter'] is None,run
     assert run['source']=='ac' and run['platform']=='balanced' and not run['frequency']['boost'],run
     assert len(run['frequency']['policies'])==16 and '123456789' not in json.dumps(run),run
+    report = history()
+    assert not report['client_correctness_verified'] and report['entries'][1:]==pending,report
+    latest = report['entries'][0]
+    assert latest['sequence']==run['sequence']==2 and latest['routing']=='AsusMuxDgpu',latest
+    assert latest['supervision']['state']=='rechecked' and latest['supervision']['elapsed_ms']==run['elapsed_ms'],latest
+    assert not any(key in json.dumps(report) for key in ['outcome','work_us','123456789','boot_id']),report
     mux = '/run/cpu/sys/devices/platform/asus-nb-wmi/gpu_mux_mode'
     machine.succeed(f'echo 1 >{mux}')
     conflict = json.loads(machine.succeed(op('bench window')))
@@ -291,6 +335,7 @@ in pkgs.testers.runNixOSTest {
     machine.succeed("systemctl restart tuf-controld")
     machine.wait_until_succeeds(op("cpu status"), timeout=20)
     assert decision() == "exclusive"
+    assert history()==report
     assert cpu("restore")["preview"]["limits"]["stapm_w"] == 65
     assert cpu("restore --apply")["stage"] == "restored"
     assert decision() == "disabled"

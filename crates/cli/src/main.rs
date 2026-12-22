@@ -53,7 +53,7 @@ workload activate ID REVISION [--apply] (saved manual AC selection, platform and
 automation simulate|replay FILE [--policy STORE] (offline preview only)
 Legacy only: automation enable|disable|map BATTERY USB_C AC
 undervolt lock|allow-experimental|restore-experimental|reset
-bench sensors | bench window (Managed CPU observations only) | bench compare FILE (offline fixed-work comparison only)
+bench history | bench sensors | bench window (Managed CPU observations only) | bench compare FILE (offline fixed-work comparison only)
 bench baseline --confirm-stress (Managed, 32 single-thread CPU batches at current settings, no sudo)
 recover safe|restore | benchmark [tuf-bench args]";
 fn main() -> ExitCode {
@@ -145,6 +145,7 @@ fn offline_automation(kind: &str, rest: &[&str], interactive: bool) -> Result<()
 fn bench(args: &[&str], interactive: bool) -> Result<()> {
     use tuf_protocol::benchmark;
     let data = match args {
+        ["history"] => call(Request::BenchmarkHistory {})?,
         ["sensors"] => call(Request::BenchmarkSensors {})?,
         ["window"] => call(Request::BenchmarkWindow {})?,
         ["baseline", "--confirm-stress"] => {
@@ -160,7 +161,7 @@ fn bench(args: &[&str], interactive: bool) -> Result<()> {
         }
         _ => {
             return Err(Error::other(
-                "bench sensors | bench window | bench baseline --confirm-stress | bench compare FILE",
+                "bench history | bench sensors | bench window | bench baseline --confirm-stress | bench compare FILE",
             ));
         }
     };

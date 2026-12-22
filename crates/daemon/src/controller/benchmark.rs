@@ -1,3 +1,4 @@
+mod history;
 use super::{Controller, Paths, Record};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use serde_json::{Value, json};
@@ -188,7 +189,10 @@ impl Controller {
         check()?;
         wait(socket, 0)?;
         if run {
-            return self.collect_baseline(socket, &baseline, &observation, display.as_ref());
+            let history =
+                history::History::begin(&self.paths, &baseline, &observation, display.as_ref())?;
+            let result = self.collect_baseline(socket, &baseline, &observation, display.as_ref());
+            return history.finish(result);
         }
         let mut report = json!(observation);
         report["kind"] = json!("cpu_benchmark_window");
@@ -229,6 +233,8 @@ impl Controller {
     ) -> Result<Value> {
         socket.set_read_timeout(Some(Duration::from_millis(MAX_BATCH_MS)))?;
         socket.set_write_timeout(Some(Duration::from_millis(MAX_BATCH_MS)))?;
+        wait(socket, 0)?;
+        self.window_guard()?;
         let start_mc = self.checked_temperature(baseline)?;
         window.check_start(start_mc).map_err(Error::other)?;
         let mut peak = start_mc;
@@ -249,7 +255,10 @@ impl Controller {
             let mut ack = [0];
             socket.read_exact(&mut ack)?;
             if ack != [index] {
-                return Err(Error::other("invalid CPU baseline acknowledgement"));
+                return Err(Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "invalid CPU baseline acknowledgement",
+                ));
             }
             check_time(start, at, now_ms())?;
             peak = peak.max(self.checked_temperature(baseline)?);
@@ -286,7 +295,10 @@ fn check_time(start: u64, previous: u64, now: u64) -> Result<()> {
             .checked_sub(start)
             .is_none_or(|total| total > MAX_RUN_MS)
     {
-        return Err(Error::other("CPU baseline timed out"));
+        return Err(Error::new(
+            std::io::ErrorKind::TimedOut,
+            "CPU baseline timed out",
+        ));
     }
     Ok(())
 }

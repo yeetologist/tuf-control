@@ -99,8 +99,49 @@ pub fn load(path: &Path) -> Result<Report, &'static str> {
     Ok(Report { data, lines })
 }
 
+fn history_summary(data: &Value) -> String {
+    let mut lines = vec!["CPU baseline history · AC · Controller observations only · Client correctness not recorded".to_owned()];
+    let Some(entries) = data["entries"].as_array() else {
+        return "CPU baseline history unavailable".into();
+    };
+    if entries.is_empty() {
+        lines.push("No attempts recorded".into());
+    }
+    for entry in entries {
+        let state = &entry["supervision"];
+        let result = match state["state"].as_str() {
+            Some("rechecked") => {
+                let energy = state["package_mj"]
+                    .as_u64()
+                    .map_or_else(|| "unavailable".into(), |n| format!("{n} mJ"));
+                format!(
+                    "Conditions rechecked · {} ms · peak {} m°C · package {energy}",
+                    state["elapsed_ms"], state["peak_mc"]
+                )
+            }
+            Some("stopped") => format!(
+                "Stopped · {}",
+                state["reason"]
+                    .as_str()
+                    .unwrap_or("unknown")
+                    .replace('_', " ")
+            ),
+            _ => "Unfinished · no result · review before retrying".to_owned(),
+        };
+        lines.push(format!(
+            "#{} · {} · {result}",
+            entry["sequence"],
+            entry["platform"].as_str().unwrap_or("unknown")
+        ));
+    }
+    lines.join("\n")
+}
+
 #[must_use]
 pub fn sensor_summary(data: &Value) -> String {
+    if data["kind"] == "cpu_benchmark_history" {
+        return history_summary(data);
+    }
     let number = |v: &Value| {
         v.as_i64()
             .map_or_else(|| "unavailable".to_owned(), |n| n.to_string())
@@ -178,4 +219,24 @@ fn routing_is_not_inferred_from_a_missing_or_unverified_mode() {
             assert!(sensor_summary(&data).contains(&format!("GPU routing {label}")));
         }
     }
+}
+
+#[test]
+fn history_never_claims_a_correct_client_result() {
+    let data = json!({"kind":"cpu_benchmark_history","entries":[
+        {"sequence":3,"platform":"balanced","supervision":{"state":"unfinished"}},
+        {"sequence":2,"platform":"quiet","supervision":{"state":"stopped","reason":"deadline"}},
+        {"sequence":1,"platform":"balanced","supervision":{"state":"rechecked","elapsed_ms":204,"peak_mc":52300,"package_mj":null}}
+    ]});
+    let text = sensor_summary(&data);
+    for phrase in [
+        "Client correctness not recorded",
+        "Unfinished",
+        "Stopped · deadline",
+        "Conditions rechecked · 204 ms",
+        "package unavailable",
+    ] {
+        assert!(text.contains(phrase), "{text}");
+    }
+    assert!(!text.contains("correct batches"));
 }

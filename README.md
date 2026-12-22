@@ -150,6 +150,10 @@ With `managedCpu` enabled, **CPU → CPU baseline… → Confirm CPU stress** or
 
 The controller checks a new starting window, then authorizes 32 small batches individually. The client verifies every answer. `work_us` covers the computation and result checks; `elapsed_ms` includes supervision. [CPU package energy](docs/evidence/benchmarks.md#aggregate-cpu-package-energy) includes all activity during supervision. `package_mj: null` means unavailable, not zero. No SMU command, settings change, CO reset or restoration. This is neither a stability verdict nor a comparison file.
 
+### Review recent CPU baselines
+
+Use `tufctl bench history --json` or **CPU → CPU baseline history** in Managed mode with `managedCpu`. This reads the [last 16 supervision attempts](docs/evidence/benchmarks.md#cpu-baseline-history), newest first. It does not run a benchmark. Match `sequence` to your client receipt. **Rechecked** means the controller checked the environment, not that it verified the client's computation. **Stopped** or **unfinished** means no result. Investigate an interruption before starting another run; nothing is retried or restored from history.
+
 ### Compare saved CPU benchmark results (offline)
 
 ```sh

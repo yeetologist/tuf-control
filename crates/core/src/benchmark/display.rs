@@ -11,6 +11,11 @@ pub struct DisplayContext {
 
 impl DisplayContext {
     #[must_use]
+    pub const fn routing(&self) -> Option<Mode> {
+        self.routing
+    }
+
+    #[must_use]
     pub fn observe(firmware: [AsusGraphics; 2], devices: Vec<Value>) -> Self {
         Self {
             routing: routing(firmware, &devices),
