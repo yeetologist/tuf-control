@@ -205,3 +205,8 @@ retain the failed live archive and both MUX review records through cleanup.
 Original monitor route restored. One-shot `TUF RETURN 66 - six masks`, SAFE
 default. Reboot once, then resume at Round 9 for desktop comparison,
 brightness verification, cleanup and final local commit/push attempt.
+
+**Current: [Round 9 desktop returned](docs/evidence/m8-rounds.md#round-9--original-six-mask-desktop-returned).**
+Original desktop active, both NVIDIA displays restored, threshold 80%.
+Cleanup is the only remaining physical-session action. Preserve the failed
+live archive; remove only owned temporary boot files, AMD initrd and roots.

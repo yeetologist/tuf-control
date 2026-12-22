@@ -744,3 +744,29 @@ six-mask entry checks. EFI readback: `tuf-m8-safe-66.conf` default,
 `tuf-return-66.conf` one-shot, Dedicated entry selected. No new hardware
 write, MUX request or service transition. The one-shot is the only pending
 boot action; cleanup waits until the desktop is independently compared.
+
+## Round 9 — original six-mask desktop returned
+
+The final one-shot boot selected the existing `tuf-return-66.conf` entry and
+returned generation 66. TTY1 Niri and the graphical session are active;
+PipeWire and WirePlumber are active. Both NVIDIA eDP-1 and DP-1 are
+connected and enabled, NVIDIA fb0 is primary, and the external monitor is
+back on the original route. Firmware reads 0/0. The final PCI inventory is
+present and the expected NVIDIA audio endpoints are registered. AC is online
+and the desktop charge threshold is 80%.
+
+One console-to-desktop comparison was attempted with a wrong relative path
+and produced no hardware change; the final private snapshot is instead under
+`live/round9.*/final/`. Kernel logs show no Xid, AER or GPU-reset event in
+this final boot. The NVIDIA SBIOS warnings remain the known observation.
+Backlight is `nvidia_0` with 15/100 reported. Brightness is visually back to
+normal, while TTY2 has no Niri/Noctalia brightness handler; desktop key
+behavior is recorded as a separate limitation and was not modified.
+
+The original generation 66 entry, generation 65 fallback, private backup,
+failed-live archive, both reviewed MUX records and four temporary image roots
+remain protected until cleanup. No cleanup has occurred in this checkpoint.
+Next: use the root-only cleanup guard to restore the original default and
+selected entry, confirm no one-shot, remove only owned temporary entries,
+AMD initrd and GC roots, verify the original loader hashes and retained
+private archive, then report the final state.
